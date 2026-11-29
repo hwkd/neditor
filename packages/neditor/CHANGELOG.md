@@ -289,6 +289,7 @@ that changes what you store or what other applications receive is listed first.
 - Pasted tables with merged cells keep values in their columns: a span wider than the table adds no columns, and a `rowspan` ends with its row group. One of more than 1,000 rows keeps every row, as further tables.
 - Google Docs checklists (`<li role="checkbox">`) paste as to-dos, their checkbox picture is never loaded, and a strike-through over a checked item's whole text is dropped.
 - A browser's own copy of the rendered editor (a page range across it, select-all in a read-only view) pastes as the blocks it drew, a display equation once and a callout with its icon.
+- A page range copied in WebKit on Linux, which ends its copy with two line-break markers, no longer pastes the emptied block it ended at.
 - A pasted block, list item, cell, title, caption or container holding only a no-break space (Word's blank line, its empty cell, webmail's `<div>&nbsp;</div>`) is empty.
 
 - **Security** -- HTML paste and drop (also on earlier versions): an event

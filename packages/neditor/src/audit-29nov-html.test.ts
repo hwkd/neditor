@@ -1076,6 +1076,44 @@ describe('HTML-4: a copy of the live view reads back as the blocks it draws', ()
     ).toEqual(['paragraph@0:"above"', 'heading2@0:"inside"']);
   });
 
+  test('every interchange break a browser ends such a copy with goes, not only the last', () => {
+    // WebKit on Linux, as copied (a page range from the page's text to the
+    // start of a code block): one break after the editor inside the page's
+    // own wrapper and one after that wrapper. With only the outer one taken,
+    // the inner one stood behind the emptied code block, which was then no
+    // edge block, and pasted as an empty code block.
+    const emptied =
+      '<div class="neditor-block" data-block-id="cd" data-block-type="code" data-depth="0">' +
+      '<pre class="neditor-block__pre" data-neditor-code-label="code"></pre></div>';
+    const copied =
+      '<p id="page-above">t above the editor</p><main id="stage">' +
+      '<div id="editor" class="editor-host neditor" role="group" tabindex="-1">' +
+      viewBlock('data-block-type="heading2" data-depth="0"', 'Heading') +
+      viewBlock('data-block-type="paragraph" data-depth="0"', 'Para one') +
+      emptied +
+      '</div><br class="Apple-interchange-newline"></main><br class="Apple-interchange-newline">';
+
+    expect(lines(read(copied, 't above the editor\n\nHeading\nPara one\n'))).toEqual([
+      'paragraph@0:"t above the editor"',
+      'heading2@0:"Heading"',
+      'paragraph@0:"Para one"',
+    ]);
+    // The same at the start of a copy, and around ordinary page content.
+    expect(
+      lines(
+        read(
+          '<br class="Apple-interchange-newline"><div><br class="Apple-interchange-newline">' +
+            '<p>one</p><p>two</p></div>',
+        ),
+      ),
+    ).toEqual(['paragraph@0:"one"', 'paragraph@0:"two"']);
+    // One that is not at an edge is a break like any other.
+    expect(lines(read('<p>one<br class="Apple-interchange-newline">two</p><p>three</p>'))).toEqual([
+      'paragraph@0:"one\\ntwo"',
+      'paragraph@0:"three"',
+    ]);
+  });
+
   test("nor at the start of a drag up from the page's text below", () => {
     const callout = (text: string): string =>
       '<div class="neditor-block" data-block-id="co" data-block-type="callout" data-depth="0" data-icon="🔥">' +

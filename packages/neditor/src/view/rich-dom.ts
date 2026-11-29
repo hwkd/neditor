@@ -8562,6 +8562,9 @@ export interface HtmlReadOptions {
   readonly plain?: string;
 }
 
+/** How many interchange breaks `dropSelectionEdges` takes from one edge of a copy. */
+const MAX_INTERCHANGE_BREAKS = 8;
+
 /**
  * Takes out what a browser writes for the line break a selection crossed to
  * start or end at a block's edge -- a drag begun just past the end of the line
@@ -8570,7 +8573,8 @@ export interface HtmlReadOptions {
  * paste with an empty line, or split the paragraph it was pasted into.
  *
  * Chromium and WebKit write it as a `<br class="Apple-interchange-newline">`
- * that is the fragment's first or last leaf -- at its top level, or inside
+ * that is the fragment's first or last leaf (WebKit on Linux, two of them at
+ * the end of a page range) -- at its top level, or inside
  * the first block when the drag reaches a second one, the block is a list
  * item or it starts with a link (`<p><br class=...>beta two</p>`) -- so the
  * walk goes down through the first (or last) child at each level. A break of
@@ -8679,10 +8683,20 @@ function dropSelectionEdges(fragment: DocumentFragment): void {
 
   const crossed: Node[] = [];
 
+  // Every one that ends up the edge's leaf, not only the first: WebKit on
+  // Linux ends a page range with two, one after the last block inside the
+  // page's own wrapper and one after that wrapper, and with the inner one
+  // left standing the emptied block before it was no edge block and pasted
+  // as an empty block of its own. A few at most; the bound keeps a paste of
+  // nothing but such breaks from walking the edge once per break.
   for (const from of ['start', 'end'] as const) {
-    const leaf = edgeLeaf(from);
+    for (let taken = 0; taken < MAX_INTERCHANGE_BREAKS; taken += 1) {
+      const leaf = edgeLeaf(from);
 
-    if (leaf && isInterchange(leaf) && leaf.parentNode) {
+      if (!leaf || !isInterchange(leaf) || !leaf.parentNode) {
+        break;
+      }
+
       crossed.push(leaf.parentNode);
       leaf.parentNode.removeChild(leaf);
     }

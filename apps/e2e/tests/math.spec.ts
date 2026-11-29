@@ -30,6 +30,8 @@ const WEBKIT_FALLBACK: unknown[] = [
 
 /** The atom an inline formula occupies in the model. */
 const ATOM = '￼';
+/** The modifier of a word deletion: Option on macOS, Ctrl everywhere else. */
+const WORD = process.platform === 'darwin' ? 'Alt' : 'Control';
 
 test.describe('30 · math', () => {
   test.describe('inline formulas', () => {
@@ -953,7 +955,7 @@ test.describe('30 · math: the placeholder a deletion leaves before a formula', 
     for (const [name, at, key] of [
       ['Delete', [3, 3], 'Delete'],
       ['range', [3, 4], 'Backspace'],
-      ['word', [4, 4], 'Alt+Backspace'],
+      ['word', [4, 4], `${WORD}+Backspace`],
     ] as const) {
       await editor.setDocument(para(line2));
       await editor.placeCaret('g', at[0], at[1]);
@@ -1148,13 +1150,13 @@ test.describe('30 · math: deleting the line break a formula directly follows', 
         // A word deletion there takes no formula with the break.
         await load(line);
         await editor.placeCaret('g', 5, 5, cell);
-        await editor.press('Alt+Delete');
-        expect(await content(), 'Alt+Delete').toEqual(joined);
+        await editor.press(`${WORD}+Delete`);
+        expect(await content(), 'word Delete').toEqual(joined);
 
         await load(line);
         await editor.placeCaret('g', 6, 6, cell);
-        await editor.press('Alt+Backspace');
-        expect(await content(), 'Alt+Backspace').toEqual(joined);
+        await editor.press(`${WORD}+Backspace`);
+        expect(await content(), 'word Backspace').toEqual(joined);
       });
     }
   }
