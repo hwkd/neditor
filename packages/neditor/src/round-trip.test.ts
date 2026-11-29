@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, test } from 'vitest';
 
-import type { Block, TextRun } from './index.ts';
+import type { Block, Mark, TextRun } from './index.ts';
 import {
   blocksFromHtml,
   blocksFromMarkdown,
@@ -935,6 +935,397 @@ describe('audit 3', () => {
     },
   );
 
+  // The same with nothing to cut at: prose in a script written without spaces,
+  // or one long token in inline code. Written whole past the reader's reach it
+  // came back unmarked, with its `**`, `~~` or backticks as text. 1,990 fits
+  // one span; the others are cut, between characters, into pieces the reader
+  // joins back into the one run.
+  const UNBROKEN: Record<string, string> = {
+    CJK: '吾輩は猫である。名前はまだ無い。',
+    Thai: 'ภาษาไทยไม่มีช่องว่าง',
+    'a JSON token': '{"key":7919,"k_2":[1,2],"u":"a*b~c$d"},',
+    base64: 'QUJDREVGR0g+/',
+    emoji: '👨‍👩‍👧🇺🇸é',
+  };
+  const MARK_SETS: Mark[][] = [
+    ['bold'],
+    ['italic'],
+    ['strikethrough'],
+    ['underline'],
+    ['code'],
+    ['bold', 'italic'],
+    ['bold', 'code'],
+    ['bold', 'italic', 'underline', 'strikethrough', 'code'],
+  ];
+
+  describe.each(Object.entries(UNBROKEN))('a long run of %s with no space in it', (_, unit) => {
+    test.each([1990, 2001, 5000, 20000])('round-trips at %i characters', (size) => {
+      for (const marks of MARK_SETS) {
+        const text = unit.repeat(Math.ceil(size / unit.length));
+        const blocks = [b({ content: [{ text: 'payload: ' }, { text, marks }, { text: ' end' }] })];
+
+        expect(throughMarkdown(blocks)[0]?.content, `marks ${marks.join('+')}`).toEqual(
+          start(blocks)[0]?.content,
+        );
+      }
+    });
+  });
+
+  test('a long unbroken run keeps its mark in a link, a heading and a table cell', () => {
+    const text = '字'.repeat(5000);
+    const linked = [
+      b({ content: [{ text, marks: ['bold'], link: `https://a.test/${'q'.repeat(900)}` }] }),
+    ];
+    const heading = [b({ type: 'heading2', content: [{ text, marks: ['strikethrough'] }] })];
+    const table = [
+      b({ type: 'table', rows: [[[{ text: '字|'.repeat(1500), marks: ['code'] }], t('b')]] }),
+    ];
+
+    expect(throughMarkdown(linked)[0]?.content).toEqual(start(linked)[0]?.content);
+    expect(throughMarkdown(heading)[0]?.content).toEqual(start(heading)[0]?.content);
+    expect(throughMarkdown(table)[0]?.rows).toEqual(start(table)[0]?.rows);
+  });
+
+  // The pieces are joined by HTML tags, never by two delimiter runs that
+  // touch (`**a****b**` is one run of four asterisks), and no piece cuts a
+  // character: not a surrogate pair, and not a family joined by ZWJ.
+  test('an unbroken run is cut between characters and written as tagged pieces', () => {
+    const family = '👨‍👩‍👧';
+    const markdown = toMarkdown({
+      blocks: [b({ content: [{ text: family.repeat(400), marks: ['bold'] }] })],
+    });
+    const pieces = markdown.split('</strong><strong>');
+
+    expect(markdown.startsWith('<strong>') && markdown.endsWith('</strong>')).toBe(true);
+    expect(markdown).not.toContain('**');
+    expect(pieces.length).toBeGreaterThan(1);
+
+    for (const piece of pieces) {
+      expect(piece.replace(/<\/?strong>/g, '').length % family.length).toBe(0);
+    }
+  });
+
+  // The segmenter was handed the text up to one code unit past the cut,
+  // half of an astral character, and answered a boundary inside a flag,
+  // before a skin tone and after a ZWJ. Every cut, at every phase of the
+  // cluster against the piece length, is where `Intl.Segmenter` puts one in
+  // the whole text.
+  test.each([
+    ['a flag', '\u{1F1FA}\u{1F1F8}'],
+    ['a skin tone', '\u{1F44D}\u{1F3FD}'],
+    ['a ZWJ family', '\u{1F468}‍\u{1F469}‍\u{1F467}'],
+    ['a keycap', '1️⃣'],
+    ['a tag flag', '\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}'],
+    ['a surrogate pair', '\u{1F600}'],
+    ['a letter and its accent', 'é'],
+  ])('an unbroken run of %s is never cut inside one', (_, cluster) => {
+    const boundaries = (text: string): Set<number> => {
+      const starts = new Set<number>([text.length]);
+
+      for (const part of new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text)) {
+        starts.add(part.index);
+      }
+
+      return starts;
+    };
+
+    for (let phase = 0; phase < 12; phase += 1) {
+      const text = 'x'.repeat(phase) + cluster.repeat(Math.ceil(4000 / cluster.length));
+      const blocks = [b({ content: [{ text, marks: ['bold'] }] })];
+      const pieces = toMarkdown({ blocks })
+        .replace(/^<strong>|<\/strong>$/g, '')
+        .split('</strong><strong>');
+      const allowed = boundaries(text);
+      let at = 0;
+
+      expect(pieces.length, `phase ${phase}`).toBeGreaterThan(1);
+      expect(pieces.join(''), `phase ${phase}`).toBe(text);
+
+      for (const piece of pieces) {
+        at += piece.length;
+        expect(allowed.has(at), `phase ${phase}, cut at ${at}`).toBe(true);
+      }
+
+      expect(throughMarkdown(blocks)[0]?.content).toEqual(start(blocks)[0]?.content);
+    }
+  });
+
+  test('a `$` in a URL that such a cut divides pairs with no later one', () => {
+    const text = 'https://a.test/x$y/'.repeat(120);
+    const blocks = [b({ content: [{ text, marks: ['bold'] }] })];
+
+    expect(throughMarkdown(blocks)[0]?.content).toEqual(start(blocks)[0]?.content);
+  });
+
+  test.each(['字', '*', '👨‍👩‍👧'])(
+    'a long unbroken run of %s is written in linear time',
+    (unit) => {
+      expect(
+        growth((size) => {
+          toMarkdown({
+            blocks: [b({ content: [{ text: unit.repeat(size), marks: ['bold'] }] })],
+          });
+        }, 10000),
+      ).toBeLessThan(LINEAR);
+    },
+    60_000,
+  );
+
+  // What the split writes for ordinary runs, pinned before the piece loop was
+  // changed to bound a linked run's output (below): a label under the limit,
+  // and long spaced runs with a short destination or none, are written as
+  // they were, to the byte. Length and an FNV-1a hash of each.
+  describe('ordinary long runs are written as they always were', () => {
+    const fnv = (text: string): string => {
+      let hash = 0x811c9dc5;
+
+      for (let at = 0; at < text.length; at += 1) {
+        hash = Math.imul(hash ^ text.charCodeAt(at), 0x01000193) >>> 0;
+      }
+
+      return hash.toString(16);
+    };
+    const words = (length: number): string => {
+      const list = ['lorem', 'ipsum', 'dolor', 'sit', 'amet,', 'consectetur', 'a', 'of'];
+      let out = '';
+
+      for (let at = 0; out.length < length; at += 1) {
+        out += (out ? ' ' : '') + list[at % list.length];
+      }
+
+      return out;
+    };
+    const url = 'https://a.test/page?x=1';
+    const bold: Mark[] = ['bold'];
+
+    test.each<[string, TextRun[], number, string]>([
+      ['a short linked label', [{ text: words(400), link: url }], 428, '8eaa6a93'],
+      [
+        'a bold linked label under the limit',
+        [{ text: words(1200), marks: bold, link: url }],
+        1240,
+        '2c902a5e',
+      ],
+      [
+        'a label under the limit beside a 1,000-character URL',
+        [{ text: words(500), link: `https://a.test/${'q'.repeat(985)}` }],
+        1504,
+        'a85156d0',
+      ],
+      [
+        'a long spaced label beside a short URL',
+        [{ text: words(3000), link: url }],
+        3063,
+        '7e8b31a6',
+      ],
+      [
+        'a long spaced bold label beside a short URL',
+        [{ text: 'see ' }, { text: words(6000), marks: bold, link: url }, { text: ' end' }],
+        6173,
+        '3f15bade',
+      ],
+      [
+        'a long spaced label beside a 400-character URL',
+        [{ text: words(5000), link: `https://a.test/${'q'.repeat(385)}` }],
+        6616,
+        '26c6e875',
+      ],
+      ['a long spaced bold run', [{ text: words(5000), marks: bold }], 5055, 'a240bf5c'],
+      [
+        'a long spaced code run',
+        [{ text: 'x ' }, { text: words(4000), marks: ['code'] }],
+        4031,
+        '1a3dd0b3',
+      ],
+      [
+        'a long spaced italic struck run of lines',
+        [{ text: words(7000).replaceAll(' a ', '\n'), marks: ['italic', 'strikethrough'] }],
+        6917,
+        'ddf786a9',
+      ],
+      [
+        'a long spaced run with escapes here and there',
+        [{ text: `${words(60)} a_b *c* [d] `.repeat(40), marks: bold }],
+        3221,
+        '58ffd2d0',
+      ],
+    ])('%s', (_, content, length, hash) => {
+      const blocks = [b({ content })];
+      const markdown = toMarkdown({ blocks: start(blocks) });
+
+      expect([markdown.length, fnv(markdown)]).toEqual([length, hash]);
+      expect(throughMarkdown(blocks)[0]?.content).toEqual(start(blocks)[0]?.content);
+    });
+  });
+
+  // A linked run is written once per piece with its destination each time, so
+  // the pieces have to be few: as large as the reader closes, never cut
+  // again, and none at all where a piece could carry less than a quarter of
+  // the reach beside the destination (the link is then written whole and
+  // comes back as its text, the registry's long link). Cut by the unbroken
+  // rule with nothing bounding it, a link labelled with its own
+  // 1,950-character URL was written 59 times over, and a 280,000-character
+  // label beside a 1,992-character URL threw `Invalid string length`; cut at
+  // its spaces and then again a word at a time, a 3,000-character label
+  // beside a 1,000-character URL was 343,356 characters of Markdown.
+  describe("a linked run's Markdown is bounded by its input", () => {
+    /**
+     * At most this many times the label and destination, plus `OVERHEAD`: 14
+     * at the very worst (the writer's comment has the sum) and 8 where the
+     * destination holds no escape. `FACTOR` is what these label shapes
+     * measure under, not a bound for every label: words of 300 characters
+     * beside a 1,496-character URL write close to 6 times.
+     */
+    const WORST = 14;
+    const FACTOR: Record<string, number> = { spaced: 4, unbroken: 4, mixed: 8 };
+    const OVERHEAD = 6000;
+    const LABELS: Record<string, (length: number) => string> = {
+      spaced: (length) => 'ab '.repeat(Math.ceil(length / 3)).slice(0, length - 1) + 'c',
+      unbroken: (length) => '字'.repeat(length),
+      // Words, then a stretch with nowhere to cut, then one letter and a
+      // space: the shape that leaves the smallest pieces between cuts.
+      mixed: (length) =>
+        `${'word '.repeat(40)}${'u'.repeat(1490)} a ${'v'.repeat(700)} `
+          .repeat(Math.ceil(length / 2395))
+          .slice(0, length - 1) + 'c',
+    };
+    const destination = (length: number, fill = 'q'): string =>
+      `https://a.test/${fill.repeat(Math.max(1, length - 15))}`;
+    const written = (label: string, href: string, marks?: Mark[]) => {
+      const run: TextRun = marks ? { text: label, link: href, marks } : { text: label, link: href };
+      const blocks = start([b({ content: [run] })]);
+      const markdown = toMarkdown({ blocks });
+      const spans = markdown.split('](').length - 1;
+
+      return {
+        blocks,
+        markdown,
+        spans,
+        size: markdown.length,
+        input: label.length + href.length,
+        // What the run reads back as where it was cut; where it was written
+        // once it is the registry's long link, and nothing is asked of it.
+        back: spans > 1 ? throughMarkdown(blocks)[0]?.content : blocks[0]?.content,
+      };
+    };
+
+    test.each(Object.keys(LABELS))(
+      'a %s label, every destination length',
+      (shape) => {
+        // Every length the floor and the reach turn on, and a sweep between.
+        const lengths = [16, 100, 400, 470, 480, 492, 493, 700, 990, 1000, 1200, 1400];
+
+        lengths.push(1440, 1470, 1490, 1496, 1497, 1500, 1600, 1900, 1950, 1980, 1990);
+        lengths.push(1992, 1993, 1995, 1999);
+
+        for (let length = 20; length < 2000; length += 37) {
+          lengths.push(length);
+        }
+
+        for (const size of [2100, 5000, 30000]) {
+          const label = LABELS[shape]!(size);
+
+          for (const length of lengths) {
+            const result = written(label, destination(length));
+
+            expect(result.size, `label ${size}, destination ${length}`).toBeLessThanOrEqual(
+              FACTOR[shape]! * result.input + OVERHEAD,
+            );
+            // Wherever the run was cut, the link reads back.
+            expect(result.back, `label ${size}, destination ${length}`).toEqual(
+              result.blocks[0]?.content,
+            );
+            // It is cut for every destination that leaves a piece a quarter
+            // of the reach, and written once for every one that does not.
+            expect(length > 1400 || result.spans > 1, `cut at destination ${length}`).toBe(true);
+            expect(
+              length < 1500 || result.size === result.input + 4,
+              `written once at destination ${length}`,
+            ).toBe(true);
+          }
+        }
+      },
+      120_000,
+    );
+
+    test.each(Object.keys(LABELS))(
+      'a %s label of 300,000 characters',
+      (shape) => {
+        const label = LABELS[shape]!(300_000);
+
+        for (const length of [16, 400, 1000, 1400, 1490, 1900, 1992, 1999]) {
+          const result = written(label, destination(length), ['bold']);
+
+          expect(result.size, `destination ${length}`).toBeLessThanOrEqual(
+            FACTOR[shape]! * result.input + OVERHEAD,
+          );
+        }
+
+        const result = written(label, destination(1000));
+
+        expect(result.spans).toBeGreaterThan(1);
+        expect(result.back).toEqual(result.blocks[0]?.content);
+      },
+      120_000,
+    );
+
+    // The worst there is: a destination of nothing but escapes, written
+    // twice as long as it counts, beside the label that leaves every other
+    // piece nearly empty -- and labels that are all escapes themselves.
+    test('the bound holds for a destination and a label that are all escapes', () => {
+      for (const length of [400, 1000, 1400, 1480, 1490, 1600, 1990]) {
+        for (const label of [LABELS.mixed!(30000), '*'.repeat(30000), '* '.repeat(15000)]) {
+          const result = written(label, destination(length, '|'));
+
+          expect(result.size, `destination ${length}`).toBeLessThanOrEqual(
+            WORST * label.length + OVERHEAD,
+          );
+          expect(result.back, `destination ${length}`).toEqual(result.blocks[0]?.content);
+        }
+      }
+    });
+
+    test("the finding's cases", () => {
+      const own = destination(1950);
+      const spaced = written(LABELS.spaced!(3000), destination(1000));
+
+      // A link labelled with its own URL, past what a piece can carry: once.
+      expect(written(own, own).markdown).toBe(`[${own}](${own})`);
+      // Pieces of label beside 1,000 characters of URL, not one a word.
+      expect(spaced.spans).toBe(4);
+      expect(spaced.size).toBeLessThan(8000);
+      expect(spaced.back).toEqual(spaced.blocks[0]?.content);
+      expect(() => written('u'.repeat(280_000), destination(1992))).not.toThrow();
+    });
+
+    // A run with no link has only its tags to repeat, and a piece that
+    // escaping wrote long was cut again a word at a time, each word in its
+    // own tags.
+    test('a piece is not cut again for what escaping added', () => {
+      const blocks = start([
+        b({ content: [{ text: '*a '.repeat(2000).trim(), marks: ['bold'] }] }),
+      ]);
+      const markdown = toMarkdown({ blocks });
+
+      expect(markdown.split('<strong>').length - 1).toBeLessThanOrEqual(5);
+      expect(throughMarkdown(blocks)[0]?.content).toEqual(blocks[0]?.content);
+    });
+
+    test.each(Object.keys(LABELS))(
+      'a %s label beside a long URL is written in linear time',
+      (shape) => {
+        const href = destination(1400);
+
+        expect(
+          growth((size) => {
+            toMarkdown({ blocks: [b({ content: [{ text: LABELS[shape]!(size), link: href }] })] });
+          }, 10000),
+        ).toBeLessThan(LINEAR);
+      },
+      60_000,
+    );
+  });
+
   // An ATX heading is one line in every other reader, so a break inside one
   // is `<br>`: the span stays whole, and the break keeps its mark.
   test('a heading writes a break inside a formatted run as <br>', () => {
@@ -1451,16 +1842,28 @@ describe('a link longer than the reader reaches', () => {
     },
   );
 
-  test.each([
-    // Room for a word at a time beside the URL: each word is its own piece.
-    ['a URL that leaves room for a word', `https://a.test/${'u'.repeat(1975)}`, 60],
-    // Written twice as long as it reads (every `|` escaped), but readable in
-    // pieces beside a label.
-    ['a URL written longer than it reads', `https://a.test/${'|'.repeat(1385)}`, 400],
-  ])('a long label beside %s still comes back as one link', (_name, url, words) => {
-    const label = 'word '.repeat(words).trim();
+  // Room for a word at a time beside the URL: each word was its own piece,
+  // sixty copies of a 1,990-character URL for sixty words. A piece that can
+  // carry less than a quarter of the reach beside its destination is not
+  // worth the destination again, so the run is written once and comes back
+  // as its text, like any link the reader cannot reach.
+  test('a long label beside a URL that leaves room for a word is written once', () => {
+    const url = `https://a.test/${'u'.repeat(1975)}`;
+    const label = 'word '.repeat(60).trim();
     const markdown = toMarkdown({ blocks: [b({ content: t(label, { link: url }) })] });
 
+    expect(markdown).toBe(`[${label}](${url})`);
+    expect(blocksFromMarkdown(markdown)[0]?.content).toEqual([{ text: `[${label}](${url})` }]);
+  });
+
+  // Written twice as long as it reads (every `|` escaped), but readable in
+  // pieces beside a label: the room is counted as the reader counts it.
+  test('a long label beside a URL written longer than it reads still comes back as one link', () => {
+    const url = `https://a.test/${'|'.repeat(1385)}`;
+    const label = 'word '.repeat(400).trim();
+    const markdown = toMarkdown({ blocks: [b({ content: t(label, { link: url }) })] });
+
+    expect(markdown.split('](').length - 1).toBe(4);
     expect(blocksFromMarkdown(markdown)[0]?.content).toEqual([{ text: label, link: url }]);
   });
 
@@ -1653,12 +2056,17 @@ describe('audit 16', () => {
     },
   );
 
+  // An icon is one character (`normalizeCalloutIcon`), so the model holds
+  // none with a line break; the writer still puts a label it is handed on one
+  // line, and what is read back is the icon the model would have kept.
   test('a callout icon holding a line break keeps its callout', () => {
     const blocks = [b({ type: 'callout', icon: 'a\nb', content: t('text') })];
+    expect(toMarkdown({ blocks })).toBe('> [!a b] text');
     const back = throughMarkdown(blocks);
     expect(back).toHaveLength(1);
     expect(back[0]?.type).toBe('callout');
-    expect(back[0]?.icon).toBe('a b');
+    expect(back[0]?.icon).toBe('a');
+    expect(start(blocks)[0]?.icon).toBe('a');
   });
 
   // The other edge of `inOpenDestination`'s plain form: a closed angle form
@@ -1828,10 +2236,25 @@ describe('audit 20', () => {
     expect(toMarkdown({ blocks: image })).toBe(`![${written}](/x.png)`);
     expect(throughMarkdown(image)[0]?.alt).toBe(label);
 
+    // The writer escapes whatever label it is handed; the model keeps an
+    // icon's first character, here and when the label is read back.
     const callout = [b({ type: 'callout', icon: label, content: t('x') })];
     expect(toMarkdown({ blocks: callout })).toBe(`> [!${written}] x`);
-    expect(throughMarkdown(callout)[0]?.icon).toBe(label);
+    expect(throughMarkdown(callout)[0]?.icon).toBe(label[0]);
+    expect(start(callout)[0]?.icon).toBe(label[0]);
   });
+
+  // One character that the label has to escape, as an icon the model holds.
+  test.each(['[', ']', '\\', '*', '_', '`', '<', '&', '!', '~', '#', '$'])(
+    'a callout icon %j round-trips',
+    (icon) => {
+      const callout = [b({ type: 'callout', icon, content: t('x') })];
+      expect(start(callout)[0]?.icon).toBe(icon);
+      expect(throughMarkdown(callout).map((block) => [block.type, block.icon])).toEqual([
+        ['callout', icon],
+      ]);
+    },
+  );
 
   test.each([
     ['/a<b', '[x](</a%3Cb>)'],
@@ -2844,7 +3267,10 @@ describe('audit 28', () => {
     const callout = b({ type: 'callout', icon, content: t('x') });
     const markdown = toMarkdown({ blocks: [callout] });
     expect(markdown).not.toContain(`[!${icon}]`);
-    expect(blocksFromMarkdown(markdown)[0]?.icon).toBe(icon);
+    // Read back whole and then held to one character, as the model holds it.
+    expect(blocksFromMarkdown(markdown).map((block) => [block.type, block.icon])).toEqual([
+      ['callout', icon[0]],
+    ]);
   });
 });
 

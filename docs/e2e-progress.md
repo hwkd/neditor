@@ -16,37 +16,39 @@ Tracks the plan in [e2e-test-plan.md](e2e-test-plan.md). Updated each loop itera
 
 ## Status
 
-| #   | Spec                        | Status                                                                                                                |
-| --- | --------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| 01  | mount.spec.ts               | ✅ 3 engines                                                                                                          |
-| 02  | typing.spec.ts              | ✅ 3 engines                                                                                                          |
-| 03  | structure-keys.spec.ts      | ✅ 3 engines; F2 fixed                                                                                                |
-| 04  | input-rules.spec.ts         | ✅ 3 engines (30 cases each)                                                                                          |
-| 05  | slash-menu.spec.ts          | ✅ 3 engines; F3, F5 fixed                                                                                            |
-| 06  | formatting.spec.ts          | ✅ 3 engines                                                                                                          |
-| 07  | links.spec.ts               | ✅ 3 engines                                                                                                          |
-| 08  | block-selection.spec.ts     | ✅ 3 engines; F6 fixed                                                                                                |
-| 09  | gutter-drag.spec.ts         | ✅ 3 engines (release-outside-window step skipped on Firefox: Playwright sends no event there)                        |
-| 10  | pointer-select.spec.ts      | ✅ 3 engines; F7, F8 fixed                                                                                            |
-| 11  | clipboard.spec.ts           | ✅ 3 engines; F8 fixed; `<details>` case skipped on WebKit (engine sanitiser)                                         |
-| 12  | drop.spec.ts                | ✅ 3 engines (D5 in-editor text drag: Firefox only — Playwright cannot start a native text drag in Chromium/WebKit)   |
-| 13  | history.spec.ts             | ✅ 3 engines, time via `page.clock`                                                                                   |
-| 16  | tables.spec.ts              | ✅ 3 engines; F13 fixed                                                                                               |
-| 17  | read-only.spec.ts           | ✅ 3 engines (RO5 is covered by pointer-select P3)                                                                    |
-| 21  | a11y.spec.ts                | ✅ 3 engines; F9 fixed                                                                                                |
-| 14  | special-blocks.spec.ts      | ✅ 3 engines                                                                                                          |
-| 15  | images.spec.ts              | ✅ 3 engines                                                                                                          |
-| 18  | popovers.spec.ts            | ✅ 3 engines, desktop and 375 px viewports                                                                            |
-| 19  | embedding.spec.ts           | ✅ 3 engines; F10 fixed                                                                                               |
-| 20  | theming.spec.ts             | ✅ V1–V5 on 3 engines; V6 screenshots on Linux Chromium only (baselines from the Playwright v1.63 container)          |
-| 22  | ime.spec.ts                 | ✅ Chromium (CDP); skipped elsewhere by design (R3)                                                                   |
-| 23  | touch.spec.ts               | ✅ `chromium-touch` (CDP touch); F11, F12 fixed; O1 noted                                                             |
-| 24  | api.spec.ts                 | ✅ 3 engines                                                                                                          |
-| 25  | round-trip.spec.ts          | ✅ 3 engines; golden Markdown built from keystrokes; F1, F4 fixed                                                     |
-| 26  | package.spec.ts             | ✅ 3 engines: CDN import + code-split chunk, strict CSP with and without nonce, `styles.css`, model entry in a Worker |
-| 27  | demo.spec.ts                | ✅ 3 engines against the Astro demo on :4391 (started by the Playwright config)                                       |
-| 28  | perf.spec.ts                | ✅ Chromium: p95 keystroke in a 2000-block doc, 1 MB paste, 1024-deep list, 1000-row table                            |
-| CI  | `.github/workflows/e2e.yml` | ✅ added, non-gating (D1); root `pnpm run e2e` builds then runs                                                       |
+| #   | Spec                                  | Status                                                                                                                |
+| --- | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| 01  | mount.spec.ts                         | ✅ 3 engines                                                                                                          |
+| 02  | typing.spec.ts                        | ✅ 3 engines                                                                                                          |
+| 03  | structure-keys.spec.ts                | ✅ 3 engines; F2 fixed                                                                                                |
+| 04  | input-rules.spec.ts                   | ✅ 3 engines (30 cases each)                                                                                          |
+| 05  | slash-menu.spec.ts                    | ✅ 3 engines; F3, F5 fixed                                                                                            |
+| 06  | formatting.spec.ts                    | ✅ 3 engines                                                                                                          |
+| 07  | links.spec.ts                         | ✅ 3 engines                                                                                                          |
+| 08  | block-selection.spec.ts               | ✅ 3 engines; F6 fixed                                                                                                |
+| 09  | gutter-drag.spec.ts                   | ✅ 3 engines (release-outside-window step skipped on Firefox: Playwright sends no event there)                        |
+| 10  | pointer-select.spec.ts                | ✅ 3 engines; F7, F8 fixed                                                                                            |
+| 10  | pointer-select-trailing-space.spec.ts | Firefox only (a Firefox pref): a double-click drag keeps its trailing space under a peer’s update                     |
+| 11  | clipboard.spec.ts                     | ✅ 3 engines; F8 fixed; `<details>` case skipped on WebKit (engine sanitiser)                                         |
+| 12  | drop.spec.ts                          | ✅ 3 engines (D5 in-editor text drag: Firefox only — Playwright cannot start a native text drag in Chromium/WebKit)   |
+| 13  | history.spec.ts                       | ✅ 3 engines, time via `page.clock`                                                                                   |
+| 16  | tables.spec.ts                        | ✅ 3 engines; F13 fixed                                                                                               |
+| 17  | read-only.spec.ts                     | ✅ 3 engines (RO5 is covered by pointer-select P3)                                                                    |
+| 21  | a11y.spec.ts                          | ✅ 3 engines; F9 fixed                                                                                                |
+| 14  | special-blocks.spec.ts                | ✅ 3 engines                                                                                                          |
+| 15  | images.spec.ts                        | ✅ 3 engines                                                                                                          |
+| 18  | popovers.spec.ts                      | ✅ 3 engines, desktop and 375 px viewports                                                                            |
+| 19  | embedding.spec.ts                     | ✅ 3 engines; F10 fixed                                                                                               |
+| 20  | theming.spec.ts                       | ✅ V1–V5 on 3 engines; V6 screenshots on Linux Chromium only (baselines from the Playwright v1.63 container)          |
+| 22  | ime.spec.ts                           | ✅ Chromium (CDP); skipped elsewhere by design (R3)                                                                   |
+| 23  | touch.spec.ts                         | ✅ `chromium-touch` (CDP touch); F11, F12 fixed; O1 noted                                                             |
+| 24  | api.spec.ts                           | ✅ 3 engines                                                                                                          |
+| 25  | round-trip.spec.ts                    | ✅ 3 engines; golden Markdown built from keystrokes; F1, F4 fixed                                                     |
+| 26  | package.spec.ts                       | ✅ 3 engines: CDN import + code-split chunk, strict CSP with and without nonce, `styles.css`, model entry in a Worker |
+| 27  | demo.spec.ts                          | ✅ 3 engines against the Astro demo on :4391 (started by the Playwright config)                                       |
+| 28  | perf.spec.ts                          | ✅ Chromium: p95 keystroke in a 2000-block doc, 1 MB paste, 1024-deep list, 1000-row table                            |
+| 30  | math.spec.ts                          | Runs on 3 engines: typing, popover, deletions, clipboard, arrows and clicks at a formula; axe                         |
+| CI  | `.github/workflows/e2e.yml`           | ✅ added, non-gating (D1); root `pnpm run e2e` builds then runs                                                       |
 
 **P0 complete** — full run: 561 passed, 5 skipped (each with a recorded reason), every ✘ an expected failure naming its finding; 56 s locally across 3 engines.
 

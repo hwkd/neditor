@@ -189,6 +189,12 @@ export class History {
    * were replaced -- for an edit the editor made on its own and withdraws
    * before anything else happened, so that undo never steps through it.
    * Returns false, and changes nothing, when anything has been recorded since.
+   *
+   * What the caller puts in the withdrawn edit's place is now the edit of the
+   * entry left on top, so that entry takes the next {@link History.settle}:
+   * left as it had settled before the withdrawn edit, redo came back to the
+   * caret from before it (`x $a$5`, the formula taken back by the 5: caret 5
+   * for 6).
    */
   withdraw(blocks: readonly Block[]): boolean {
     if (this.#undo.at(-1)?.blocks !== blocks) {
@@ -196,6 +202,7 @@ export class History {
     }
 
     this.#undo.pop();
+    this.#settling = this.#undo.at(-1) ?? null;
     this.breakRun();
     return true;
   }

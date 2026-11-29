@@ -1,5 +1,6 @@
 import { expect, MOD, test } from '../helpers/test.ts';
 import type { Block } from '@neditor/core';
+import type { Locator, Page } from '@playwright/test';
 import type { EditorPage } from '../helpers/editor.ts';
 
 test.describe('02 · typing & caret', () => {
@@ -1511,5 +1512,230 @@ test.describe('02b · arrows across block edges', () => {
     await page.keyboard.press('Backspace');
     expect((await editor.texts())[0]).toBe('bol');
     expect((await editor.selection())?.marks).toEqual(['bold']);
+  });
+});
+
+/*
+ * Firefox's own Delete does nothing with the caret at the end of a text node
+ * that ends in a line break when the next character is in another node --
+ * the start of a line in front of bold, linked or code text. Its target
+ * range there holds no character. The key silently did nothing, and the
+ * `input` that followed reported a `change` for a document that had not
+ * changed, with no history entry (29 Nov audit, found beside V3E).
+ */
+test.describe('02c · Delete at a line start in front of formatted text', () => {
+  const doc = (content: Block['content']) => ({
+    blocks: [{ id: 'g', type: 'paragraph' as const, depth: 0, content }],
+  });
+  const content = async (editor: { blockData(id: string): Promise<Block | undefined> }) =>
+    (await editor.blockData('g'))?.content;
+
+  for (const [name, run] of [
+    ['bold', { marks: ['bold'] }],
+    ['code', { marks: ['code'] }],
+    ['linked', { link: 'https://a.test/' }],
+  ] as const) {
+    test(`T20 Delete takes the first ${name} character, as one change and one undo step`, async ({
+      editor,
+    }) => {
+      await editor.load({ doc: 'paragraphs' });
+      const start = [{ text: 'ab\n' }, { text: 'Zq', ...run }, { text: 'cd' }] as Block['content'];
+      await editor.setDocument(doc(start));
+      await editor.placeCaret('g', 3);
+      await editor.clearLog();
+      await editor.press('Delete');
+
+      expect(await content(editor)).toEqual([
+        { text: 'ab\n' },
+        { text: 'q', ...run },
+        { text: 'cd' },
+      ]);
+      expect((await editor.selection())?.range).toEqual({ start: 3, end: 3 });
+      expect(await editor.events('change')).toHaveLength(1);
+
+      await editor.press('Delete');
+      expect(await content(editor)).toEqual([{ text: 'ab\ncd' }]);
+
+      // A held Delete is one step.
+      await editor.press(`${MOD}+z`);
+      expect(await content(editor)).toEqual(start);
+    });
+  }
+
+  test('T20b a whole character goes, and the break before it stays', async ({ editor }) => {
+    await editor.load({ doc: 'paragraphs' });
+    await editor.setDocument(doc([{ text: 'ab\n\n' }, { text: '👍🏽q', marks: ['bold'] }]));
+    await editor.placeCaret('g', 4);
+    await editor.press('Delete');
+    expect(await content(editor)).toEqual([{ text: 'ab\n\n' }, { text: 'q', marks: ['bold'] }]);
+  });
+
+  test('T20c an input that changes nothing reports no change', async ({ editor, page }) => {
+    await editor.load({ doc: 'paragraphs' });
+    await editor.setDocument(doc([{ text: 'abcd' }]));
+    await editor.placeCaret('g', 2);
+    await editor.clearLog();
+    // What a browser's no-op deletion leaves: an `input`, and the same text.
+    await page.evaluate(() => {
+      const host = window.__e2e.editor.element.querySelector(
+        '[data-block-id="g"] .neditor-block__content',
+      )!;
+      host.dispatchEvent(
+        new InputEvent('input', { inputType: 'deleteContentForward', bubbles: true }),
+      );
+    });
+
+    expect(await editor.events('change')).toHaveLength(0);
+    expect(await editor.canUndo()).toBe(false);
+  });
+});
+
+/*
+ * V4E-1 (29 Nov audit, review): the letter typed straight after a line break
+ * is written by the editor (so that it has the marks the caret had before
+ * the break), and that path put the caret back by revealing the whole host:
+ * in a block taller than the window the page jumped until the block's edge
+ * met the window's, 150 to 250px, on the first letter after every break. A
+ * key that types in place leaves the page where it is.
+ */
+test.describe('02d · typing in a block taller than the window does not scroll the page', () => {
+  const lines = (count: number) =>
+    Array.from({ length: count }, (_, index) => `line ${index + 1}`).join('\n');
+  const tall = (type: Block['type']): { blocks: Block[] } => ({
+    blocks: [
+      { id: 'top', type: 'paragraph', depth: 0, content: [{ text: 'Top' }] },
+      { id: 'g', type, depth: 0, content: [{ text: lines(70) }] },
+      ...Array.from({ length: 30 }, (_, index): Block => ({
+        id: `after-${index}`,
+        type: 'paragraph',
+        depth: 0,
+        content: [{ text: `After ${index}` }],
+      })),
+    ],
+  });
+  /** Scrolls so `locator`'s bottom is 220px above the window's, or its top 150px below. */
+  async function show(page: Page, locator: Locator, edge: 'bottom' | 'top'): Promise<void> {
+    await locator.evaluate((element, edge) => {
+      const box = element.getBoundingClientRect();
+      window.scrollTo(
+        0,
+        edge === 'bottom'
+          ? window.scrollY + box.bottom - window.innerHeight + 220
+          : window.scrollY + box.top - 150,
+      );
+    }, edge);
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done(null))));
+  }
+  const scrollY = (page: Page) => page.evaluate(() => Math.round(window.scrollY));
+
+  for (const [name, type, key] of [
+    ['Enter in a code block', 'code', 'Enter'],
+    ['Shift+Enter in a paragraph', 'paragraph', 'Shift+Enter'],
+  ] as const) {
+    for (const edge of ['bottom', 'top'] as const) {
+      test(`T21 ${name}, then a letter, with the block's ${edge} on screen`, async ({
+        editor,
+        page,
+      }) => {
+        await editor.load({ doc: 'paragraphs' });
+        await editor.setDocument(tall(type));
+        const length = lines(70).length;
+        const at = edge === 'bottom' ? length : 0;
+
+        await editor.placeCaret('g', at);
+        await show(page, editor.content('g'), edge);
+        await editor.press(key);
+        await editor.settleScroll();
+        const before = await scrollY(page);
+        await editor.type('x');
+        await editor.settleScroll();
+
+        expect(await scrollY(page)).toBe(before);
+        expect((await editor.selection())?.range).toEqual({ start: at + 2, end: at + 2 });
+        await editor.type('y');
+        expect(await scrollY(page)).toBe(before);
+      });
+    }
+  }
+
+  // An inline rule re-draws the block and puts the caret back; revealing the
+  // whole host there lined one of its edges up with the window's.
+  for (const edge of ['bottom', 'top'] as const) {
+    test(`T21d an inline rule fired in a paragraph taller than the window, its ${edge} on screen`, async ({
+      editor,
+      page,
+    }) => {
+      await editor.load({ doc: 'paragraphs' });
+      await editor.setDocument(tall('paragraph'));
+      const at = edge === 'bottom' ? lines(70).length : 0;
+
+      await editor.placeCaret('g', at);
+      await show(page, editor.content('g'), edge);
+      await editor.settleScroll();
+      const before = await scrollY(page);
+      await editor.type('**x**');
+      await editor.settleScroll();
+
+      expect((await editor.blockData('g'))?.content).toContainEqual({ text: 'x', marks: ['bold'] });
+      expect(await scrollY(page)).toBe(before);
+      await editor.type('y');
+      expect(await scrollY(page)).toBe(before);
+    });
+  }
+
+  test('T21b Enter in a table cell taller than the window, then a letter', async ({
+    editor,
+    page,
+  }) => {
+    await editor.load({ doc: 'paragraphs' });
+    await editor.setDocument({
+      blocks: [
+        { id: 'top', type: 'paragraph', depth: 0, content: [{ text: 'Top' }] },
+        {
+          id: 'g',
+          type: 'table',
+          depth: 0,
+          content: [],
+          rows: [[[{ text: lines(60) }], [{ text: 'H2' }]]],
+        },
+        ...Array.from({ length: 30 }, (_, index): Block => ({
+          id: `after-${index}`,
+          type: 'paragraph',
+          depth: 0,
+          content: [{ text: `After ${index}` }],
+        })),
+      ],
+    });
+    const length = lines(60).length;
+
+    await editor.placeCaret('g', length, length, { row: 0, column: 0 });
+    await show(page, editor.cell('g', 0, 0), 'bottom');
+    await editor.press('Enter');
+    await editor.settleScroll();
+    const before = await scrollY(page);
+    await editor.type('x');
+    await editor.settleScroll();
+
+    expect(await scrollY(page)).toBe(before);
+    expect((await editor.blockData('g'))?.rows?.[0]?.[0]).toEqual([{ text: `${lines(60)}\nx` }]);
+  });
+
+  // The same placement, on main too: a letter typed over a selection is
+  // written by the editor (`#typeOver`).
+  test('T21c a letter typed over a selection in a tall block', async ({ editor, page }) => {
+    await editor.load({ doc: 'paragraphs' });
+    await editor.setDocument(tall('paragraph'));
+    const length = lines(70).length;
+
+    await editor.placeCaret('g', length - 2, length);
+    await show(page, editor.content('g'), 'bottom');
+    const before = await scrollY(page);
+    await editor.type('x');
+    await editor.settleScroll();
+
+    expect(await scrollY(page)).toBe(before);
+    expect((await editor.blockData('g'))?.content).toEqual([
+      { text: `${lines(70).slice(0, -2)}x` },
+    ]);
   });
 });

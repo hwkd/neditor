@@ -1,7 +1,12 @@
 import type { Block, BlockType } from '../model/document.ts';
-import { DEFAULT_CALLOUT_ICON, MAX_DEPTH, createBlock } from '../model/document.ts';
+import {
+  DEFAULT_CALLOUT_ICON,
+  MAX_DEPTH,
+  createBlock,
+  normalizeCalloutIcon,
+} from '../model/document.ts';
 import type { TableRows } from '../model/table.ts';
-import { normalizeTableRows } from '../model/table.ts';
+import { splitTableRows } from '../model/table.ts';
 import { sanitizeReadImageUrl, sanitizeReadUrl } from '../util/url.ts';
 import type { RichText } from '../model/rich-text.ts';
 import {
@@ -49,7 +54,12 @@ export { normalizeLineBreaks };
  * marker that any trailing-whitespace trim silently turns into a paragraph.
  */
 const BLOCK_PREFIXES: ReadonlyArray<readonly [RegExp, BlockType]> = [
-  [/^###(?:\s+|$)/, 'heading3'],
+  // Nothing deeper than a third level exists, and the HTML reader reads
+  // `<h4>` to `<h6>` as one: collapsing beats discarding the structure. Read
+  // as text, `#### Title` kept its hashes, which the writer then escaped for
+  // good. Seven are no heading to any reader. (Typing converts at `### ` at
+  // the latest, so the typed rule stops there.)
+  [/^#{3,6}(?:\s+|$)/, 'heading3'],
   [/^##(?:\s+|$)/, 'heading2'],
   [/^#(?:\s+|$)/, 'heading1'],
   // A to-do is a list item whose marker is a checkbox, so it wins over the list.
@@ -599,6 +609,42 @@ function joinSoftBreaks(lines: readonly string[]): string[] {
 /** Removes backslash escapes without interpreting anything else. */
 function stripEscapes(text: string): string {
   return text.replace(/\\(.)/g, (whole, char: string) => (ESCAPABLE.test(char) ? char : whole));
+}
+
+/**
+ * A destination without its backslash escapes, as the inline rules read one
+ * (`DESTINATION_ESCAPE`): any ASCII punctuation, not `ESCAPABLE` alone. An
+ * image alone on a line used the narrower set, so `![a](https://a.test/x\@y)`
+ * named one picture on its own line and another after text.
+ */
+function stripDestinationEscapes(destination: string): string {
+  return destination.replace(/\\(.)/g, (whole, char: string) =>
+    ASCII_PUNCTUATION.test(char) ? char : whole,
+  );
+}
+
+/**
+ * An ATX heading's text without its closing sequence: `## Title ##` is the
+ * heading "Title" (CommonMark 4.2). A trailing run of `#` closes when a space
+ * or a tab stands before it, or when it is all there is; `Title#` and an
+ * escaped `Title \#` -- how the writer spells text that ends in hashes
+ * (`escapeClosingSequence`) -- keep theirs. Walked back from the end, never
+ * matched with a pattern retried along the line.
+ */
+function withoutClosingSequence(text: string): string {
+  let at = text.length;
+
+  while (at > 0 && text.charCodeAt(at - 1) === 35) {
+    at -= 1;
+  }
+
+  if (at === text.length) {
+    return text;
+  }
+
+  const before = text[at - 1];
+
+  return at === 0 || before === ' ' || before === '\t' ? text.slice(0, at).trimEnd() : text;
 }
 
 /**
@@ -1595,9 +1641,14 @@ export function blocksFromMarkdown(text: string): Block[] {
     table = null;
 
     if (rows.length > 0) {
-      const block = createBlock('table', [], tableDepth);
-      block.rows = normalizeTableRows(rows);
-      blocks.push(block);
+      // One block per grid: a table longer than a block may hold goes on in
+      // the next one, where it used to be cut at the cap.
+      for (const grid of splitTableRows(rows)) {
+        const block = createBlock('table', [], tableDepth);
+        block.rows = grid;
+        blocks.push(block);
+      }
+
       return;
     }
 
@@ -1712,7 +1763,8 @@ export function blocksFromMarkdown(text: string): Block[] {
       // An empty destination is an image block with no picture yet -- the
       // writer's own spelling of one. Anything else has to be a usable source.
       const destination = image[2] ?? image[3] ?? '';
-      const src = destination === '' ? '' : sanitizeReadImageUrl(stripEscapes(destination));
+      const src =
+        destination === '' ? '' : sanitizeReadImageUrl(stripDestinationEscapes(destination));
 
       if (src !== null) {
         const caption = breakAt === -1 ? '' : line.slice(breakAt + 1);
@@ -1740,7 +1792,9 @@ export function blocksFromMarkdown(text: string): Block[] {
 
       if (callout) {
         type = 'callout';
-        icon = stripEscapes(callout[1] ?? '');
+        // By the model's one rule for an icon, so what a paste makes is what a
+        // reload keeps.
+        icon = normalizeCalloutIcon(stripEscapes(callout[1] ?? ''));
         rest = rest.slice(callout[0].length);
       }
     } else if (type === 'bulleted_list') {
@@ -1760,7 +1814,8 @@ export function blocksFromMarkdown(text: string): Block[] {
       }
     }
 
-    const source = type.startsWith('heading') ? breaksFromHtml(rest) : rest;
+    // Not a setext heading, which has no closing sequence and is read above.
+    const source = type.startsWith('heading') ? breaksFromHtml(withoutClosingSequence(rest)) : rest;
     const inline = readInlineImages(source);
     const imageBlocks = (inline?.images ?? []).map((image) => {
       const block = createBlock('image', [], depth);

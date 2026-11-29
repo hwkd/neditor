@@ -225,6 +225,7 @@ describe('theme tokens', () => {
         ['URL error on a popover', read('--neditor-danger'), raised],
         ['placeholder in a code block', read('--neditor-placeholder'), codeBg],
         ['placeholder in a callout', read('--neditor-placeholder'), callout],
+        ['placeholder in a popover field', read('--neditor-placeholder'), raised],
         ['inline code', read('--neditor-code-text'), codeBg],
         ['inline code in a callout', read('--neditor-code-text'), codeInCallout],
       ] as const) {
@@ -614,6 +615,22 @@ describe('rules whose effect happy-dom cannot observe, pinned as written', () =>
     expect(start, `${selector} exists`).toBeGreaterThan(-1);
     return NEDITOR_STYLES.slice(start, NEDITOR_STYLES.indexOf('}', start));
   };
+
+  /**
+   * UI-3. The link, image URL, alt, icon and equation fields had no
+   * placeholder rule, so each engine drew its own grey: 2.35:1 (WebKit) and
+   * 3.11:1 (Firefox) on the light popover, 3.33:1 (Chromium) on the dark one.
+   * The pairing the rule names is measured above ("placeholder in a popover
+   * field"); this pins that the rule draws it, and opaque -- Firefox's own
+   * sheet puts a placeholder at 0.54. happy-dom computes no pseudo-element,
+   * so the drawn colour is checked in every engine in e2e (theming V8).
+   */
+  test("a popover field's placeholder is drawn in the placeholder token, opaque", () => {
+    const body = rule('.neditor-portal input::placeholder');
+
+    expect(body).toContain('color: var(--neditor-placeholder);');
+    expect(body).toContain('opacity: 1;');
+  });
 
   /**
    * UI-9. Generated content is part of the accessible name, so an empty

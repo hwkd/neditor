@@ -54,6 +54,70 @@ test.describe('17 · read-only', () => {
     await page.keyboard.press(`${MOD}+z`);
   });
 
+  /**
+   * UI-1. The README's keyboard contract: a read-only to-do's checkbox stays
+   * in the tab order, since it is the to-do's state and the text beside it
+   * takes no caret. It was tabindex=-1 in every view, so Tab from the field
+   * before the editor stopped on the link, then the chevron, then left. The
+   * finding's literal steps, then the press the stop must not take.
+   */
+  test('RO2b Tab stops on a read-only to-do checkbox, which shows focus and takes no press', async ({
+    editor,
+    page,
+  }) => {
+    await editor.load({ doc: 'kitchen-sink', editable: false });
+    const before = await editor.doc();
+    const checkbox = editor.block('td').locator('.neditor-block__checkbox');
+    const stops: string[] = [];
+
+    await page.locator('#before').focus();
+
+    for (let press = 0; press < 8 && stops.at(-1) !== 'after'; press++) {
+      await page.keyboard.press('Tab');
+      stops.push(
+        await page.evaluate(() => {
+          const active = document.activeElement!;
+          return active.id || active.className;
+        }),
+      );
+    }
+
+    // Less the link in the paragraph above, which WebKit's Tab passes by.
+    expect(stops.filter((stop) => stop !== 'neditor-link')).toEqual([
+      'neditor-block__checkbox',
+      'neditor-block__chevron',
+      'after',
+    ]);
+
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Shift+Tab');
+    await expect(checkbox).toBeFocused();
+    await expect(checkbox).toHaveAttribute('aria-readonly', 'true');
+    await expect(checkbox).toHaveAttribute('aria-checked', 'true');
+    // The ring every keyboard-reachable control draws.
+    expect(
+      await checkbox.evaluate((element) => {
+        const style = getComputedStyle(element);
+        return style.outlineStyle !== 'none' && Number.parseFloat(style.outlineWidth) >= 2;
+      }),
+    ).toBe(true);
+
+    await page.keyboard.press('Space');
+    await page.keyboard.press('Enter');
+    await checkbox.click();
+    await expect(checkbox).toHaveAttribute('aria-checked', 'true');
+    expect(await editor.doc()).toEqual(before);
+    expect(await editor.events('change')).toEqual([]);
+    expect(await editor.canUndo()).toBe(false);
+
+    // Editable, the caret is in the text and the box is out of the order
+    // again; locked once more, it is back in it.
+    await page.evaluate(() => window.__e2e.editor.setEditable(true));
+    await expect(checkbox).toHaveAttribute('tabindex', '-1');
+    await page.evaluate(() => window.__e2e.editor.setEditable(false));
+    await expect(checkbox).toHaveAttribute('tabindex', '0');
+  });
+
   test('RO3 no toolbar, gutter or menu ever appears', async ({ editor, page }) => {
     await editor.load({ doc: 'kitchen-sink', editable: false });
     await editor.dragText(['para', 0], ['para', 5]);

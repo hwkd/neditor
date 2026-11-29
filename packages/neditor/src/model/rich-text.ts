@@ -250,11 +250,26 @@ export function cloneRichText(content: readonly TextRun[]): RichText {
   return content.map((run) => makeRun(run.text, run.marks, run.link, run.math));
 }
 
+/**
+ * `offset` inside `[0, total]`. One that is no number at all (NaN, or an
+ * argument left out) is 0: `Math.min` and `Math.max` hand NaN straight
+ * through, and every comparison with it is false, so a slice bounded by one
+ * was empty and the op built on it lost text -- `richInsert(content,
+ * undefined, x)` answered `x` alone.
+ */
+function clampOffset(offset: number, total: number): number {
+  // `typeof` first: `Number.isNaN(undefined)` is false. Whole, so that the
+  // two slices either side of an offset agree on where it is.
+  return typeof offset !== 'number' || Number.isNaN(offset)
+    ? 0
+    : Math.trunc(Math.max(0, Math.min(offset, total)));
+}
+
 /** Half-open slice `[start, end)` in character offsets. Clamps out-of-range. */
 export function richSlice(content: readonly TextRun[], start: number, end: number): RichText {
   const total = richLength(content);
-  const from = Math.max(0, Math.min(start, total));
-  const to = Math.max(from, Math.min(end, total));
+  const from = clampOffset(start, total);
+  const to = Math.max(from, clampOffset(end, total));
 
   if (from === to) {
     return [];
@@ -328,6 +343,37 @@ function withMark(run: TextRun, mark: Mark, active: boolean): TextRun {
   return makeRun(run.text, next, run.link, run.math);
 }
 
+/**
+ * `content` with each run of `[start, end)` replaced by `change`'s, which
+ * keeps the run's text: the one place a mark or a link is put on a range.
+ *
+ * The offsets are clamped once, here, and a range that is then empty or
+ * reversed changes nothing. Compared as they were given, a NaN or missing
+ * `end` passed for a range (every comparison with NaN is false) while each of
+ * the three slices read it as 0 on its own, and the text before `start` was
+ * written twice: "abcdefgh" marked from 2 to NaN came back "ababcdefgh".
+ */
+function formatRange(
+  content: readonly TextRun[],
+  start: number,
+  end: number,
+  change: (run: TextRun) => TextRun,
+): RichText {
+  const total = richLength(content);
+  const from = clampOffset(start, total);
+  const to = clampOffset(end, total);
+
+  if (from >= to) {
+    return normalizeRuns(content);
+  }
+
+  return richConcat(
+    richSlice(content, 0, from),
+    richSlice(content, from, to).map(change),
+    richSlice(content, to, total),
+  );
+}
+
 /** Adds or removes a mark across `[start, end)`. */
 export function richSetMark(
   content: readonly TextRun[],
@@ -336,17 +382,7 @@ export function richSetMark(
   mark: Mark,
   active: boolean,
 ): RichText {
-  const total = richLength(content);
-
-  if (start >= end) {
-    return normalizeRuns(content);
-  }
-
-  return richConcat(
-    richSlice(content, 0, start),
-    richSlice(content, start, end).map((run) => withMark(run, mark, active)),
-    richSlice(content, end, total),
-  );
+  return formatRange(content, start, end, (run) => withMark(run, mark, active));
 }
 
 /**
@@ -366,25 +402,29 @@ export function richToggleMark(
   return richSetMark(content, start, end, mark, !active);
 }
 
-/** Sets or clears a link across `[start, end)`. */
+/**
+ * Sets a link across `[start, end)`, or with `null` clears it.
+ *
+ * The href is held to the rule every run's link is (`makeRun`):
+ * `sanitizeReadUrl`, a destination as content holds one, so it has a scheme or
+ * is `#…`, `/…`, `//host` or an email address. One it refuses changes nothing.
+ * It used to clear the link already on the range, as `null` does: a bare
+ * `example.com`, which `sanitizeUrl` completes for a reader typing one, took
+ * the old link away and put none in its place. Pass `sanitizeUrl`'s answer for
+ * typed input, as the editor's `setLink` does.
+ */
 export function richSetLink(
   content: readonly TextRun[],
   start: number,
   end: number,
   href: string | null,
 ): RichText {
-  const total = richLength(content);
-
-  if (start >= end) {
+  if (typeof href === 'string' && sanitizeReadUrl(href) === null) {
     return normalizeRuns(content);
   }
 
-  return richConcat(
-    richSlice(content, 0, start),
-    richSlice(content, start, end).map((run) =>
-      makeRun(run.text, run.marks, href ?? undefined, run.math),
-    ),
-    richSlice(content, end, total),
+  return formatRange(content, start, end, (run) =>
+    makeRun(run.text, run.marks, href ?? undefined, run.math),
   );
 }
 

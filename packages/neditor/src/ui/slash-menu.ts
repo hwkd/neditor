@@ -164,7 +164,17 @@ export class SlashMenu {
     }
 
     this.#anchor = anchor;
-    positionPortal(this.#element, anchor, { prefer: 'below' });
+
+    // In a short window the menu is cut to the room beside the caret, and
+    // that room changes as the caret moves: a list that got shorter left the
+    // highlighted option under the cut. Only then, so a list the reader has
+    // scrolled by hand is not pulled back by every scroll of the page.
+    const shown = this.#list.clientHeight;
+    positionPortal(this.#element, anchor, { prefer: 'below', shrinks: true });
+
+    if (this.#list.clientHeight !== shown) {
+      this.#scrollActiveIntoView();
+    }
   }
 
   close(): void {
@@ -336,11 +346,13 @@ export class SlashMenu {
       this.#list.append(item);
     });
 
-    this.#scrollActiveIntoView();
-
+    // Placed first: the placement can cut the menu to the room beside the
+    // caret, and the highlighted option is brought into what is left.
     if (this.#anchor && this.#open) {
-      positionPortal(this.#element, this.#anchor, { prefer: 'below' });
+      positionPortal(this.#element, this.#anchor, { prefer: 'below', shrinks: true });
     }
+
+    this.#scrollActiveIntoView();
 
     // Opening and filtering end here, and the arrow keys and a mouse crossing
     // an item end in #highlight, which asks the same thing -- so every path

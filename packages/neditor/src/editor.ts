@@ -34,6 +34,7 @@ import {
   normalizeDocument,
   removeBlock,
   removeBlocks,
+  normalizeCalloutIcon,
   sameBlocks,
   sliceDocument,
   setBlockType,
@@ -96,7 +97,13 @@ import type { TableCommand } from './ui/table-toolbar.ts';
 import { TableToolbar } from './ui/table-toolbar.ts';
 import type { MathRenderer } from './view/math.ts';
 import { Renderer } from './view/renderer.ts';
-import { blocksFromHtml, blocksToHtml, parseRichText, richTextToHtml } from './view/rich-dom.ts';
+import {
+  blocksFromHtml,
+  blocksToHtml,
+  parseRichText,
+  dropPlaceholderBreak,
+  richTextToHtml,
+} from './view/rich-dom.ts';
 import type { OffsetRange } from './view/selection.ts';
 import type { SelectionReading, TreeSelection } from './view/selection.ts';
 import {
@@ -106,6 +113,7 @@ import {
   getCaretOffset,
   getSelectionEnds,
   getSelectionRange,
+  hostLength,
   selectionFor,
   readSelection,
   readSelectionAnchor,
@@ -126,8 +134,15 @@ import {
   setSelectionRange,
 } from './view/selection.ts';
 import { Emitter } from './util/emitter.ts';
-import { asElement, hasInputType, isElement, isNode, isShadowRoot } from './util/dom.ts';
-import { farUnit, firstGrapheme } from './util/grapheme.ts';
+import {
+  asElement,
+  hasInputType,
+  isApplePlatform,
+  isElement,
+  isNode,
+  isShadowRoot,
+} from './util/dom.ts';
+import { farUnit, graphemeEnd, graphemeStart } from './util/grapheme.ts';
 import { sanitizeImageUrl, sanitizeUrl } from './util/url.ts';
 
 export interface NEditorOptions {
@@ -617,32 +632,6 @@ function linkContextSelection(context: {
     : { start: context.caret, end: context.caret, backward: false };
 }
 
-/**
- * Whether this platform's shortcut modifier is Cmd rather than Ctrl.
- *
- * macOS gives Ctrl to the system's emacs-style caret bindings — Ctrl+B back a
- * character, Ctrl+E end of line, Ctrl+A start of line, Ctrl+K kill to the end —
- * and every native text field honours them. Treating Ctrl as a second Cmd
- * everywhere swallowed all four and typed bold, a link and a select-all
- * instead, which is both a broken caret and a shortcut collision no one asked
- * for. Elsewhere Ctrl is the shortcut modifier and Meta is a window-manager key
- * that means nothing here, so both keep being accepted there.
- *
- * Read from the mount point's own window rather than a global: the editor is
- * mounted into foreign documents on purpose. `userAgentData` first, since
- * `platform` is deprecated and frozen; both are anchored so a UA string that
- * merely mentions a platform later on cannot match.
- */
-function isApplePlatform(view: (Window & typeof globalThis) | null): boolean {
-  const agent = view?.navigator as
-    | (Navigator & { userAgentData?: { platform?: string } })
-    | undefined;
-
-  const platform = agent?.userAgentData?.platform ?? agent?.platform ?? '';
-
-  return /^(mac|iphone|ipad|ipod)/i.test(platform);
-}
-
 /** One editable host: a block's own content, or a single table cell. */
 /** What an in-flight composition needs to remember; see `#composition`. */
 /**
@@ -937,6 +926,18 @@ export interface NEditorEvents {
 
 /** Caret target meaning "the end of the block". */
 const CARET_END = Number.POSITIVE_INFINITY;
+
+/**
+ * Text that runs against a host's own direction (`#stepOverFormula`): in a
+ * left-to-right host a character of a right-to-left script's block (Hebrew
+ * through Arabic Extended-A, the presentation forms, the right-to-left
+ * planes); in a right-to-left host any other letter, or a digit, which is
+ * drawn left to right there.
+ */
+const OPPOSITE_TEXT = {
+  ltr: /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u,
+  rtl: /(?![\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}])[\p{L}\p{Nd}]/u,
+};
 
 /**
  * Pointer travel before a handle press, or a press the editor placed beside the
@@ -1499,13 +1500,11 @@ type ScreenBox = Pick<DOMRect, 'top' | 'bottom' | 'left' | 'right' | 'height'>;
  */
 function selectionBoxes(host: HTMLElement, range: Range): ScreenBox[] {
   if (range.collapsed) {
-    const probe = host.ownerDocument.createRange();
-
-    probe.selectNodeContents(host);
-    probe.setEnd(range.startContainer, range.startOffset);
-
-    const at = probe.toString().length;
-    const length = (host.textContent ?? '').length;
+    // In the model's offsets, as `isSoftWrap` reads them: counted through a
+    // Range's `toString()`, a caret after a formula was that formula's
+    // drawing too far along.
+    const at = offsetWithin(host, range.startContainer, range.startOffset) ?? 0;
+    const length = hostLength(host);
     const character = at < length ? characterBox(host, at) : null;
 
     if (character) {
@@ -1517,6 +1516,8 @@ function selectionBoxes(host: HTMLElement, range: Range): ScreenBox[] {
     const filler = host.lastChild;
 
     if (at === length && filler?.nodeName === 'BR') {
+      const probe = host.ownerDocument.createRange();
+
       probe.selectNode(filler);
       const box = probe.getBoundingClientRect();
 
@@ -1559,28 +1560,26 @@ function spanOf(boxes: readonly ScreenBox[]): ScreenBox | null {
   };
 }
 
-/** The box of the character at `offset` in `host`'s text, or null when it draws none. */
+/**
+ * The box of the character at `offset` in `host`'s text -- a formula is one,
+ * as everywhere offsets are counted -- or null when it draws none.
+ */
 function characterBox(host: HTMLElement, offset: number): DOMRect | null {
-  const walker = host.ownerDocument.createTreeWalker(host, NodeFilter.SHOW_TEXT);
-  let remaining = offset;
+  const from = locate(host, offset);
+  const to = locate(host, offset + 1);
+  const range = host.ownerDocument.createRange();
 
-  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
-    if (remaining < node.length) {
-      const range = host.ownerDocument.createRange();
+  range.setStart(from.node, from.offset);
+  range.setEnd(to.node, to.offset);
 
-      range.setStart(node, remaining);
-      range.setEnd(node, remaining + 1);
-
-      const rects = range.getClientRects();
-      const box = rects[rects.length - 1] ?? range.getBoundingClientRect();
-
-      return box.width > 0 || box.height > 0 ? box : null;
-    }
-
-    remaining -= node.length;
+  if (range.collapsed) {
+    return null;
   }
 
-  return null;
+  const rects = range.getClientRects();
+  const box = rects[rects.length - 1] ?? range.getBoundingClientRect();
+
+  return box.width > 0 || box.height > 0 ? box : null;
 }
 
 /**
@@ -1949,6 +1948,8 @@ export class NEditor {
   /** True when the editor supplied the root's accessible name and owes it back. */
   readonly #ownsAriaLabel: boolean;
   readonly #originalClassAttribute: string | null;
+  /** Whether the mount came with a `style` attribute, an empty one included. */
+  readonly #originalStyleAttribute: boolean;
   readonly #originalTheme: string | null;
   readonly #portals: readonly HTMLElement[];
 
@@ -2230,6 +2231,7 @@ export class NEditor {
     // that: a theme attribute left behind, or a `class=""` that was never
     // there, is residue the next mount -- or the host's own CSS -- trips over.
     this.#originalClassAttribute = this.#root.getAttribute('class');
+    this.#originalStyleAttribute = this.#root.hasAttribute('style');
     this.#originalTheme = this.#root.getAttribute('data-neditor-theme');
     this.#root.classList.add('neditor');
     this.#root.dataset.neditorTheme = theme;
@@ -2572,6 +2574,7 @@ export class NEditor {
       doc.addEventListener('focusin', this.#spendBackGuard, true);
     }
     this.#root.addEventListener('keyup', this.#flushAfterKey);
+    this.#root.addEventListener('keyup', this.#forgetDeleteKey);
     // Capture, so a scroll inside any container on the way down is heard: a
     // scroll event from an element does not bubble.
     this.#document.addEventListener('scroll', this.#handleViewportChange, true);
@@ -3760,7 +3763,10 @@ export class NEditor {
   /** Sets a callout's icon. Only the first character a reader sees is kept. */
   setCalloutIcon(id: string, icon: string): void {
     const block = findBlock(this.#blocks, id);
-    const first = firstGrapheme(icon);
+    // The model's one rule for an icon, as a stored document is read by: its
+    // own first-grapheme cut kept a control character the next load took out.
+    // Nothing left is no icon to set, and the callout keeps the one it has.
+    const first = normalizeCalloutIcon(icon);
 
     if (!block || block.type !== 'callout' || first === undefined || !this.#canEdit()) {
       return;
@@ -3855,6 +3861,7 @@ export class NEditor {
       }
     }
     this.#root.removeEventListener('keyup', this.#flushAfterKey);
+    this.#root.removeEventListener('keyup', this.#forgetDeleteKey);
     this.#removeExitStop();
     this.#cancelAfterKey();
 
@@ -3875,6 +3882,13 @@ export class NEditor {
     this.#emitter.clear();
     this.#root.classList.remove('neditor');
     MOUNTED.delete(this.#root);
+
+    // An empty `style` the mount did not come with goes too: nothing of the
+    // editor's writes one, but Firefox draws its find-as-you-type outline as
+    // an inline style on the focused root and leaves `style=""` behind.
+    if (!this.#originalStyleAttribute && this.#root.getAttribute('style') === '') {
+      this.#root.removeAttribute('style');
+    }
 
     if (this.#originalClassAttribute === null && this.#root.getAttribute('class') === '') {
       this.#root.removeAttribute('class');
@@ -5960,6 +5974,14 @@ export class NEditor {
     }
 
     if (!this.#editable) {
+      // A reader's block selection leaves focus on the root, where WebKit's
+      // Backspace goes back in history as it does on the page: it deletes
+      // nothing in a read-only view, and must not take the reader off it.
+      // Only a key aimed at the root; one on the page is the page's.
+      if (event.key === 'Backspace' && event.target === this.#root) {
+        event.preventDefault();
+      }
+
       return;
     }
 
@@ -6562,16 +6584,14 @@ export class NEditor {
         const range = getSelectionRange(target.content) ?? { start: 0, end: 0 };
         const current = this.#contentOf(target);
         const trimmed = richDelete(current, range.start, range.end);
+        const marks = this.#marksAtBreak(target, trimmed, range);
 
         this.#commitResolved(
           target,
-          richInsert(
-            trimmed,
-            range.start,
-            richFromPlainText('\n', richMarksAt(trimmed, range.start)),
-          ),
+          richInsert(trimmed, range.start, richFromPlainText('\n', marks.own)),
         );
         this.#placeAfterBreak(target.block.id, range.start + 1, target.cell);
+        this.#armAfterBreak(target, marks.after, range.start + 1);
         return true;
       }
 
@@ -7398,6 +7418,9 @@ export class NEditor {
     // WebKit fires no `selectionchange` after the release to catch its last
     // one by.
     this.#takeCaretOutAfterLock();
+
+    // The caret a click left inside a formula, now that no drag is live.
+    this.#caretOutOfFormula();
 
     // A text drag a lock ended with the button still down stays ended until
     // the next press (`#lockEnded`), and selects nothing: what the browser
@@ -8828,6 +8851,16 @@ export class NEditor {
     runKey: string | null = null,
     selection?: SelectionSnapshot | null,
   ): void {
+    // Content equal to what the block already holds is not an edit: the pure
+    // rich-text ops hand back fresh run arrays even then, and `sameBlocks`
+    // compares blocks, so a line break typed over a selected line break
+    // banked an undo step and fired `change` for the document it already was.
+    // Asked here, where a block's content is committed, as `#commitResolved`
+    // asks for a cell's.
+    if (richEquals(findBlock(this.#blocks, id)?.content ?? [], content)) {
+      return;
+    }
+
     this.#commit(updateBlock(this.#blocks, id, { content }), runKey, selection);
   }
 
@@ -8971,6 +9004,31 @@ export class NEditor {
 
     if (host) {
       setSelectionRange(host, offset, offset);
+    }
+  }
+
+  /**
+   * Puts the caret at `offset` after a letter or a rule the editor wrote
+   * itself while the reader types, as the browser's own letter leaves it: no
+   * host is revealed, only the caret, and only where it is off screen
+   * (`#revealPlacedCaret`). Revealing the host (`#focusResolved`) lines an
+   * edge of it up with the window's, so the page jumped on a typed letter by
+   * the distance between the two: when an inline rule fired, or a letter was
+   * typed over a selection or with marks armed, in a block taller than the
+   * window with an edge on screen, or in one the window's edge cuts. So
+   * would the first letter after every line break, which comes through the
+   * armed branch of `#handleBeforeInput` too. Placed without being shown at
+   * all (`#caretInPlace`), a caret the reader had scrolled away from stayed
+   * out of sight, and a link typed on past the window's last line, every
+   * letter of which the editor writes, left the page behind.
+   */
+  #caretAfterTyping(target: ResolvedTarget, offset: number): void {
+    this.#focusResolved(target, offset, offset, false, false);
+
+    const host = this.#hostFor(target.block.id, target.cell);
+
+    if (host) {
+      this.#revealPlacedCaret(host);
     }
   }
 
@@ -9751,6 +9809,11 @@ export class NEditor {
       return;
     }
 
+    // `#handleInput` stood down for the whole composition, and its result is
+    // read below: a candidate composed over the only text before a formula,
+    // or cancelled there, is a deletion like any other.
+    this.#dropPlaceholderBreak(resolved.content);
+
     // One undoable edit for the whole candidate, recorded against the content
     // as it stood before any of it was typed -- so undo takes back the word,
     // and a cancelled candidate, which ends where it began, records nothing.
@@ -9897,6 +9960,10 @@ export class NEditor {
     // selection undo has to restore.
     this.#selectionBeforeInput = this.#selectionSnapshot();
 
+    // For this input only: one that comes with no keydown is not the key's.
+    const deleteKey = this.#deleteKey;
+    this.#deleteKey = null;
+
     // The Edit menu and trackpad gestures reach undo through here, never keydown.
     if (event.inputType === 'historyUndo') {
       event.preventDefault();
@@ -9922,7 +9989,12 @@ export class NEditor {
 
     // The take-back first: it is asked of every input, since any input but
     // the digit straight after a rule's formula leaves that formula standing.
-    if (this.#takeBackFormula(event) || this.#typeOver(event) || this.#deleteFormula(event)) {
+    if (
+      this.#takeBackFormula(event) ||
+      this.#typeOver(event) ||
+      this.#deleteFormula(event, deleteKey) ||
+      this.#deleteOne(event, deleteKey)
+    ) {
       return;
     }
 
@@ -9976,7 +10048,18 @@ export class NEditor {
       `insert:${hostScope(resolved.block.id, resolved.cell)}`,
       this.#selectionBeforeInput,
     );
-    this.#focusResolved(resolved, caret);
+    this.#caretAfterTyping(resolved, caret);
+
+    // What was typed is still typed, as in `#typeOver`: no `input` event
+    // follows a cancelled `beforeinput`, so the shortcuts are asked here.
+    // Unasked, the character typed straight after a rule fired closed
+    // nothing -- `***bold italic***` kept a star each side of its bold, and
+    // Mod+B then `/` opened no menu.
+    const target = this.#targetFor(resolved.block.id, resolved.cell);
+
+    if (target) {
+      this.#applyInputRules(target);
+    }
   };
 
   /**
@@ -10036,7 +10119,7 @@ export class NEditor {
       `insert:${hostScope(resolved.block.id, resolved.cell)}`,
       this.#selectionBeforeInput,
     );
-    this.#focusResolved(resolved, caret);
+    this.#caretAfterTyping(resolved, caret);
 
     const target = this.#targetFor(resolved.block.id, resolved.cell);
 
@@ -10122,6 +10205,21 @@ export class NEditor {
   #typingOver: TypingOver | null = null;
 
   /**
+   * The Delete or Backspace whose keydown the next `beforeinput` answers,
+   * outside a composition: what was pressed says what a deletion beside a
+   * formula means (`#deleteFormula`), where the engine's target range does
+   * not. Set by every keydown the editor hears and spent by the next
+   * `beforeinput` or the key's release (a key the editor took itself has no
+   * `beforeinput`), so input that comes with no such keydown -- an IME
+   * taking text back -- is never read as the key's.
+   */
+  #deleteKey: 'Backspace' | 'Delete' | null = null;
+
+  #forgetDeleteKey = (): void => {
+    this.#deleteKey = null;
+  };
+
+  /**
    * Backspace or Delete beside a formula, which goes as one character -- and
    * so does a word deletion there, the formula being the word.
    *
@@ -10132,11 +10230,15 @@ export class NEditor {
    * word deletion there deleted nothing at all; Chromium's and WebKit's took
    * the formula alone, which is what this does in every engine. A character
    * deletion whose target reaches past the formula -- an IME taking back a
-   * suggestion -- is the browser's. A word deletion never is: Firefox's, in
+   * suggestion -- is the browser's, but only one no Delete or Backspace key
+   * asked for (`key`, `#deleteKey`): Firefox's target for a plain Delete
+   * before a formula that starts its block reaches one character past it,
+   * and left to the browser "⟨c⟩yz" became "z" and "⟨c⟩⟨d⟩y" lost both
+   * formulas. A word deletion never is: Firefox's, in
    * mid-text, names the formula and the word past it as its target, and
    * Alt+Backspace after "Area ⟨π r²⟩" took "Area " with it.
    */
-  #deleteFormula(event: InputEvent): boolean {
+  #deleteFormula(event: InputEvent, key: 'Backspace' | 'Delete' | null = null): boolean {
     const word =
       event.inputType === 'deleteWordForward' || event.inputType === 'deleteWordBackward';
     const forward =
@@ -10157,11 +10259,12 @@ export class NEditor {
 
     const start = forward ? range.start : range.start - 1;
     const content = this.#contentOf(resolved);
+    const pressed = key === (forward ? 'Delete' : 'Backspace');
 
     if (
       start < 0 ||
       !isMathRun(richSlice(content, start, start + 1)[0]) ||
-      (!word && this.#targetsPastFormula(event, resolved.content, start))
+      (!word && !pressed && this.#targetsPastFormula(event, resolved.content, start))
     ) {
       return false;
     }
@@ -10177,6 +10280,127 @@ export class NEditor {
     );
     this.#caretInPlace(resolved, start);
     return true;
+  }
+
+  /**
+   * Backspace or Delete where the browser's own deletion takes the wrong
+   * thing, or nothing: the one whole character the model has beside the
+   * caret goes instead, in the run the browser's own deletions around it are
+   * in. Only for the key itself (`#deleteKey`), at a collapsed caret, in
+   * three places:
+   *
+   * - At a line break a formula directly follows, from either side of the
+   *   break, a word deletion too: the break alone. Delete in front of it
+   *   took the break and the formula together in every engine ("plain⏎⟨y⟩zz"
+   *   became "plainzz"), and from between the two -- where Chromium and
+   *   WebKit hold no caret, and draw it in front of the break -- Backspace
+   *   took the letter before the break.
+   * - With a formula's separator the next thing in the key's direction
+   *   (`#besideSeparator`): typing does not render, so the one drawn after a
+   *   formula that ends its block stays where it was, behind the text typed
+   *   there, and the Backspace after End, or a click past the line, deleted
+   *   that image, which is no text, and nothing else. (Still directly after
+   *   its formula, Backspace is the formula's: `#deleteFormula`, asked first.)
+   * - Delete where the browser's target range holds no character though one
+   *   follows the caret: Firefox, with the caret at the end of a text node
+   *   that ends in a line break and the next character in another node --
+   *   the start of a line in front of bold, linked or code text. The key
+   *   deleted nothing, however often it was pressed. Only where the browser
+   *   says what it will delete: with no target range to read, the deletion
+   *   stays its own.
+   */
+  #deleteOne(event: InputEvent, key: 'Backspace' | 'Delete' | null): boolean {
+    const word =
+      event.inputType === 'deleteWordForward' || event.inputType === 'deleteWordBackward';
+    const forward =
+      event.inputType === 'deleteContentForward' || event.inputType === 'deleteWordForward';
+    const backward =
+      event.inputType === 'deleteContentBackward' || event.inputType === 'deleteWordBackward';
+
+    if ((!forward && !backward) || key !== (forward ? 'Delete' : 'Backspace') || this.#composing) {
+      return false;
+    }
+
+    const resolved = this.#resolve(event.target);
+    const range = resolved ? getSelectionRange(resolved.content) : null;
+
+    if (!resolved || !range || range.start !== range.end) {
+      return false;
+    }
+
+    const host = resolved.content;
+    const content = this.#contentOf(resolved);
+    const text = richToPlainText(content);
+    const from = forward ? range.start : graphemeStart(text, range.start - 1);
+    const to = forward ? graphemeEnd(text, range.start + 1) : range.start;
+
+    if (range.start + (forward ? 1 : -1) < 0 || to > text.length || from === to) {
+      return false;
+    }
+
+    const breakBeforeFormula =
+      text.slice(from, to) === '\n' && isMathRun(richSlice(content, to, to + 1)[0]);
+
+    if (
+      !breakBeforeFormula &&
+      (word ||
+        (!this.#besideSeparator(host, forward) && !(forward && this.#targetsNothing(event, host))))
+    ) {
+      return false;
+    }
+
+    event.preventDefault();
+    this.#commitResolved(
+      resolved,
+      richDelete(content, from, to),
+      inputRunKey(event, hostScope(resolved.block.id, resolved.cell)),
+      this.#selectionBeforeInput,
+    );
+    this.#caretInPlace(resolved, from);
+    return true;
+  }
+
+  /** True when every target range of `event` holds no character of `host`'s text. */
+  #targetsNothing(event: InputEvent, host: HTMLElement): boolean {
+    const targets = typeof event.getTargetRanges === 'function' ? event.getTargetRanges() : [];
+
+    return (
+      targets.length > 0 &&
+      targets.every(
+        (target) =>
+          host.contains(target.startContainer) &&
+          host.contains(target.endContainer) &&
+          offsetAt(host, target.startContainer, target.startOffset) ===
+            offsetAt(host, target.endContainer, target.endOffset),
+      )
+    );
+  }
+
+  /**
+   * Whether the node the collapsed caret in `host` touches, in the direction
+   * of a deletion, is a formula's separator (`renderRichText`): the image the
+   * browser's own deletion would take, and nothing with it. Read from the
+   * DOM as it is at the key: nothing is remembered, and nothing is rewritten.
+   */
+  #besideSeparator(host: HTMLElement, forward: boolean): boolean {
+    const caret = readSelection(host);
+
+    if (!caret?.isCollapsed || !host.contains(caret.focusNode)) {
+      return false;
+    }
+
+    const { focusNode: node, focusOffset: offset } = caret;
+    let beside: Node | null;
+
+    if (node.nodeType === 3) {
+      const edge = forward ? (node as Text).length : 0;
+
+      beside = offset === edge ? (forward ? node.nextSibling : node.previousSibling) : null;
+    } else {
+      beside = node.childNodes[forward ? offset : offset - 1] ?? null;
+    }
+
+    return isElement(beside) && beside.classList.contains('neditor-math__separator');
   }
 
   /**
@@ -10293,7 +10517,25 @@ export class NEditor {
     this.#applyBlocks(updateBlock(this.#blocks, resolved.block.id, rows ? { rows } : { content }));
     this.#emitHistory();
     this.#caretInPlace(resolved, made.offset + richLength(text));
+    // This edit is now the one the entry before the withdrawn one leads to
+    // (`History.withdraw`): redo comes back to the caret it left.
+    this.#settleAfterEdit();
     return true;
+  }
+
+  /**
+   * After a deletion of the browser's, and before the host is read: takes
+   * out the placeholder `<br>` Chromium and WebKit leave in front of a
+   * formula, where the caret stands (`dropPlaceholderBreak`). The one place
+   * that asks, for `#handleInput` and for the end of a composition, which
+   * may have deleted too.
+   */
+  #dropPlaceholderBreak(content: HTMLElement): void {
+    const left = readSelection(content);
+
+    if (left?.isCollapsed) {
+      dropPlaceholderBreak(content, { node: left.focusNode, offset: left.focusOffset });
+    }
   }
 
   #handleInput = (event: Event): void => {
@@ -10321,8 +10563,15 @@ export class NEditor {
       this.#endTextDrag();
     }
 
+    // Before the host is read, and never under a composition, whose nodes
+    // are the IME's until it ends (`#handleCompositionEnd` asks then).
+    if (!this.#composing && !isInsertion(event)) {
+      this.#dropPlaceholderBreak(content);
+    }
+
     // The browser already edited the DOM, so it is the source of truth here.
     // Reading it back keeps IME, autocorrect and spellcheck fixes working.
+    const before = this.#contentOf(resolved);
     const parsed = this.#syncFromDom(resolved, event);
     const block = findBlock(this.#blocks, id);
 
@@ -10352,7 +10601,12 @@ export class NEditor {
     // suddenly "complete" — so the rules convert the block and eat the prefix
     // the user was in the middle of clearing. Only an insertion arms them; an
     // open slash menu still follows a deletion (see `#applyInputRules`).
-    if (!this.#applyInputRules(target, !isInsertion(event))) {
+    //
+    // And an input that left the text as it was is no edit to report:
+    // `#syncFromDom` recorded nothing for it, and `change` fired all the same
+    // -- for Firefox's Delete where it deletes nothing, a document reported
+    // changed that had not, with no history entry beside it.
+    if (!this.#applyInputRules(target, !isInsertion(event)) && !richEquals(before, parsed)) {
       this.#emitChange();
     }
   };
@@ -10476,7 +10730,7 @@ export class NEditor {
           formula,
         ),
       );
-      this.#focusResolved(target, match.start + 1);
+      this.#caretAfterTyping(target, match.start + 1);
       this.#pending = {
         blockId: target.block.id,
         offset: match.start + 1,
@@ -10525,7 +10779,7 @@ export class NEditor {
     }
 
     this.#commitResolved(target, content);
-    this.#focusResolved(target, end);
+    this.#caretAfterTyping(target, end);
 
     // Text typed after a completed span should not inherit its formatting.
     this.#pending = {
@@ -11898,6 +12152,16 @@ export class NEditor {
     // cost a second press.
     const crossed = this.#flushAfterKey();
 
+    // The deletion this key's `beforeinput` asks for is the key's own
+    // (`#deleteKey`), unless an IME is composing with it.
+    this.#deleteKey =
+      !event.isComposing &&
+      event.keyCode !== 229 &&
+      !this.#composing &&
+      (event.key === 'Backspace' || event.key === 'Delete')
+        ? event.key
+        : null;
+
     // A run of plain ↑/↓ keeps its column; any other key starts a new one.
     if (
       (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') ||
@@ -12176,7 +12440,12 @@ export class NEditor {
         // not the host's direction -- English in an RTL host, or Hebrew in an
         // LTR one, put the logical start at the far side, so the key pointing
         // into the text jumped to the previous block and the other was stuck.
-        if (event.shiftKey || event.altKey || modifier || event.ctrlKey || event.metaKey) {
+        if (event.altKey || modifier || event.ctrlKey || event.metaKey) {
+          return;
+        }
+
+        // Over a formula the editor steps, with Shift too (`#stepOverFormula`).
+        if (this.#stepOverFormula(resolved, event) || event.shiftKey) {
           return;
         }
 
@@ -12196,6 +12465,81 @@ export class NEditor {
   };
 
   /**
+   * ←/→, with Shift or without, from a caret -- with Shift, a range's moving
+   * end -- that stands beside a formula on the side the key points: one
+   * offset over it, placed by the editor, as a deletion there is taken
+   * model-first (`#deleteFormula`). Returns whether it took the key.
+   *
+   * Left to the browser, Firefox has no caret stop before a formula that
+   * starts a block or a cell: ← from after "⟨c⟩" in "⟨c⟩yz" went nowhere,
+   * Shift+← selected nothing, after a lone formula the stuck caret read as
+   * the block's end and ← went forward into the next block, and two formulas
+   * side by side were passed as one. The step back from in front of a
+   * formula that directly follows a line break is taken the same way, over
+   * the break (`overBreak`): Firefox's ← stayed where it was. Everywhere else
+   * the move stays the browser's, and so does collapsing a range.
+   *
+   * Only in text of one direction, the host's, where every engine's key
+   * points the same way (→ forward in a left-to-right host, ← in a
+   * right-to-left one). In a host holding text of the other direction
+   * (`OPPOSITE_TEXT`) the engines disagree about every arrow -- Chromium goes
+   * by the block's direction, Firefox and WebKit by where the text is drawn,
+   * each with stops of its own at a run's edge -- and a step taken here went
+   * back and forth over the formula against the browser's own next move
+   * (English in a right-to-left block, Chromium: 2, 3, 2, 3). There the key
+   * stays the browser's, as before.
+   */
+  #stepOverFormula(resolved: ResolvedTarget, event: KeyboardEvent): boolean {
+    const { content } = resolved;
+    const ends = getSelectionEnds(content);
+
+    if (!ends || (!event.shiftKey && ends.anchor !== ends.focus)) {
+      return false;
+    }
+
+    const runs = this.#contentOf(resolved);
+    const { anchor, focus } = ends;
+
+    // Most arrows are nowhere near a formula: asked first, before any style.
+    if (!richSlice(runs, Math.max(0, focus - 1), focus + 1).some(isMathRun)) {
+      return false;
+    }
+
+    const rtl = this.#document.defaultView?.getComputedStyle(content).direction === 'rtl';
+    const forward = (event.key === 'ArrowRight') !== rtl;
+    const to = forward ? focus + 1 : focus - 1;
+    const over = Math.min(focus, to);
+    // Back over the line break a formula directly follows: Firefox's own step
+    // back from between the two goes nowhere, as it does from after a formula
+    // that starts a block.
+    const overBreak =
+      !forward &&
+      over >= 0 &&
+      richToPlainText(richSlice(runs, over, focus)) === '\n' &&
+      isMathRun(richSlice(runs, focus, focus + 1)[0]);
+
+    if (
+      over < 0 ||
+      (!overBreak && !isMathRun(richSlice(runs, over, over + 1)[0])) ||
+      OPPOSITE_TEXT[rtl ? 'rtl' : 'ltr'].test(richToPlainText(runs))
+    ) {
+      return false;
+    }
+
+    event.preventDefault();
+    // In place, as the browser's own step is: the host holds focus already.
+    this.#goal = null;
+
+    if (event.shiftKey) {
+      setSelectionRange(content, Math.min(anchor, to), Math.max(anchor, to), to < anchor);
+    } else {
+      setSelectionRange(content, to, to);
+    }
+
+    return true;
+  }
+
+  /**
    * Whether the selection's focus end is at the start (`-1`) or end (`1`) of
    * `content`. With `collapsed`, only a caret counts: an arrow over a range
    * collapses it first, which is the browser's to do.
@@ -12207,7 +12551,7 @@ export class NEditor {
       return false;
     }
 
-    return direction === -1 ? ends.focus === 0 : ends.focus === (content.textContent ?? '').length;
+    return direction === -1 ? ends.focus === 0 : ends.focus === hostLength(content);
   }
 
   /**
@@ -12497,7 +12841,9 @@ export class NEditor {
       return false;
     }
 
-    const length = (content.textContent ?? '').length;
+    // The model's length: `textContent` counts a formula's drawing, and the
+    // end of a block holding one was never its end.
+    const length = hostLength(content);
     let direction: 1 | -1;
 
     if (length === 0) {
@@ -12549,17 +12895,68 @@ export class NEditor {
     return this.focusRange(target.id, offset, offset, target.cell);
   }
 
+  /**
+   * The marks a line break typed at `range` takes (`own`), and the marks the
+   * caret types with after it (`after`).
+   *
+   * After it, what the caret had before it: the marks armed at exactly that
+   * caret (`#pending` -- none straight after an inline rule closed a span,
+   * the toggled set after Mod+B), else the ones typing there continues.
+   *
+   * The break itself takes the marks of the text it is typed in, less any
+   * the armed set has turned off. Never marks that were only armed: `_x_`
+   * then Shift+Enter is italic "x" and a plain break, as the same line pastes,
+   * and Mod+B then Shift+Enter with nothing typed after it left a bold line
+   * break of its own in the document (`<strong>` around a break, in Markdown).
+   */
+  #marksAtBreak(
+    target: { block: Block; cell?: CellCoords },
+    trimmed: RichText,
+    range: OffsetRange,
+  ): { own: Mark[]; after: Mark[] } {
+    const pending = this.#pending;
+    const armed =
+      pending &&
+      range.start === range.end &&
+      pending.blockId === target.block.id &&
+      sameCell(pending.cell, target.cell) &&
+      pending.offset === range.start
+        ? pending.marks
+        : null;
+    const inText = richMarksAt(trimmed, range.start);
+
+    return {
+      own: armed ? inText.filter((mark) => armed.includes(mark)) : inText,
+      after: armed ?? inText,
+    };
+  }
+
+  /**
+   * Arms `marks` at the caret a line break left: the marks the caret had
+   * before the break (`#marksAtBreak`). Left to the text the break now is,
+   * the next letter was each engine's own guess -- after Mod+B and
+   * Shift+Enter, or after a break at the end of bold text, plain in Chromium
+   * and WebKit and bold in Firefox. Everything that ends armed marks ends
+   * these.
+   */
+  #armAfterBreak(target: { block: Block; cell?: CellCoords }, marks: Mark[], at: number): void {
+    this.#pending = {
+      blockId: target.block.id,
+      offset: at,
+      marks,
+      ...(target.cell ? { cell: target.cell } : {}),
+    };
+  }
+
   #insertSoftBreak(block: Block, content: HTMLElement): void {
     const range = getSelectionRange(content) ?? { start: 0, end: 0 };
     const trimmed = richDelete(block.content, range.start, range.end);
-    const next = richInsert(
-      trimmed,
-      range.start,
-      richFromPlainText('\n', richMarksAt(trimmed, range.start)),
-    );
+    const marks = this.#marksAtBreak({ block }, trimmed, range);
+    const next = richInsert(trimmed, range.start, richFromPlainText('\n', marks.own));
 
     this.#commitContent(block.id, next);
     this.#placeAfterBreak(block.id, range.start + 1);
+    this.#armAfterBreak({ block }, marks.after, range.start + 1);
   }
 
   #splitBlock(block: Block, content: HTMLElement): void {
@@ -13687,10 +14084,9 @@ export class NEditor {
     let offset = 0;
 
     if (point) {
-      const probe = host.ownerDocument.createRange();
-      probe.selectNodeContents(host);
-      probe.setEnd(point.node, point.offset);
-      offset = probe.toString().length;
+      // Not a Range's `toString()` up to the point: that counts the drawing
+      // of every formula before it.
+      offset = offsetWithin(host, point.node, point.offset) ?? 0;
     }
 
     return { target, offset };
@@ -13867,6 +14263,12 @@ export class NEditor {
       return;
     }
 
+    // Not under a held press, whose selection is the browser's drag's: the
+    // release asks (`#handlePointerUp`).
+    if (!this.#pointerDown) {
+      this.#caretOutOfFormula();
+    }
+
     const target = this.#selectionTarget();
 
     // So does a formula's take-back: a caret that went anywhere else, even
@@ -13931,6 +14333,39 @@ export class NEditor {
 
     this.#emitter.emit('selection', this.getSelectionState());
   };
+
+  /**
+   * Puts a caret the browser left inside a formula at the formula's edge,
+   * in the DOM too.
+   *
+   * A click just left of a formula that starts a block or a line puts the
+   * caret in the formula's own drawing (Firefox always, Chromium in KaTeX's),
+   * which is `contenteditable="false"`: the model read it as the formula's
+   * start (`offsetOf`), `getSelectionState()` said offset 0, and every key
+   * typed there was dropped by the browser. Written back at the offset
+   * already read, the browser types where the editor reads. Only a
+   * collapsed caret (a range is read as covering the formula), and only into
+   * a host that holds focus: setting a selection in a contenteditable
+   * focuses it.
+   */
+  #caretOutOfFormula(): void {
+    if (!this.#canEdit()) {
+      return;
+    }
+
+    const reading = readSelection(this.#root);
+
+    if (!reading?.isCollapsed) {
+      return;
+    }
+
+    const host = this.#hostFromNode(reading.anchorNode);
+    const formula = asElement(reading.anchorNode)?.closest('[data-neditor-math]');
+
+    if (host && formula && host.contains(formula) && this.#typingIn(host)) {
+      setCaretOffset(host, getCaretOffset(host));
+    }
+  }
 
   /**
    * Takes a caret out of this editor's text while blocks are selected.

@@ -1,4 +1,5 @@
 import { AxeBuilder } from '@axe-core/playwright';
+import type { Block, NEditorDocument } from '@neditor/core';
 import type { Page } from '@playwright/test';
 import katex from 'katex';
 import { expect, MOD, test } from '../helpers/test.ts';
@@ -718,4 +719,499 @@ test.describe('30 · math', () => {
     await editor.load({ doc: 'math', math: 'katex', editable: false });
     expect(await axe(page)).toEqual([]);
   });
+});
+
+/*
+ * The 29 Nov audit's keyboard findings, which all meet at one place: an
+ * inline formula at the edge of a line or a block (KEYS-1 to KEYS-4). Each
+ * step under test is a real key or a real click.
+ */
+test.describe('30 · math: keys and clicks at a formula', () => {
+  const f = (tex: string) => ({ text: ATOM, math: tex });
+  const para = (id: string, content: string | Block['content']): Block => ({
+    id,
+    type: 'paragraph',
+    depth: 0,
+    content: typeof content === 'string' ? [{ text: content }] : content,
+  });
+  const around = (content: Block['content']): NEditorDocument => ({
+    blocks: [para('a', 'Above'), para('g', content), para('z', 'Below')],
+  });
+  const caret = (blockId: string, offset: number, more: Record<string, unknown> = {}) => ({
+    blockId,
+    range: { start: offset, end: offset },
+    ...more,
+  });
+
+  // With the TeX drawn as source (five characters for one) and by KaTeX
+  // (dozens): the defect was an offset counted in the drawing.
+  for (const math of [undefined, 'katex'] as const) {
+    const drawn = math ? 'KaTeX' : 'source';
+
+    test(`K1 → and Shift+↓ leave the end of a block that holds a formula (${drawn})`, async ({
+      editor,
+    }) => {
+      await editor.load({ doc: 'paragraphs', math });
+      await editor.setDocument(around([{ text: 'ab' }, f('x^2+y'), { text: 'cd' }]));
+
+      await editor.placeCaret('g', 5);
+      await editor.press('ArrowRight');
+      await expect.poll(() => editor.selection()).toMatchObject(caret('z', 0));
+
+      await editor.placeCaret('g', 5);
+      await editor.press('Shift+ArrowDown');
+      await expect.poll(() => editor.selected()).toEqual(['g', 'z']);
+    });
+
+    test(`K1b ↓ from the last line and ↑ from the first leave a block whose other line holds a formula (${drawn})`, async ({
+      editor,
+    }) => {
+      await editor.load({ doc: 'paragraphs', math });
+      await editor.setDocument(around([f('x^2+y'), { text: '\nz' }]));
+      await editor.placeCaret('g', 3);
+      await editor.press('ArrowDown');
+      await expect.poll(async () => (await editor.selection())?.blockId).toBe('z');
+
+      await editor.setDocument(around([{ text: 'z\n' }, f('x^2+y')]));
+      await editor.placeCaret('g', 0);
+      await editor.press('ArrowUp');
+      await expect.poll(async () => (await editor.selection())?.blockId).toBe('a');
+    });
+
+    test(`K1c → at the end of a cell that holds a formula goes to the next cell (${drawn})`, async ({
+      editor,
+    }) => {
+      await editor.load({ doc: 'paragraphs', math });
+      await editor.setDocument({
+        blocks: [
+          {
+            id: 'tb',
+            type: 'table',
+            depth: 0,
+            content: [],
+            rows: [[[{ text: 'H' }, f('x^2+y'), { text: 'k' }], [{ text: 'H2' }]]],
+          },
+        ],
+      });
+      await editor.placeCaret('tb', 3, 3, { row: 0, column: 0 });
+      await editor.press('ArrowRight');
+      await expect
+        .poll(() => editor.selection())
+        .toMatchObject(caret('tb', 0, { cell: { row: 0, column: 1 } }));
+    });
+
+    test(`K3 a click just left of a formula that starts its block leaves a caret that types (${drawn})`, async ({
+      editor,
+      page,
+    }) => {
+      await editor.load({ doc: 'paragraphs', math });
+
+      for (const content of [[f('x^2+y'), { text: 'yz' }], [f('x^2+y')]]) {
+        await editor.setDocument(around(content));
+        const box = (await editor.content('g').locator('[data-neditor-math]').boundingBox())!;
+
+        await page.mouse.click(box.x - 2, box.y + box.height / 2);
+        await expect(editor.portal('math-editor')).toBeHidden();
+        await expect.poll(() => editor.selection()).toMatchObject(caret('g', 0));
+        await editor.type('QW');
+
+        expect((await editor.blockData('g'))?.content).toEqual([{ text: 'QW' }, ...content]);
+      }
+    });
+
+    test(`K4 ← and Shift+← pass a formula that starts its block, one formula at a time (${drawn})`, async ({
+      editor,
+    }) => {
+      await editor.load({ doc: 'paragraphs', math });
+      const walk = async (key: string, times: number): Promise<string[]> => {
+        const seen: string[] = [];
+
+        for (let i = 0; i < times; i += 1) {
+          await editor.press(key);
+          await editor.settle();
+          const state = await editor.selection();
+          seen.push(state ? `${state.blockId}:${state.range.start}` : 'none');
+        }
+
+        return seen;
+      };
+
+      await editor.setDocument(around([f('c'), { text: 'yz' }]));
+      await editor.placeCaret('g', 1);
+      expect(await walk('ArrowLeft', 3)).toEqual(['g:0', 'a:5', 'a:4']);
+
+      // Shift+← selects the formula, so the letter typed replaces it.
+      await editor.setDocument(around([f('c'), { text: 'yz' }]));
+      await editor.placeCaret('g', 1);
+      await editor.press('Shift+ArrowLeft');
+      await editor.type('Q');
+      expect((await editor.blockData('g'))?.content).toEqual([{ text: 'Qyz' }]);
+
+      // After a lone formula ← goes back over it, never on into the next block.
+      await editor.setDocument(around([f('c')]));
+      await editor.placeCaret('z', 0);
+      expect(await walk('ArrowLeft', 3)).toEqual(['g:1', 'g:0', 'a:5']);
+
+      // From between a line break and the formula after it, ← steps back
+      // over the break: Firefox's own step from there went nowhere.
+      await editor.setDocument(around([{ text: 'ab\n' }, f('c'), { text: 'yz' }]));
+      await editor.placeCaret('g', 3);
+      expect(await walk('ArrowLeft', 2)).toEqual(['g:2', 'g:1']);
+
+      // Two formulas side by side are two stops.
+      await editor.setDocument(around([{ text: 'a' }, f('c'), f('d'), { text: 'b' }]));
+      await editor.placeCaret('g', 1);
+      expect(await walk('ArrowRight', 3)).toEqual(['g:2', 'g:3', 'g:4']);
+      expect(await walk('ArrowLeft', 3)).toEqual(['g:3', 'g:2', 'g:1']);
+    });
+  }
+
+  test('K2 Delete before a formula that starts its block deletes the formula alone', async ({
+    editor,
+  }) => {
+    await editor.load({ doc: 'paragraphs' });
+    await editor.setDocument({
+      blocks: [para('a', ''), para('g', [f('c'), { text: 'yz' }]), para('z', 'Below')],
+    });
+    // The caret reaches the front of the formula by a real key.
+    await editor.placeCaret('a', 0);
+    await editor.press('ArrowDown');
+    await expect.poll(() => editor.selection()).toMatchObject(caret('g', 0));
+    await editor.press('Delete');
+    expect((await editor.blockData('g'))?.content).toEqual([{ text: 'yz' }]);
+
+    await editor.press(`${MOD}+z`);
+    expect((await editor.blockData('g'))?.content).toEqual([f('c'), { text: 'yz' }]);
+
+    // Before two formulas: the second one stays.
+    await editor.setDocument(around([f('c'), f('d'), { text: 'y' }]));
+    await editor.placeCaret('g', 0);
+    await editor.press('Delete');
+    expect((await editor.blockData('g'))?.content).toEqual([f('d'), { text: 'y' }]);
+  });
+
+  test('K1d a press in the gutter beside the second line puts the caret at that line\u2019s start, whatever the first line draws', async ({
+    editor,
+    page,
+  }) => {
+    await editor.load({ doc: 'paragraphs' });
+    await editor.setDocument(around([f('x^2+y^2+z^2'), { text: '\nabcdef' }]));
+    const host = (await editor.content('g').boundingBox())!;
+    const block = (await editor.block('g').boundingBox())!;
+
+    // Left of the text, level with its second line: no host is under the
+    // press, so the editor places the caret in the text nearest it.
+    await page.mouse.click((block.x + host.x) / 2, host.y + host.height * 0.75);
+    await expect.poll(() => editor.selection()).toMatchObject(caret('g', 2));
+    await editor.type('Q');
+    expect((await editor.blockData('g'))?.content).toEqual([
+      f('x^2+y^2+z^2'),
+      { text: '\nQabcdef' },
+    ]);
+  });
+});
+
+/*
+ * V2E-1 (29 Nov audit, review): when the only text between a line start and
+ * a formula a renderer draws is deleted, Chromium and WebKit leave a
+ * placeholder `<br>` where it stood. Read as a line break, it put a break
+ * nobody typed into the document, with a `change` for it. With KaTeX: the
+ * source drawing leaves none. Only the document is asserted: where the next
+ * letter lands in front of a formula that follows a break is each engine's
+ * own (a known limit, see the README).
+ */
+test.describe('30 · math: the placeholder a deletion leaves before a formula', () => {
+  const f = (tex: string) => ({ text: ATOM, math: tex });
+  const para = (content: Block['content'], type: Block['type'] = 'paragraph'): NEditorDocument => ({
+    blocks: [{ id: 'g', type, depth: 0, content }],
+  });
+  const content = async (editor: { blockData(id: string): Promise<Block | undefined> }) =>
+    (await editor.blockData('g'))?.content;
+
+  test('V1 "ab⏎Z⟨x⟩cd" less its "Z": one break, and one change', async ({ editor }) => {
+    await editor.load({ doc: 'paragraphs', math: 'katex' });
+    await editor.setDocument(para([{ text: 'ab\nZ' }, f('x'), { text: 'cd' }]));
+    await editor.placeCaret('g', 4);
+    await editor.clearLog();
+    await editor.press('Backspace');
+
+    expect(await content(editor)).toEqual([{ text: 'ab\n' }, f('x'), { text: 'cd' }]);
+    expect(await editor.events('change')).toHaveLength(1);
+
+    // One step back restores the letter.
+    await editor.press(`${MOD}+z`);
+    expect(await content(editor)).toEqual([{ text: 'ab\nZ' }, f('x'), { text: 'cd' }]);
+  });
+
+  test('V1b the same from Delete, a range, a word deletion, a bold break and a formula that ends its block', async ({
+    editor,
+  }) => {
+    await editor.load({ doc: 'paragraphs', math: 'katex' });
+    const line2 = [{ text: 'ab\nZ' }, f('x'), { text: 'cd' }];
+    const after = [{ text: 'ab\n' }, f('x'), { text: 'cd' }];
+
+    for (const [name, at, key] of [
+      ['Delete', [3, 3], 'Delete'],
+      ['range', [3, 4], 'Backspace'],
+      ['word', [4, 4], 'Alt+Backspace'],
+    ] as const) {
+      await editor.setDocument(para(line2));
+      await editor.placeCaret('g', at[0], at[1]);
+      await editor.clearLog();
+      await editor.press(key);
+      expect(await content(editor), name).toEqual(after);
+      expect(await editor.events('change'), name).toHaveLength(1);
+    }
+
+    await editor.setDocument(para([{ text: 'ab\nZ', marks: ['bold'] }, f('x')]));
+    await editor.placeCaret('g', 4);
+    await editor.press('Backspace');
+    expect(await content(editor), 'bold').toEqual([{ text: 'ab\n', marks: ['bold'] }, f('x')]);
+
+    await editor.setDocument(para([{ text: 'ab\nZ' }, f('x')]));
+    await editor.placeCaret('g', 4);
+    await editor.press('Backspace');
+    expect(await content(editor), 'ends block').toEqual([{ text: 'ab\n' }, f('x')]);
+  });
+
+  test('V1c the only text before a formula that starts a paragraph, a heading, a list item or a cell', async ({
+    editor,
+  }) => {
+    await editor.load({ doc: 'paragraphs', math: 'katex' });
+
+    for (const type of ['paragraph', 'heading1', 'bulleted_list'] as const) {
+      await editor.setDocument(para([{ text: 'Z' }, f('c'), { text: 'yz' }], type));
+      await editor.placeCaret('g', 1);
+      await editor.clearLog();
+      await editor.press('Backspace');
+      expect(await content(editor), type).toEqual([f('c'), { text: 'yz' }]);
+      expect(await editor.events('change'), type).toHaveLength(1);
+      await editor.type('Q');
+      expect(await content(editor), type).toEqual([{ text: 'Q' }, f('c'), { text: 'yz' }]);
+    }
+
+    const cell = async () => (await editor.blockData('tb'))?.rows?.[0]?.[0];
+    const table = (first: Block['content']): NEditorDocument => ({
+      blocks: [
+        { id: 'tb', type: 'table', depth: 0, content: [], rows: [[first, [{ text: 'H2' }]]] },
+      ],
+    });
+
+    await editor.setDocument(table([{ text: 'Z' }, f('c'), { text: 'yz' }]));
+    await editor.placeCaret('tb', 1, 1, { row: 0, column: 0 });
+    await editor.press('Backspace');
+    expect(await cell()).toEqual([f('c'), { text: 'yz' }]);
+
+    await editor.setDocument(table([{ text: 'ab\nZ' }, f('c'), { text: 'yz' }]));
+    await editor.placeCaret('tb', 4, 4, { row: 0, column: 0 });
+    await editor.press('Backspace');
+    expect(await cell()).toEqual([{ text: 'ab\n' }, f('c'), { text: 'yz' }]);
+  });
+});
+
+/*
+ * V3E-1 (29 Nov audit, review): the separator and filler the renderer draws
+ * after a formula that ends its block are what let WebKit and Firefox put a
+ * caret behind it (End, a click past the line). An earlier fix in this audit
+ * rewrote the host after each edit and took them away once text had been
+ * typed and deleted there; the editor now leaves that part of the host as
+ * the browser's edit left it, as it always had.
+ */
+test.describe('30 · math: behind a formula that ends its block', () => {
+  const f = (tex: string) => ({ text: ATOM, math: tex });
+  const doc = (): NEditorDocument => ({
+    blocks: [
+      { id: 'a', type: 'paragraph', depth: 0, content: [{ text: 'Above' }] },
+      { id: 'g', type: 'paragraph', depth: 0, content: [{ text: 'ab' }, f('x')] },
+    ],
+  });
+  const LINE_END = process.platform === 'darwin' ? 'Meta+ArrowRight' : 'End';
+  const LINE_START = process.platform === 'darwin' ? 'Meta+ArrowLeft' : 'Home';
+
+  for (const math of [undefined, 'katex'] as const) {
+    const drawn = math ? 'KaTeX' : 'source';
+
+    test(`V3 a letter typed and deleted behind it, then End or a click past it: the next letter is after the formula (${drawn})`, async ({
+      editor,
+      page,
+    }) => {
+      await editor.load({ doc: 'paragraphs', math });
+
+      await editor.setDocument(doc());
+      await editor.placeCaret('g', 3);
+      await editor.type('Z');
+      await editor.press('Backspace');
+      expect((await editor.blockData('g'))?.content).toEqual([{ text: 'ab' }, f('x')]);
+      await editor.press(LINE_START);
+      await editor.press(LINE_END);
+      await editor.type('W');
+      expect((await editor.blockData('g'))?.content, 'End').toEqual([
+        { text: 'ab' },
+        f('x'),
+        { text: 'W' },
+      ]);
+
+      await editor.setDocument(doc());
+      await editor.placeCaret('g', 3);
+      await editor.type('Z');
+      await editor.press('Backspace');
+      await editor.content('a').click();
+      const host = (await editor.content('g').boundingBox())!;
+      const formula = (await editor.content('g').locator('[data-neditor-math]').boundingBox())!;
+      // Past the end of the formula's line, level with it.
+      await page.mouse.click(host.x + host.width - 8, formula.y + formula.height / 2);
+      await expect
+        .poll(async () => (await editor.selection())?.range)
+        .toEqual({ start: 3, end: 3 });
+      await editor.type('V');
+      expect((await editor.blockData('g'))?.content, 'click').toEqual([
+        { text: 'ab' },
+        f('x'),
+        { text: 'V' },
+      ]);
+    });
+  }
+});
+
+/*
+ * V4E-3 (29 Nov audit, review): Delete at the end of a line whose next line
+ * starts with a formula took the break and the formula in one press, in
+ * every engine; and Backspace from the model's place between the two took
+ * the letter in front of the break in Chromium and WebKit, which hold no
+ * caret there. A deletion at a line break a formula directly follows takes
+ * the break, alone, written by the editor.
+ */
+test.describe('30 · math: deleting the line break a formula directly follows', () => {
+  const f = (tex: string) => ({ text: ATOM, math: tex });
+  const line: Block['content'] = [{ text: 'plain\n' }, f('y'), { text: 'zz' }];
+  const joined = [{ text: 'plain' }, f('y'), { text: 'zz' }];
+
+  for (const math of [undefined, 'katex'] as const) {
+    for (const host of ['paragraph', 'cell'] as const) {
+      const name = `${math ? 'KaTeX' : 'source'}, ${host}`;
+      const cell = host === 'cell' ? { row: 0, column: 0 } : undefined;
+
+      test(`V4 Delete in front of the break and Backspace behind it take the break alone (${name})`, async ({
+        editor,
+      }) => {
+        await editor.load({ doc: 'paragraphs', math });
+        const load = (content: Block['content']) =>
+          editor.setDocument({
+            blocks: [
+              host === 'cell'
+                ? {
+                    id: 'g',
+                    type: 'table',
+                    depth: 0,
+                    content: [],
+                    rows: [[content, [{ text: 'H2' }]]],
+                  }
+                : { id: 'g', type: 'paragraph', depth: 0, content },
+            ],
+          });
+        const content = async () => {
+          const block = await editor.blockData('g');
+          return host === 'cell' ? block?.rows?.[0]?.[0] : block?.content;
+        };
+
+        await load(line);
+        await editor.placeCaret('g', 5, 5, cell);
+        await editor.clearLog();
+        await editor.press('Delete');
+        expect(await content(), 'Delete').toEqual(joined);
+        expect((await editor.selection())?.range).toEqual({ start: 5, end: 5 });
+        expect(await editor.events('change')).toHaveLength(1);
+        await editor.press(`${MOD}+z`);
+        expect(await content(), 'undo').toEqual(line);
+
+        // A formula that ends its block.
+        await load([{ text: 'plain\n' }, f('y')]);
+        await editor.placeCaret('g', 5, 5, cell);
+        await editor.press('Delete');
+        expect(await content(), 'Delete, formula ends').toEqual([{ text: 'plain' }, f('y')]);
+
+        // Backspace from between the break and the formula: reached by ← from
+        // after the formula, and by the API.
+        await load(line);
+        await editor.placeCaret('g', 7, 7, cell);
+        await editor.press('ArrowLeft');
+        await expect.poll(async () => (await editor.selection())?.range.start).toBe(6);
+        await editor.press('Backspace');
+        expect(await content(), 'Backspace after ←').toEqual(joined);
+        expect((await editor.selection())?.range).toEqual({ start: 5, end: 5 });
+
+        await load(line);
+        await editor.placeCaret('g', 6, 6, cell);
+        await editor.press('Backspace');
+        expect(await content(), 'Backspace').toEqual(joined);
+
+        // A word deletion there takes no formula with the break.
+        await load(line);
+        await editor.placeCaret('g', 5, 5, cell);
+        await editor.press('Alt+Delete');
+        expect(await content(), 'Alt+Delete').toEqual(joined);
+
+        await load(line);
+        await editor.placeCaret('g', 6, 6, cell);
+        await editor.press('Alt+Backspace');
+        expect(await content(), 'Alt+Backspace').toEqual(joined);
+      });
+    }
+  }
+});
+
+/*
+ * V4E-P3b (29 Nov audit, review; on main too): the separator the renderer
+ * draws after a formula that ends its block stays where it was drawn when
+ * text is typed behind the formula, since typing does not render. A caret
+ * put after it (End, a click past the line) and a Backspace: the browser
+ * deleted the separator, which is no text, and nothing else. The key takes
+ * the character the model has there.
+ */
+test.describe('30 · math: Backspace at the separator text was typed in front of', () => {
+  const f = (tex: string) => ({ text: ATOM, math: tex });
+  const LINE_END = process.platform === 'darwin' ? 'Meta+ArrowRight' : 'End';
+
+  for (const math of [undefined, 'katex'] as const) {
+    test(`V5 letters typed behind a trailing formula, End or a click past the line, one Backspace (${math ? 'KaTeX' : 'source'})`, async ({
+      editor,
+      page,
+    }) => {
+      await editor.load({ doc: 'paragraphs', math });
+      const start = () =>
+        editor.setDocument({
+          blocks: [
+            { id: 'a', type: 'paragraph', depth: 0, content: [{ text: 'Above' }] },
+            { id: 'g', type: 'paragraph', depth: 0, content: [{ text: 'ab' }, f('x')] },
+          ],
+        });
+      const content = async () => (await editor.blockData('g'))?.content;
+      const typed = [{ text: 'ab' }, f('x'), { text: 'Zq' }];
+      const less = [{ text: 'ab' }, f('x'), { text: 'Z' }];
+
+      await start();
+      await editor.placeCaret('g', 3);
+      await editor.type('Zq');
+      await editor.press(LINE_END);
+      await editor.clearLog();
+      await editor.press('Backspace');
+      expect(await content(), 'End').toEqual(less);
+      expect(await editor.events('change')).toHaveLength(1);
+      expect((await editor.selection())?.range).toEqual({ start: 4, end: 4 });
+      await editor.press(`${MOD}+z`);
+      expect(await content(), 'undo').toEqual(typed);
+
+      await start();
+      await editor.placeCaret('g', 3);
+      await editor.type('Zq');
+      await editor.content('a').click();
+      const host = (await editor.content('g').boundingBox())!;
+      await page.mouse.click(host.x + host.width - 8, host.y + host.height / 2);
+      await expect.poll(async () => (await editor.selection())?.range.start).toBe(5);
+      await editor.clearLog();
+      await editor.press('Backspace');
+      expect(await content(), 'click').toEqual(less);
+      expect(await editor.events('change')).toHaveLength(1);
+    });
+  }
 });

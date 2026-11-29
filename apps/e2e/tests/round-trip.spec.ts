@@ -125,4 +125,52 @@ test.describe('25 · a document built through the UI round-trips', () => {
     });
     expect(back).toEqual(['image:']);
   });
+
+  /*
+   * 29 Nov, HTML-1. Cutting everything and pasting it back deleted an empty
+   * code block or an empty toggle that stood first or last: the writer left
+   * their `<pre>` and `<details>` without the `white-space` every other block
+   * declares, and the reader took them for the block a drag leaves emptied at
+   * a copy's edge.
+   */
+  for (const [name, blocks] of [
+    [
+      'an empty toggle with a child, then text',
+      [
+        { id: 'a', type: 'toggle', depth: 0, collapsed: false, content: [] },
+        { id: 'b', type: 'paragraph', depth: 1, content: [{ text: 'child' }] },
+        { id: 'c', type: 'paragraph', depth: 0, content: [{ text: 'tail' }] },
+      ],
+    ],
+    [
+      'text, then an empty code block',
+      [
+        { id: 'c', type: 'paragraph', depth: 0, content: [{ text: 'intro' }] },
+        { id: 'a', type: 'code', depth: 0, content: [] },
+      ],
+    ],
+    [
+      'an empty code block, then text',
+      [
+        { id: 'a', type: 'code', depth: 0, content: [] },
+        { id: 'c', type: 'paragraph', depth: 0, content: [{ text: 'after' }] },
+      ],
+    ],
+  ] as const) {
+    test(`RT5 cutting every block and pasting it back keeps ${name}`, async ({ page, editor }) => {
+      await editor.load({ doc: 'empty' });
+      await editor.setDocument({
+        blocks: blocks.map((block) => ({ ...block, content: [...block.content] })),
+      });
+      const before = shape(await editor.doc());
+
+      await editor.content('c').click();
+      await page.keyboard.press(`${MOD}+a`);
+      await page.keyboard.press(`${MOD}+a`);
+      expect((await editor.selected()).length).toBe(blocks.length);
+      await page.keyboard.press(`${MOD}+x`);
+      await page.keyboard.press(`${MOD}+v`);
+      expect(shape(await editor.doc())).toEqual(before);
+    });
+  }
 });

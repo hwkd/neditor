@@ -3,6 +3,7 @@ import { createBlockId } from './ids.ts';
 import type { Mark, RichText, TextRun } from './rich-text.ts';
 import { BARE_URL_START, INLINE_SPAN_LIMIT } from '../input/inline-rules.ts';
 import { normalizeControlCharacters } from '../input/line-breaks.ts';
+import { codePointEnd, codePointStart, firstGrapheme, graphemeStart } from '../util/grapheme.ts';
 import type { TableRows } from './table.ts';
 import {
   cloneTableRows,
@@ -495,7 +496,12 @@ export function createBlock(
   const block: Block = {
     id: createBlockId(),
     type,
-    content: typeof content === 'string' ? richFromPlainText(content) : normalizeRuns(content),
+    // As `type` can hold it, by the rules `normalizeDocument` enforces, so a
+    // block built here and written straight out (`toMarkdown`, a host's own
+    // storage) is the block a reload gives back: a divider or a table kept
+    // text it cannot draw, a code block marks and links no serializer writes,
+    // and a string its `\r`.
+    content: contentOfType(type, normalizeContent(content, undefined)),
     depth,
   };
 
@@ -541,6 +547,50 @@ export function cloneBlock(block: Block): Block {
   }
 
   return copy;
+}
+
+/**
+ * `content` as a block of `type` keeps it: none for a type that draws none --
+ * a divider, and a table, whose text is in `rows` -- and literal text for a
+ * code block or an equation ({@link contentForType}). Text left where nothing
+ * draws it is in the model and in neither serializer.
+ */
+function contentOfType(type: BlockType, content: RichText): RichText {
+  if (isVoidType(type) || isTableType(type)) {
+    return [];
+  }
+
+  return isLiteralType(type) ? contentForType(type, content) : content;
+}
+
+/** What draws nothing at the start of a text: whitespace and default-ignorable characters. */
+const LEADING_UNDRAWN = /^[\s\p{Default_Ignorable_Code_Point}]+/u;
+
+/**
+ * A callout's icon as the model holds it, or undefined when `icon` holds
+ * none: the first character a reader sees of its first line, with no control
+ * character (`normalizeControlCharacters`) and nothing undrawn before it.
+ *
+ * The one statement of the rule, for every way an icon comes in. The README
+ * says "only the first grapheme is kept", which held for `setCalloutIcon`
+ * alone: a stored icon was kept whole -- fifty letters, or one with a line
+ * break, which the Markdown label `[!…]` cannot carry -- while `setCalloutIcon`
+ * kept a control character that the next load took out.
+ */
+export function normalizeCalloutIcon(icon: unknown): string | undefined {
+  if (typeof icon !== 'string') {
+    return undefined;
+  }
+
+  // Past whatever draws nothing at its start -- whitespace, and the
+  // default-ignorable characters: a direction mark, a word joiner, a BOM, a
+  // soft hyphen, a stray variation selector. The first grapheme of U+200F
+  // and a lamp was the U+200F, an icon nobody can see. Only at the start: a
+  // ZWJ, a keycap's or an emoji's selector inside the icon are part of it.
+  const clean = normalizeControlCharacters(icon).replace(LEADING_UNDRAWN, '');
+  const lineEnd = clean.indexOf('\n');
+
+  return firstGrapheme(lineEnd === -1 ? clean : clean.slice(0, lineEnd));
 }
 
 /** Coerces anything that might be block content into canonical runs. */
@@ -629,7 +679,19 @@ export function normalizeDocument(doc: Partial<NEditorDocument> | undefined): NE
       const normalized: Block = {
         id: uniqueId(block.id, seen),
         type,
-        content: isVoidType(type) ? [] : normalizeContent(block.content, block.text),
+        // None for a table either: its text is in `rows`, and a stored
+        // `content` beside them was kept in the model where nothing drew it.
+        //
+        // A code block is literal text in both serializers: `toMarkdown` writes a
+        // fence, whose content CommonMark reads back verbatim, and
+        // `blocksFromHtml` takes a <pre> as its text. Formatting held here
+        // survived in the model and in nothing else -- `blocksToHtml` wrote an
+        // <a> inside the <pre> that reading the same clipboard back discarded --
+        // so it is dropped at the boundary rather than kept until a round trip
+        // silently loses it.
+        // A display equation's TeX is literal the same way, written between
+        // `$$` fences and carried in an attribute.
+        content: contentOfType(type, normalizeContent(block.content, block.text)),
         // Not capped at MAX_DEPTH here: `normalizeDepths` caps its output, and
         // capping the input first merged distinct stored depths, so `[0, 35,
         // 40]` lost its parent and child to two siblings -- a collapsed toggle
@@ -637,28 +699,12 @@ export function normalizeDocument(doc: Partial<NEditorDocument> | undefined): NE
         depth: Number.isFinite(block.depth) ? Math.max(0, Math.trunc(block.depth as number)) : 0,
       };
 
-      // A code block is literal text in both serializers: `toMarkdown` writes a
-      // fence, whose content CommonMark reads back verbatim, and
-      // `blocksFromHtml` takes a <pre> as its text. Formatting held here
-      // survived in the model and in nothing else -- `blocksToHtml` wrote an
-      // <a> inside the <pre> that reading the same clipboard back discarded --
-      // so it is dropped at the boundary rather than kept until a round trip
-      // silently loses it.
-      // A display equation's TeX is literal the same way, written between
-      // `$$` fences and carried in an attribute.
-      if (isLiteralType(normalized.type)) {
-        normalized.content = contentForType(normalized.type, normalized.content);
-      }
-
       if (normalized.type === 'todo') {
         normalized.checked = block.checked === true;
       }
 
       if (normalized.type === 'callout') {
-        // Cleaned like any text: a NUL in it went into every Markdown label.
-        const icon = typeof block.icon === 'string' ? plainCharacters(block.icon) : '';
-
-        normalized.icon = icon.length > 0 ? icon : DEFAULT_CALLOUT_ICON;
+        normalized.icon = normalizeCalloutIcon(block.icon) ?? DEFAULT_CALLOUT_ICON;
       }
 
       if (normalized.type === 'toggle') {
@@ -809,15 +855,13 @@ export function setBlockType(blocks: readonly Block[], id: string, type: BlockTy
 
     // `content` is the whole payload of a text block, and none of a grid's or a
     // divider's: leaving text there is how it goes missing.
-    if (isVoidType(type) || isTableType(type)) {
-      next.content = [];
-    } else if (isLiteralType(type)) {
-      // A code block is uniformly monospace, so inline marks would be noise --
-      // and a link fares no better: neither serializer can carry one through a
-      // fence or a <pre>, so keeping it here only defers losing it. A display
-      // equation is TeX, the same way. An inline formula keeps its TeX as text
-      // rather than leaving an atom neither block can draw.
-      next.content = contentForType(type, next.content);
+    // A code block is uniformly monospace, so inline marks would be noise --
+    // and a link fares no better: neither serializer can carry one through a
+    // fence or a <pre>, so keeping it here only defers losing it. A display
+    // equation is TeX, the same way. An inline formula keeps its TeX as text
+    // rather than leaving an atom neither block can draw.
+    if (isVoidType(type) || isTableType(type) || isLiteralType(type)) {
+      next.content = contentOfType(type, next.content);
     }
 
     // Converting a block to the type it already is changes nothing, and the
@@ -1192,6 +1236,13 @@ export function duplicateBlocks(
  * where a smaller step would fit: the re-clamp would put the deeper one at its
  * parent's depth, so a collapsed toggle at 31 went to 32 and its hidden child
  * landed beside it, in view, leaving the toggle empty.
+ *
+ * Every id passed is asked to move on its own, so pass no block whose anchor
+ * stays put: a collapsed toggle at depth 0 passed with its hidden children
+ * (`withHiddenDescendants`) and a `delta` of -1 stays where it is while the
+ * children go to depth 0, out of the toggle and into view. The editor drops
+ * such an anchor together with what it hides before it calls this (its
+ * private `indentTargets`); a caller of its own should do the same.
  */
 export function indentBlocks(
   blocks: readonly Block[],
@@ -1787,17 +1838,56 @@ function readLength(markdown: string): number {
 }
 
 /**
+ * The least text a piece of a split run may carry: a quarter of the reader's
+ * reach. A linked run is written once per piece with its whole destination
+ * each time, so where the destination leaves a piece less room than this the
+ * run is not split at all (see {@link runToMarkdown}).
+ */
+const PIECE_FLOOR = INLINE_SPAN_LIMIT / 4;
+
+/**
  * Where to cut a span that is too long: the last space or line break at or
- * before `SAFE_SPAN`, or 0 if there is none.
+ * before `limit`, or 0 if there is none.
  *
  * A line break too, because a long run of lines with no space in reach --
  * paths, identifiers -- otherwise went out as one span the reader could not
- * close, and came back as raw markup. A single unbroken token longer than the
- * bound cannot be cut without changing the text, so it is written whole and
- * does not round-trip. Nothing a person types looks like that.
+ * close, and came back as raw markup. Text with neither in reach is cut by
+ * {@link unbrokenSplitPoint}.
  */
-function splitPoint(text: string): number {
-  return Math.max(text.lastIndexOf(' ', SAFE_SPAN), text.lastIndexOf('\n', SAFE_SPAN), 0);
+function splitPoint(text: string, limit: number): number {
+  return Math.max(text.lastIndexOf(' ', limit), text.lastIndexOf('\n', limit), 0);
+}
+
+/**
+ * Where to cut text that {@link splitPoint} cannot: the last place at or
+ * before `limit` that splits no character a reader sees as one (a surrogate
+ * pair, a flag, an emoji and its skin tone, a ZWJ sequence), else no code
+ * point; 0 when the text fits.
+ *
+ * Prose in a script written without spaces is such text -- 2,001 Chinese or
+ * Japanese characters are one long paragraph -- and so is a token in inline
+ * code: minified JSON, a JWT, base64. Written whole, the span was one the
+ * reader could not close: the mark was lost and its `**`, `~~` or backticks
+ * came back as text. The pieces either side of such a cut are written in the
+ * HTML spelling (`<strong>…</strong><strong>…</strong>`), since two delimiter
+ * runs that touch are one (`**a****b**`), and the reader merges them back
+ * into one run.
+ */
+function unbrokenSplitPoint(text: string, limit: number): number {
+  if (limit < 1 || text.length <= limit) {
+    return 0;
+  }
+
+  // Asked of the text up to the cut and the one character after it, whole:
+  // a boundary is decided by what stands before it and that character, and
+  // the segmenter's cost grows with the text it is handed. Handed half of a
+  // surrogate pair there, it answered a boundary inside a flag, before a
+  // skin tone and after a ZWJ.
+  const at = graphemeStart(text.slice(0, codePointEnd(text, limit + 1)), limit);
+
+  // One character longer than a piece (a letter under a thousand combining
+  // marks) is cut between code points instead.
+  return at > 0 ? at : codePointStart(text, limit);
 }
 
 /** What a run is written next to, and how the block it is in handles breaks. */
@@ -1940,9 +2030,19 @@ function runToMarkdown(run: TextRun, context: RunContext = {}): string {
     }
   }
 
+  // What every piece of a split run is written inside, as the reader counts
+  // it: each mark's tags and, for a link, its brackets and destination.
+  let wrapper = 0;
+
+  for (const mark of marks) {
+    wrapper += 2 * MARK_TAGS[mark].length + 5;
+  }
+
   if (run.link) {
     const destination = destinationToMarkdown(linkDestination(run.link));
     const linked = `[${core}](${destination})`;
+
+    wrapper += readLength(destination) + 4;
 
     // A link longer than the reader reaches is never read as one (a known
     // failure: a URL has no shorter spelling), and nothing then protects its
@@ -1954,16 +2054,6 @@ function runToMarkdown(run: TextRun, context: RunContext = {}): string {
       linked.length > INLINE_SPAN_LIMIT
         ? `[${core}](${destination.replace(/[*_~$]/g, '\\$&')})`
         : linked;
-
-    // A destination that leaves the reach no room for even one character of
-    // label beside it, counted as the reader counts, makes every piece of a
-    // split unreadable: cut at its spaces, the link went out once a word with
-    // its URL each time and came back as all of those spellings. Kept whole,
-    // its text comes back once. Only then: wherever a piece could be read,
-    // the split below is what it always was.
-    if (readLength(destination) + 5 > INLINE_SPAN_LIMIT) {
-      return core;
-    }
   }
 
   // And one span per readable length: a span whose opening delimiter the reader
@@ -1971,6 +2061,37 @@ function runToMarkdown(run: TextRun, context: RunContext = {}): string {
   // on what was actually emitted rather than on the raw text, so a run only
   // splits when it really is too long for the reader.
   if (core.length <= INLINE_SPAN_LIMIT || context.whole) {
+    return core;
+  }
+
+  // The most text a piece may hold: what the reader closes beside the
+  // wrapper, and `SAFE_SPAN` at most. The reader counts an escape as one
+  // character, so a piece this long is in its reach however long escaping
+  // writes it, and no piece is ever cut again: cut where its written length
+  // passed the limit, a piece lost one word per cut, each word in a wrapper
+  // of its own -- a 3,000-character label beside a 1,000-character URL was
+  // 343,356 characters of Markdown.
+  const limit = Math.min(SAFE_SPAN, INLINE_SPAN_LIMIT - wrapper);
+
+  // A link's wrapper is its destination, written again with every piece, so
+  // the pieces have to be few. Below the floor the run is written once, whole:
+  // the reader cannot close it and its text comes back unlinked (a known
+  // failure: a URL has no shorter spelling). That bounds what is written. Any
+  // two pieces in a row hold more than `limit` characters between them (a cut
+  // falls short of `limit` only for want of a place to cut, which the next
+  // piece then starts with), each is written in a wrapper the reader counts
+  // as at most `INLINE_SPAN_LIMIT - limit` characters, and `limit` is at
+  // least `PIECE_FLOOR`. So the wrappers count under 6 times the run's text,
+  // and are written under 12 times at the very worst, a destination that is
+  // nothing but escapes: with the text, which escaping at most doubles, the
+  // Markdown is under 14 times the text plus a fixed 6,000 characters, and
+  // under 8 times where the destination holds no escape (round-trip.test.ts
+  // pins both).
+  // With nothing bounding it a link labelled with its own 1,990-character URL
+  // was 1.3 MB, and a long label beside one threw `Invalid string length`;
+  // and before that a label was cut to a word a piece beside a URL that left
+  // room for no more, sixty copies of the URL for sixty words.
+  if (limit < PIECE_FLOOR) {
     return core;
   }
 
@@ -1999,35 +2120,52 @@ function runToMarkdown(run: TextRun, context: RunContext = {}): string {
     }
   }
 
+  // A cut inside unbroken text can fall inside a URL, and what is left of it
+  // past the cut can start a URL of its own that the scan above did not see,
+  // so beside such a cut any `$` later in the run counts.
+  const lastDollar = run.text.lastIndexOf('$');
   let consumed = 0;
+  /** The last cut fell inside unbroken text, so the piece after it is tagged too. */
+  let joined = false;
 
   for (;;) {
-    if (written.length <= INLINE_SPAN_LIMIT) {
+    // What is left is a piece once it is no longer than one, as well as when
+    // it is written within the limit, as it always was.
+    if (written.length <= INLINE_SPAN_LIMIT || rest.length <= limit) {
       pieces.push(written);
       break;
     }
 
-    const at = splitPoint(rest);
-
-    if (at === 0) {
-      pieces.push(written);
-      break;
-    }
+    const soft = splitPoint(rest, limit);
+    const at = soft > 0 ? soft : unbrokenSplitPoint(rest, limit);
+    const unbroken = soft === 0;
 
     pieces.push(
       runToMarkdown(
         { ...run, text: rest.slice(0, at) },
-        { ...context, dollarAfter: context.dollarAfter === true || lastDollarUrl >= consumed + at },
+        {
+          ...context,
+          dollarAfter:
+            context.dollarAfter === true ||
+            lastDollarUrl >= consumed + at ||
+            ((unbroken || joined) && lastDollar >= consumed + at),
+          tagged: context.tagged === true || unbroken || joined,
+          whole: true,
+        },
       ),
     );
+    joined = unbroken;
     rest = rest.slice(at);
     consumed += at;
     // Escaping never shortens, so a rest longer than the limit is known to be
     // too long without being written.
     written =
-      rest.length > INLINE_SPAN_LIMIT && splitPoint(rest) > 0
+      rest.length > INLINE_SPAN_LIMIT
         ? rest
-        : runToMarkdown({ ...run, text: rest }, { ...context, whole: true });
+        : runToMarkdown(
+            { ...run, text: rest },
+            { ...context, whole: true, tagged: context.tagged === true || joined },
+          );
   }
 
   return pieces.join('');

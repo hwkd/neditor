@@ -148,6 +148,44 @@ describe('accessible names', () => {
     expect(checkbox().getAttribute('aria-readonly')).toBe('true');
   });
 
+  // UI-1: the README's contract is that a read-only to-do's checkbox stays in
+  // the tab order, since the text beside it takes no caret there and the box
+  // is the to-do's state; it was tabindex=-1 in every view, so Tab went from
+  // the link before it to the chevron after it. Editable, it stays out of the
+  // order: the caret is in the text and Mod+Enter ticks it. happy-dom makes no
+  // click of a key on a button, so the real Tab, Space and Enter are in e2e
+  // (read-only RO2b); the tab stop and the refused press are pinned here.
+  test('a read-only to-do checkbox is a tab stop that takes no press; editable, it is not one', () => {
+    const editor = mount(
+      [block({ id: 't', type: 'todo', checked: true, content: [{ text: 'Buy milk' }] })],
+      { editable: false },
+    );
+    const checkbox = () => editor.element.querySelector<HTMLElement>('.neditor-block__checkbox')!;
+    const changes = vi.fn<() => void>();
+    editor.on('change', changes);
+
+    expect(checkbox().tabIndex).toBe(0);
+    checkbox().focus();
+    expect(document.activeElement).toBe(checkbox());
+
+    checkbox().click();
+    expect(checkbox().getAttribute('aria-checked')).toBe('true');
+    expect(editor.getDocument().blocks[0]).toMatchObject({ id: 't', checked: true });
+    expect(changes).not.toHaveBeenCalled();
+
+    editor.setEditable(true);
+    expect(checkbox().tabIndex).toBe(-1);
+
+    editor.setEditable(false);
+    expect(checkbox().tabIndex).toBe(0);
+
+    // One drawn while the view is read-only is a stop from the start.
+    editor.setDocument({
+      blocks: [block({ id: 'n', type: 'todo', content: [{ text: 'New' }] })],
+    });
+    expect(checkbox().tabIndex).toBe(0);
+  });
+
   test('the image is a focusable, named control', () => {
     const editor = mount([block({ type: 'image', src: 'https://a.test/x.png', alt: 'A cat' })]);
     const trigger = editor.element.querySelector<HTMLElement>('.neditor-image__trigger')!;
@@ -788,6 +826,66 @@ describe('localisation', () => {
     expect(editor.element.querySelector('.neditor-live-region')?.textContent).toBe(
       '2 blocs sélectionnés',
     );
+  });
+});
+
+describe("a tooltip writes its shortcut the way the reader's platform does", () => {
+  /**
+   * UI-6. The format toolbar's tooltips were built by dropping every "+" on
+   * Apple platforms, which ran the modifier, an English key name and the key
+   * together: "Strikethrough (⌘ShiftX)", "Inline equation (⌘ShiftE)".
+   * There the modifiers are symbols, in the system's order, Shift before
+   * Command; elsewhere they are the names on the keys, joined by "+".
+   */
+  const titles = (platform: string): string[] => {
+    const original = Object.getOwnPropertyDescriptor(navigator, 'platform');
+    Object.defineProperty(navigator, 'platform', { value: platform, configurable: true });
+
+    try {
+      const editor = mount([block({ content: [{ text: 'word' }] })]);
+      const container = editor.element.ownerDocument.body;
+
+      const read = [...container.querySelectorAll<HTMLElement>('.neditor-toolbar__button')].map(
+        (button) => button.title,
+      );
+      editor.destroy();
+
+      return read;
+    } finally {
+      if (original) {
+        Object.defineProperty(navigator, 'platform', original);
+      } else {
+        delete (navigator as unknown as Record<string, unknown>).platform;
+      }
+    }
+  };
+
+  test('on Apple platforms: the modifier symbols, Shift before Command, then the key', () => {
+    for (const platform of ['MacIntel', 'iPhone', 'iPad']) {
+      expect(titles(platform), `on ${platform}`).toEqual([
+        'Bold (⌘B)',
+        'Italic (⌘I)',
+        'Underline (⌘U)',
+        'Strikethrough (⇧⌘X)',
+        'Code (⌘E)',
+        'Link (⌘K)',
+        'Inline equation (⇧⌘E)',
+      ]);
+    }
+  });
+
+  test('elsewhere: the key names, joined by "+"', () => {
+    for (const platform of ['Win32', 'Linux x86_64']) {
+      expect(titles(platform), `on ${platform}`).toEqual([
+        'Bold (Ctrl+B)',
+        'Italic (Ctrl+I)',
+        'Underline (Ctrl+U)',
+        'Strikethrough (Ctrl+Shift+X)',
+        'Code (Ctrl+E)',
+        'Link (Ctrl+K)',
+        'Inline equation (Ctrl+Shift+E)',
+      ]);
+    }
   });
 });
 

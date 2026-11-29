@@ -1,5 +1,12 @@
 import type { Block, BlockType } from '../model/document.ts';
-import { DEFAULT_CALLOUT_ICON, computeListNumbers, createBlock } from '../model/document.ts';
+import {
+  DEFAULT_CALLOUT_ICON,
+  MAX_DEPTH,
+  computeListNumbers,
+  createBlock,
+  isBlockType,
+  normalizeCalloutIcon,
+} from '../model/document.ts';
 import type { Mark, RichText, TextRun } from '../model/rich-text.ts';
 import {
   MATH_ATOM,
@@ -11,7 +18,7 @@ import {
   richToPlainText,
 } from '../model/rich-text.ts';
 import type { TableRows } from '../model/table.ts';
-import { normalizeTableRows } from '../model/table.ts';
+import { MAX_TABLE_COLUMNS, splitTableRows } from '../model/table.ts';
 import { normalizeControlCharacters } from '../input/line-breaks.ts';
 import { sanitizeReadImageUrl, sanitizeReadUrl, sanitizeUrl } from '../util/url.ts';
 import type { MathRenderer } from './math.ts';
@@ -557,6 +564,116 @@ export function renderRichText(
   }
 
   return fragment;
+}
+
+const isFormulaNode = (node: Node | null): boolean =>
+  node?.nodeType === 1 && (node as Element).hasAttribute('data-neditor-math');
+
+/**
+ * The last leaf that ends directly before `node`, inside `host`, past text
+ * the browser left empty: a text node, or an element with nothing in it. A
+ * formula is one leaf, whatever it draws. Null at the start of the host.
+ */
+function leafBefore(host: HTMLElement, node: Node): Node | null {
+  let at: Node | null = node;
+
+  for (;;) {
+    while (at && at !== host && at.previousSibling === null) {
+      at = at.parentNode;
+    }
+
+    if (!at || at === host) {
+      return null;
+    }
+
+    at = at.previousSibling;
+
+    while (at?.lastChild && !isFormulaNode(at)) {
+      at = at.lastChild;
+    }
+
+    if (at?.nodeType !== 3 || (at as Text).length > 0) {
+      return at;
+    }
+  }
+}
+
+/**
+ * The first leaf at or after `node`, inside `host`, past text the browser
+ * left empty: `leafBefore`, forwards. Null for nothing, or the end of the host.
+ */
+function leafFrom(host: HTMLElement, node: Node | null): Node | null {
+  let at = node;
+
+  for (;;) {
+    while (at?.firstChild && !isFormulaNode(at)) {
+      at = at.firstChild;
+    }
+
+    if (at?.nodeType !== 3 || (at as Text).length > 0) {
+      return at;
+    }
+
+    at = nodeAfter(host, at);
+  }
+}
+
+/** The node that starts where `node` ends, inside `host`; null at the host's end. */
+function nodeAfter(host: HTMLElement, node: Node): Node | null {
+  let at: Node | null = node;
+
+  while (at && at !== host && at.nextSibling === null) {
+    at = at.parentNode;
+  }
+
+  return !at || at === host ? null : at.nextSibling;
+}
+
+/**
+ * Removes the placeholder `<br>` a deletion left directly before a formula,
+ * where `caret` (collapsed) stands, before `host` is read. Returns whether
+ * one went.
+ *
+ * The renderer writes a line break as "\n" text and a `<br>` only as the
+ * host's last child (the filler), and Chromium and WebKit leave one as a
+ * placeholder where the only text between a line start and a formula a
+ * renderer draws was deleted, which is where the caret then is. Read as a
+ * line break, "Z⟨c⟩yz" less its "Z" became "⏎⟨c⟩yz" and "ab⏎Z⟨x⟩cd" less its
+ * "Z" became "ab⏎⏎⟨x⟩cd": a break nobody typed, reported as a change.
+ *
+ * Only at the caret, which stands at it: anywhere from the end of what
+ * comes before the `<br>` to the formula after it. A `<br>` an edit put
+ * before a formula elsewhere in the host (a keyboard whose Enter the browser
+ * applies itself) is a break, and a deletion further along the block must
+ * not take it. Never the filler: that is the host's last child, and this
+ * one has a formula directly after it. Asked from the caret, not of every
+ * formula in the host: it runs after every deletion.
+ */
+export function dropPlaceholderBreak(
+  host: HTMLElement,
+  caret: { node: Node; offset: number },
+): boolean {
+  const { node, offset } = caret;
+
+  // In the middle of text, the caret is at no `<br>`.
+  if (!host.contains(node) || (node.nodeType === 3 && offset < (node as Text).length)) {
+    return false;
+  }
+
+  const here =
+    node.nodeType === 3
+      ? nodeAfter(host, node)
+      : (node.childNodes[offset] ?? (node === host ? null : nodeAfter(host, node)));
+  const leaf = leafFrom(host, here);
+  // The caret is in front of the placeholder, or between it and the formula.
+  const br = isFormulaNode(leaf) ? leafBefore(host, leaf!) : leaf;
+
+  if (br?.nodeName !== 'BR' || !isFormulaNode(leafFrom(host, nodeAfter(host, br)))) {
+    return false;
+  }
+
+  br.parentNode?.removeChild(br);
+  return true;
 }
 
 /** How {@link richTextToHtml} writes a range. */
@@ -1864,6 +1981,9 @@ export function blocksToHtml(doc: Document, blocks: readonly Block[]): string {
           element.setAttribute('open', '');
         }
 
+        // Marked as every block is: see the code block's, below.
+        element.style.whiteSpace = 'pre-wrap';
+
         const summary = doc.createElement('summary');
         textInto(summary, block.content);
         element.append(summary);
@@ -1881,6 +2001,14 @@ export function blocksToHtml(doc: Document, blocks: readonly Block[]): string {
           const code = doc.createElement('code');
           code.append(renderRichText(doc, block.content));
           element.append(code);
+          // Every block this writer emits declares `white-space`, the block
+          // element itself: that is what tells an empty one at a copy's edge
+          // from the block a browser leaves emptied where a drag ended
+          // (`dropSelectionEdges`), which declares none. A `<pre>` and a
+          // `<details>` went unmarked, and an empty code block or toggle
+          // first or last in a copy was dropped on paste. `pre-wrap` is how
+          // the editor draws a code block, too.
+          element.style.whiteSpace = 'pre-wrap';
         } else {
           textInto(element, block.content);
         }
@@ -2444,6 +2572,10 @@ function srcsetSource(srcset: string): string | null {
  * they are the fallback every browser can show. Each passes the same gate.
  */
 function imageSource(image: Element): string | null {
+  if (CONTROL_PICTURES.has(originalPicture(image))) {
+    return null;
+  }
+
   const src = sanitizeReadImageUrl(image.getAttribute('src') ?? '');
 
   if (src !== null) {
@@ -4201,6 +4333,44 @@ const COLLAPSIBLE = /[\t\n\r\f]| {2}/;
  * plain text included, which holds no picture.
  */
 function readBlockText(element: Element, skip?: SkipPredicate, pictures = false): RichText {
+  const runs = readDrawnText(element, skip, pictures);
+
+  return loneSpaceIsEmpty(runs, element, skip) ? [] : runs;
+}
+
+/**
+ * Whether a text read from `element` is one no-break space standing in for
+ * no text at all, which is how an application that cannot write an empty
+ * block writes one: Word's blank line is
+ * `<p class=MsoNormal><o:p>&nbsp;</o:p></p>`, its empty cell the same, and
+ * webmail's is `<div>&nbsp;</div>`. Kept, the line had no placeholder, what
+ * was typed in it began with the space, and Markdown wrote `&#160;`.
+ *
+ * Only that: a no-break space beside any other character is the text's, and
+ * so is one where a style preserves whitespace -- asked of the element the
+ * character stands in (`blockWhitespace`'s `holder`), whatever stands
+ * beside that element -- which this writer's own blocks and the live view's
+ * hosts all say, so one of their blocks holding the character comes back
+ * holding it. A code block's text never comes this way.
+ *
+ * Asked wherever a block's, an item's, a cell's, a title's or a caption's
+ * text is finalised, not of a list of tags: `readBlockText`, a toggle's
+ * title, a figure's and a table's caption, and the run a container holds
+ * nothing else but (`flushInline`). Not of a callout (`pushCallout`), which
+ * only this writer's own mark makes: its text is as it was written.
+ */
+function loneSpaceIsEmpty(runs: RichText, element: Element, skip?: SkipPredicate): boolean {
+  return (
+    !legacyOwnHtml &&
+    runs.length === 1 &&
+    runs[0]!.text === '\u00a0' &&
+    !isMathRun(runs[0]) &&
+    whiteSpaceOf(blockWhitespace(element, skip).holder ?? element) === 'normal'
+  );
+}
+
+/** {@link readBlockText}, before a lone no-break space is read as nothing. */
+function readDrawnText(element: Element, skip?: SkipPredicate, pictures = false): RichText {
   const whitespace = blockWhitespace(element, skip);
   // One parse, with the pictures marked where they stand when they are
   // handed on, and the lines that were only theirs taken out of it.
@@ -5277,8 +5447,166 @@ function pushCallout(out: Block[], element: Element, depth: number, icon: string
   const runs = parseRichText(element, isNestedList);
   passPlain(richToPlainText(runs));
   const block = createBlock('callout', runs, depthOf(element, depth));
-  block.icon = normalizeControlCharacters(icon) || DEFAULT_CALLOUT_ICON;
+  // One rule for every way an icon comes in: see `normalizeCalloutIcon`.
+  block.icon = normalizeCalloutIcon(icon) ?? DEFAULT_CALLOUT_ICON;
   out.push(block);
+}
+
+/**
+ * The live view's own markup (`view/renderer.ts`), which is what a browser's
+ * own copy holds: a page range drawn across an editor, or a select-all in a
+ * read-only one. Each block there is a `<div class="neditor-block">` naming
+ * its type, depth and state in `data-*`, around a text host of that class.
+ */
+const VIEW_BLOCK_CLASS = 'neditor-block';
+const VIEW_HOST_CLASS = 'neditor-block__content';
+const VIEW_ICON_CLASS = 'neditor-block__icon';
+
+/** Whether an element's `class` holds `name` as one of its tokens. */
+function hasClass(element: Element, name: string): boolean {
+  const value = element.getAttribute('class');
+
+  return value !== null && value.includes(name) && value.split(/[ \t\n\r\f]+/).includes(name);
+}
+
+/**
+ * The block type a live view's block wrapper names, or null for any other
+ * element. The class and the attribute are the renderer's own signature, and
+ * anything can carry them: the value only ever picks one of the block types.
+ */
+function viewBlockType(element: Element): BlockType | null {
+  if (!hasClass(element, VIEW_BLOCK_CLASS)) {
+    return null;
+  }
+
+  const type = element.getAttribute('data-block-type');
+
+  return isBlockType(type) ? type : null;
+}
+
+const VIEW_HOSTS = new WeakMap<Element, Element | null>();
+const VIEW_ICONS = new WeakMap<Element, Element | null>();
+const VIEW_TABLES = new WeakMap<Element, Element | null>();
+const VIEW_FIGURES = new WeakMap<Element, Element | null>();
+
+/** The first element in a view block that `matches`, never one in a block inside it. */
+function viewPart(
+  block: Element,
+  matches: (candidate: Element) => boolean,
+  seen: WeakMap<Element, Element | null>,
+): Element | null {
+  return firstDescendant(
+    block,
+    matches,
+    seen,
+    (candidate) => readerSkips(candidate) || viewBlockType(candidate) !== null,
+  );
+}
+
+const isViewHost = (candidate: Element): boolean => hasClass(candidate, VIEW_HOST_CLASS);
+const isViewIcon = (candidate: Element): boolean => hasClass(candidate, VIEW_ICON_CLASS);
+const isTable = (candidate: Element): boolean => tagNameOf(candidate) === 'TABLE';
+const isFigure = (candidate: Element): boolean => tagNameOf(candidate) === 'FIGURE';
+
+/**
+ * Reads one block of the live view as the block it draws, by the same
+ * readers the clipboard writer's own marks go to: its text from its host
+ * (`pushBlock`), a code block's and an equation's literally (`codeText`), a
+ * table's by `pushTable`, a picture's by `pushImage`. Read as the `<div>`s it
+ * is made of, a list item, a to-do, a toggle and a callout were paragraphs
+ * at depth 0, and a display equation its TeX and then its picture.
+ *
+ * Every value is the page's: the depth is clamped, the states are `true` or
+ * not, the icon is one character (`normalizeCalloutIcon`), and the type was
+ * picked from the block
+ * types (`viewBlockType`). An equation is its source host alone -- the
+ * picture beside it is never visited -- so one a range's edge cut down to
+ * its picture is not read as an equation: it falls through and is read as
+ * the picture's own text, like anything else a range's edge left. A callout's icon is the one its root
+ * carries (`data-icon`): its button is not selectable, so no browser's own
+ * copy holds it; a view from before the root carried one is read from the
+ * button where it is there, and else takes the default. A collapsed toggle's
+ * children are not in the view at all.
+ *
+ * @returns Whether the block was read. One with none of its own parts -- a
+ * wrapper something else stamped, or what a range's edge left -- is not, and
+ * is read as any other element.
+ */
+function pushViewBlock(out: Block[], element: Element, type: BlockType, fallback: number): boolean {
+  const declared = Number.parseInt(element.getAttribute('data-depth') ?? '', 10);
+  const depth = Number.isFinite(declared) ? Math.min(Math.max(declared, 0), MAX_DEPTH) : fallback;
+
+  if (type === 'divider') {
+    out.push(createBlock('divider', [], depth));
+
+    return true;
+  }
+
+  if (type === 'table') {
+    const table = viewPart(element, isTable, VIEW_TABLES);
+
+    if (table) {
+      pushTable(out, table, depth);
+    }
+
+    return table !== null;
+  }
+
+  if (type === 'image') {
+    const figure = viewPart(element, isFigure, VIEW_FIGURES);
+
+    if (!figure) {
+      return false;
+    }
+
+    // One with no picture yet is still its block, as the writer's own
+    // marked figure is.
+    if (!pushImage(out, figure, depth)) {
+      const caption = ownCaption(figure);
+
+      out.push(createBlock('image', caption ? readBlockText(caption) : [], depth));
+    }
+
+    return true;
+  }
+
+  const host = viewPart(element, isViewHost, VIEW_HOSTS);
+
+  if (!host) {
+    return false;
+  }
+
+  if (type === 'code' || type === 'math') {
+    const literal = normalizeControlCharacters(codeText(host));
+
+    passPlain(literal);
+    out.push(createBlock(type, literal, depth));
+
+    return true;
+  }
+
+  const before = out.length;
+
+  pushBlock(out, type, host, depth, depth + 1);
+
+  const block = out[before];
+
+  if (block?.type !== type) {
+    return true;
+  }
+
+  if (type === 'todo') {
+    block.checked = element.getAttribute('data-checked') === 'true';
+  } else if (type === 'toggle') {
+    block.collapsed = element.getAttribute('data-collapsed') === 'true';
+  } else if (type === 'callout') {
+    const icon = viewPart(element, isViewIcon, VIEW_ICONS);
+    const text = element.getAttribute('data-icon') ?? (icon ? subtreeText(icon) : '');
+
+    block.icon = normalizeCalloutIcon(text) ?? DEFAULT_CALLOUT_ICON;
+  }
+
+  return true;
 }
 
 /** Everything left below the bound, as one block rather than none. */
@@ -5431,8 +5759,9 @@ function visitDetails(doc: Document, element: Element, depth: number, out: Block
   // The first summary the reader could take: one in a `<noscript>` or an
   // `<object>` fallback is no title, and nor is a nested `<details>`' own.
   const summary = firstSummary(element);
-  const title = summary ? titleOf(summary, element) : [];
-  passPlain(richToPlainText(title));
+  const read = summary ? titleOf(summary, element) : [];
+  const title = summary && loneSpaceIsEmpty(read, summary) ? [] : read;
+  passPlain(richToPlainText(read));
   const block = createBlock('toggle', title, depthOf(element, depth));
   block.collapsed = !element.hasAttribute('open');
   out.push(block);
@@ -5491,7 +5820,31 @@ function visitDetails(doc: Document, element: Element, depth: number, out: Block
   visitBlocks(doc, element, block.depth + 1, out, summary ?? undefined);
 }
 
-/** Reads a `<table>` into a grid; `normalizeTableRows` squares off ragged rows. */
+/** The most columns HTML lets one cell span: a larger `colspan` is this. */
+const MAX_COLSPAN = 1000;
+
+/**
+ * How many columns or rows a cell spans, as HTML reads `colspan` and
+ * `rowspan`: a positive integer, 1 for anything else, and for `rowspan="0"`
+ * every row that is left. Never more than `most` -- HTML's own bound on a
+ * `colspan`, the rows the cell's row group has left: the value is the
+ * page's, and can be any number.
+ */
+function spanOf(cell: Element, name: 'colspan' | 'rowspan', most: number): number {
+  const declared = integerAttribute(cell, name);
+
+  if (declared === 0 && name === 'rowspan') {
+    return most;
+  }
+
+  return declared !== null && declared > 1 ? Math.min(declared, most) : 1;
+}
+
+/**
+ * Reads a `<table>` into a grid, each cell in the column and row the page
+ * drew it in; `splitTableRows` squares off ragged rows, and makes a further
+ * table block of every `MAX_TABLE_ROWS` rows past the first.
+ */
 function pushTable(out: Block[], element: Element, depth: number): void {
   const rows: TableRows = [];
 
@@ -5500,8 +5853,9 @@ function pushTable(out: Block[], element: Element, depth: number): void {
   // A table block has no caption, so the caption is the paragraph above it
   // rather than text that silently goes nowhere.
   const caption = children.find((child) => tagNameOf(child) === 'CAPTION');
-  const captionRuns = caption ? parseRichText(caption) : [];
-  passPlain(richToPlainText(captionRuns));
+  const captionRead = caption ? parseRichText(caption) : [];
+  const captionRuns = caption && loneSpaceIsEmpty(captionRead, caption) ? [] : captionRead;
+  passPlain(richToPlainText(captionRead));
 
   if (!isRichEmpty(captionRuns)) {
     out.push(createBlock('paragraph', captionRuns, depthOf(element, depth)));
@@ -5520,18 +5874,119 @@ function pushTable(out: Block[], element: Element, depth: number): void {
   // walks -- recursively, in some DOMs -- the whole subtree: a table in a list
   // item has its cells read, and a cell can hold the rest of the list, so that
   // read every level below once per level.
-  const rowElements = children.flatMap((child) => {
+  //
+  // Each row with where its row group ends (the index of the first row past
+  // it): a `<thead>`, `<tbody>` or `<tfoot>` is a group, and so is a run of
+  // rows directly in the table, up to the next section -- the body HTML's
+  // parser puts them in. A cell spans rows only as far as its own group.
+  const rowElements: Element[] = [];
+  const groupEnds: number[] = [];
+  let loose = -1;
+
+  const endGroup = (from: number): void => {
+    for (let index = from; index < rowElements.length; index += 1) {
+      groupEnds[index] = rowElements.length;
+    }
+  };
+
+  for (const child of children) {
     const tag = tagNameOf(child);
 
-    return tag === 'TR'
-      ? [child]
-      : tag === 'THEAD' || tag === 'TBODY' || tag === 'TFOOT'
-        ? [...child.children].filter((row) => tagNameOf(row) === 'TR')
-        : [];
-  });
+    if (tag === 'TR') {
+      loose = loose === -1 ? rowElements.length : loose;
+      rowElements.push(child);
+    } else if (tag === 'THEAD' || tag === 'TBODY' || tag === 'TFOOT') {
+      if (loose !== -1) {
+        endGroup(loose);
+        loose = -1;
+      }
 
-  for (const row of rowElements) {
-    const cells: RichText[] = [];
+      const from = rowElements.length;
+
+      for (const row of child.children) {
+        if (tagNameOf(row) === 'TR') {
+          rowElements.push(row);
+        }
+      }
+
+      endGroup(from);
+    }
+  }
+
+  if (loose !== -1) {
+    endGroup(loose);
+  }
+
+  // A merged cell is its text in its first column and row, and what stands
+  // beside or below it keeps its column: read as the next cell of its row,
+  // `Q1` and `Q2` under a `Sales` spanning two columns beside a `Region`
+  // spanning two rows stood under `Region` and `Sales`.
+  //
+  // A span says how many columns a cell covers, not how many the table has:
+  // `colspan="100"` is how a title or a "no results" row spans whatever
+  // columns there are. So each cell is placed in the column it starts in,
+  // and a column is one of the table's only where some cell starts in it --
+  // every other one holds nothing but the rest of a span, and made an empty
+  // column of its own it turned a two-column table into one of 64 and pushed
+  // the cell after the span past the last column a table holds.
+  //
+  // Nothing is written per column spanned, so a `colspan="1000000000"` costs
+  // what a `colspan="1"` does. What a cell above still covers is kept as
+  // ranges of columns (`live`, by where each starts), and only the smallest
+  // `MAX_TABLE_COLUMNS` starting columns are kept at all (`kept`): a cell
+  // that starts past the last of them is cut, as a 65th cell always was, and
+  // covers nothing below it that could be kept -- so rows that each start a
+  // column further on carry no more ranges than a table has columns.
+  interface Covered {
+    from: number;
+    /** The first column past it. */
+    to: number;
+    /** The first row it no longer covers. */
+    until: number;
+  }
+
+  const placed: Array<Array<readonly [column: number, text: RichText]>> = [];
+  const kept: number[] = [];
+  let live: Covered[] = [];
+
+  /** Whether a cell starting in `column` is in the table, noting the column. */
+  const keeps = (column: number): boolean => {
+    let low = 0;
+    let high = kept.length;
+
+    while (low < high) {
+      const middle = (low + high) >> 1;
+
+      if (kept[middle]! < column) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+
+    if (kept[low] === column) {
+      return true;
+    }
+
+    if (low >= MAX_TABLE_COLUMNS) {
+      return false;
+    }
+
+    kept.splice(low, 0, column);
+    kept.length = Math.min(kept.length, MAX_TABLE_COLUMNS);
+
+    return true;
+  };
+
+  for (const [rowIndex, row] of rowElements.entries()) {
+    const cells: Array<readonly [number, RichText]> = [];
+    const added: Covered[] = [];
+    // How many of the row's own cells have been read: its place in the plain
+    // text, which holds no cell for a column another one covers.
+    let own = 0;
+    // The next column, and the next range from above that could cover it.
+    let at = 0;
+    let next = 0;
 
     // A row has no place in the plain text until one of its cells is found.
     rowCursor = -1;
@@ -5544,27 +5999,93 @@ function pushTable(out: Block[], element: Element, depth: number): void {
       // pre-wrap -- and the plain text decides one a stylesheet preserves.
       // Read as it stood, WebKit's undrawn space at a cell's end stayed.
       if (tag === 'TH' || tag === 'TD') {
-        cellColumn = cells.length;
+        // Past what a cell above covers: the ranges are in column order.
+        while (next < live.length && live[next]!.from <= at) {
+          at = Math.max(at, live[next]!.to);
+          next += 1;
+        }
+
+        cellColumn = own;
+        own += 1;
+
+        let text: RichText;
 
         try {
-          cells.push(readBlockText(cell));
+          text = readBlockText(cell);
         } finally {
           cellColumn = -1;
         }
+
+        const to = at + spanOf(cell, 'colspan', MAX_COLSPAN);
+        // As far as its row group has rows, as HTML ends a row span --
+        // `rowspan="0"` is "to the end of the group" -- which can be more
+        // than one block's. Run to the end of the table, a `rowspan="0"` in
+        // a one-row `<thead>` pushed every body row a column to the right.
+        const until = rowIndex + spanOf(cell, 'rowspan', groupEnds[rowIndex]! - rowIndex);
+
+        if (keeps(at)) {
+          cells.push([at, text]);
+
+          if (until > rowIndex + 1) {
+            added.push({ from: at, to, until });
+          }
+        }
+
+        at = to;
       }
     }
 
-    if (cells.length > 0) {
-      rows.push(cells);
+    // What still covers the next row, in column order.
+    if (live.length > 0 || added.length > 0) {
+      live = [...live, ...added]
+        .filter((range) => range.until > rowIndex + 1)
+        .sort((a, b) => a.from - b.from);
+    }
+
+    // A row with no cell of its own is none, as before, whatever covers it.
+    if (own > 0) {
+      placed.push(cells);
     }
   }
 
-  if (rows.length === 0) {
+  if (placed.length === 0) {
     return;
   }
 
-  const block = createBlock('table', [], depthOf(element, depth));
-  block.rows = normalizeTableRows(rows);
+  // The columns cells start in, side by side: a cell's place among them.
+  const places = new Map(kept.map((column, index) => [column, index]));
+
+  for (const cells of placed) {
+    const line: RichText[] = [];
+
+    for (const [column, text] of cells) {
+      const place = places.get(column);
+
+      // Not one kept in the end: a later row started a column before it.
+      if (place !== undefined) {
+        while (line.length < place) {
+          line.push([]);
+        }
+
+        line.push(text);
+      }
+    }
+
+    rows.push(line);
+  }
+
+  // One block per grid: a table longer than a block may hold goes on in the
+  // next one, at the same depth, where it used to be cut at the cap and the
+  // rest was in no block. The rows were placed above as one table, so a cell
+  // spanning rows across the cut still covers its column past it.
+  const tableDepth = depthOf(element, depth);
+  const tables = splitTableRows(rows).map((grid) => {
+    const block = createBlock('table', [], tableDepth);
+
+    block.rows = grid;
+
+    return block;
+  });
 
   // A cell holds text, so its images -- an email's banner, laid out in a
   // table -- are handed on after the table rather than dropped; a table of
@@ -5586,11 +6107,13 @@ function pushTable(out: Block[], element: Element, depth: number): void {
   }
 
   if (images.length === 0 || rows.some((row) => row.some((cell) => !isRichEmpty(cell)))) {
-    out.push(block);
+    for (const table of tables) {
+      out.push(table);
+    }
   }
 
   for (const image of images) {
-    pushImage(out, image, block.depth);
+    pushImage(out, image, tableDepth);
   }
 }
 
@@ -5726,9 +6249,10 @@ function pushImage(out: Block[], element: Element, depth: number): boolean {
 
   // Its own caption: a figure nested in it has its own.
   const caption = ownCaption(element);
+  const captionRuns = caption ? parseRichText(caption) : [];
   const block = createBlock(
     'image',
-    caption ? parseRichText(caption) : [],
+    caption && loneSpaceIsEmpty(captionRuns, caption) ? [] : captionRuns,
     depthOf(element, depth),
   );
   block.src = src ?? '';
@@ -6170,6 +6694,95 @@ function holdsUsablePicture(element: Element): boolean {
  * every to-do in it carries {@link TODO_ATTR} and the textual checkbox is
  * decoration rather than a signal to be read back.
  */
+/**
+ * Pictures that draw a control's state rather than show anything: the box an
+ * ARIA checkbox item is drawn with (see {@link ariaCheckbox}). No picture to
+ * the reader, as one it cannot load is none (`imageSource`): it makes no
+ * image block and splits no text. Marked on the original, which a copy
+ * answers for.
+ */
+const CONTROL_PICTURES = new WeakSet<Element>();
+
+/**
+ * Whether a list item is a checkbox by its ARIA role, and then whether it is
+ * checked: `role="checkbox"` with `aria-checked="true"`. Google Docs writes
+ * a checklist item this way, with no `<input>`; `mixed`, anything else or
+ * nothing is unchecked, and `aria-checked` without the role says nothing.
+ * Null for any other item.
+ */
+function ariaCheckbox(item: Element): boolean | null {
+  if ((item.getAttribute('role') ?? '').trim().toLowerCase() !== 'checkbox') {
+    return null;
+  }
+
+  return (item.getAttribute('aria-checked') ?? '').trim().toLowerCase() === 'true';
+}
+
+/**
+ * The picture an ARIA checkbox item draws its box with: the `<img>` the item
+ * starts with, before any text of its own and outside any list nested in
+ * it, when it is the size of a bullet (`isBulletSized`, the rule a Word
+ * picture bullet has) or is itself described as a checkbox
+ * (`aria-roledescription`). Any other picture in the item is content.
+ */
+function checkboxPicture(item: Element): Element | null {
+  const walker = item.ownerDocument.createTreeWalker(item, SHOW_TEXT | SHOW_ELEMENT);
+
+  for (let found = walker.nextNode(); found !== null; found = walker.nextNode()) {
+    if (found.nodeType === TEXT_NODE) {
+      if (/[^\s\u00a0]/.test(found.nodeValue ?? '')) {
+        return null;
+      }
+
+      continue;
+    }
+
+    const tag = tagNameOf(found);
+
+    if (tag === 'UL' || tag === 'OL') {
+      return null;
+    }
+
+    if (tag === 'IMG') {
+      const image = found as Element;
+
+      return isBulletSized(image) ||
+        /checkbox/i.test(image.getAttribute('aria-roledescription') ?? '')
+        ? image
+        : null;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * A checked item's text without the line an application struck all of it
+ * through with to draw it as done: a checked to-do is drawn struck already,
+ * and kept as a mark the line stayed when the box was unchecked. Only where
+ * it covers every character (a formula carries no marks): a word struck
+ * inside the item is the writer's own.
+ */
+function withoutCheckedStrike(runs: RichText): RichText {
+  const struck = (run: TextRun): boolean => run.marks?.includes('strikethrough') === true;
+
+  if (
+    !runs.some(struck) ||
+    !runs.every((run) => struck(run) || isMathRun(run) || run.text.trim() === '')
+  ) {
+    return runs;
+  }
+
+  return normalizeRuns(
+    runs.map((run) => {
+      const marks = run.marks?.filter((mark) => mark !== 'strikethrough') ?? [];
+      const { marks: _struck, ...rest } = run;
+
+      return marks.length > 0 ? { ...rest, marks } : rest;
+    }),
+  );
+}
+
 function visitListItem(
   doc: Document,
   item: Element,
@@ -6205,6 +6818,15 @@ function visitListItemInner(
   keepsParagraphs = false,
 ): void {
   const itemDepth = depthOf(item, depth);
+  // Never in a list this writer wrote, where its own mark alone makes a to-do.
+  const aria = declared ? null : ariaCheckbox(item);
+  const box = aria === null ? null : checkboxPicture(item);
+
+  // Before anything asks what the item holds: its box is no picture of its.
+  if (box) {
+    CONTROL_PICTURES.add(originalPicture(box));
+  }
+
   const blocks = itemBlocks(item, keepsParagraphs);
   // Read in place, never copied: an item holds the whole list below it.
   // Only what is visited as a block is skipped: a list the item does not hold
@@ -6237,6 +6859,12 @@ function visitListItemInner(
     // The space after the box is the box's, as it is after a textual `[ ]`:
     // GitHub's task lists put one there.
     runs = richDelete(runs, 0, /^\s*/.exec(richToPlainText(runs))?.[0].length ?? 0);
+  } else if (aria !== null) {
+    // The item says so itself; the space after its box is the box's, as above.
+    type = 'todo';
+    checked = aria;
+    runs = richDelete(runs, 0, /^\s*/.exec(richToPlainText(runs))?.[0].length ?? 0);
+    runs = checked ? withoutCheckedStrike(runs) : runs;
   } else if (!declared) {
     const todo = extractTodoPrefix(runs);
 
@@ -6829,7 +7457,15 @@ function declaredWhiteSpace(element: Element): WhiteSpace | null {
     (candidate) => WHITE_SPACE_VALUES.has(candidate) || INHERITING.has(candidate),
   );
 
-  return value === null ? null : (WHITE_SPACE_VALUES.get(value) ?? null);
+  // The live view's own text host says so by what it is: this package's
+  // stylesheet draws it `pre-wrap`, and Firefox copies the class, not the
+  // style (see `pushViewBlock`). A style on it, which Chromium and WebKit
+  // write, speaks first.
+  if (value === null) {
+    return hasClass(element, VIEW_HOST_CLASS) ? 'pre' : null;
+  }
+
+  return WHITE_SPACE_VALUES.get(value) ?? null;
 }
 
 /** Every keyword a `display` value is made of; one with another is invalid. */
@@ -7502,6 +8138,10 @@ function visitBlocksInner(
 
     // Where it stands, for the indentation Firefox gives its lines.
     const runParent = buffer[0]!.parentElement;
+    // The element the run is all of, if it is: its one no-break space is
+    // that element's blank line (`loneSpaceIsEmpty`), not a phrase's own.
+    const wholeOf =
+      runParent !== null && buffer.length === runParent.childNodes.length ? runParent : null;
 
     buffer = [];
     // Read as it stands before `collapseWhitespace` marks the copy's text, so
@@ -7597,6 +8237,13 @@ function visitBlocksInner(
       runs = richDelete(runs, 0, 1);
     }
 
+    // A container holding one no-break space and nothing else is a blank
+    // line, as one holding a `<br>` is: webmail's `<div>&nbsp;</div>`.
+    if (wholeOf !== null && pictures.length === 0 && loneSpaceIsEmpty(runs, wholeOf)) {
+      runs = [];
+      blankLine = true;
+    }
+
     if (!isRichEmpty(runs)) {
       out.push(createBlock('paragraph', runs, depth));
       lineOpen = !collapsed.endsLine;
@@ -7672,6 +8319,17 @@ function visitBlocksInner(
     if (tag === 'BR') {
       buffer.push(element);
       continue;
+    }
+
+    // A block of the live view is the block it draws: see `pushViewBlock`.
+    const viewType = viewBlockType(element);
+
+    if (viewType !== null) {
+      flushInline();
+
+      if (pushViewBlock(out, element, viewType, depth)) {
+        continue;
+      }
     }
 
     // `canonicalizeMath` has already put every display equation that stands
@@ -7955,12 +8613,45 @@ function dropSelectionEdges(fragment: DocumentFragment): void {
   const empty = new Map<Node, boolean>();
   // An equation's TeX is in its attribute, so an empty one is still a block
   // the reader selected, whatever it draws once its spelling is canonical.
+  //
+  // Nor is a `<details>` whose own `<summary>` declares `white-space`: this
+  // writer's toggle from before it marked the `<details>` itself, which an
+  // empty title made a block that draws nothing.
   const isEmptyBlock = (node: Node): boolean =>
     node.nodeType === ELEMENT_NODE &&
     EDGE_BLOCK_TAGS.has((node as Element).localName) &&
     !(node as Element).hasAttribute(MATH_BLOCK_ATTR) &&
+    viewBlockType(node as Element) === null &&
     declaredWhiteSpace(node as Element) === null &&
+    !(
+      (node as Element).localName === 'details' &&
+      [...(node as Element).children].some(
+        (child) => child.localName === 'summary' && declaredWhiteSpace(child) !== null,
+      )
+    ) &&
     drawsNothing(node, empty);
+  // A block of the live view is one by its own test: its controls draw (a
+  // to-do's box, a toggle's chevron), so it is emptied when the host its text
+  // is read from draws nothing -- Firefox writes the wrapper, the controls
+  // and an empty host for the block a drag ended at the start of. Kept
+  // because it names its type, it pasted an extra empty to-do, quote or
+  // callout. The price is the one every emptied block has: an empty
+  // block that really is the first or last of the view's blocks in a copy
+  // goes too. Never a rule, a table or a picture, which draw without text.
+  const isEmptiedViewBlock = (node: Node): boolean => {
+    const type = node.nodeType === ELEMENT_NODE ? viewBlockType(node as Element) : null;
+
+    if (type === null || type === 'divider' || type === 'table' || type === 'image') {
+      return false;
+    }
+
+    const host = viewPart(node as Element, isViewHost, VIEW_HOSTS);
+
+    // With no host at all, by the wrapper itself: Chromium and WebKit write
+    // the code block a drag ended at the start of as its wrapper and an
+    // empty `<pre>`, which was read as a code block of its own.
+    return drawsNothing(host ?? node, empty);
+  };
   const edgeChild = (parent: Node, from: 'start' | 'end'): Node | null => {
     let node = from === 'start' ? parent.firstChild : parent.lastChild;
 
@@ -8073,7 +8764,7 @@ function dropSelectionEdges(fragment: DocumentFragment): void {
     let node = edgeChild(fragment, from);
 
     for (let depth = 0; node && depth < MAX_BLOCK_NESTING; depth += 1) {
-      if (isEmptyBlock(node)) {
+      if (isEmptyBlock(node) || isEmptiedViewBlock(node)) {
         node.parentNode?.removeChild(node);
         break;
       }
@@ -8083,6 +8774,13 @@ function dropSelectionEdges(fragment: DocumentFragment): void {
       // without it the cell's last text read as the paste's edge, keeping
       // the space a line end drops (`<td>t <div><span></span></div></td>`).
       if (node.nodeType === ELEMENT_NODE && (node as Element).localName === 'table') {
+        break;
+      }
+
+      // Nor into a block of the live view that stays: what it is made of --
+      // a callout's box, a code block's `<pre>` -- is the block's own, not
+      // a wrapper a browser wrote around a selection.
+      if (node.nodeType === ELEMENT_NODE && viewBlockType(node as Element) !== null) {
         break;
       }
 

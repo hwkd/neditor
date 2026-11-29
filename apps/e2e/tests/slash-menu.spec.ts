@@ -849,6 +849,103 @@ test.describe('05 · slash menu', () => {
     await page.keyboard.press('Escape');
   });
 
+  /**
+   * UI-2, UI-4. The full menu is 20rem tall, and wherever neither side of
+   * the caret had room for that it was clamped into the window, over the
+   * line the "/" had just been typed on: 72..392 over lines at 102..132,
+   * 164..194 and 226..256 in a 550x400 window (1100x800 at 200% zoom), the
+   * same in a 412x380 and a 390x360 one (a phone with the keyboard up), and
+   * from -72, above the window, at 320x256. It goes on the roomier side, cut
+   * to the room there, and its list scrolls. The finding's literal steps.
+   */
+  test('SL12 in a short window the full menu stays beside its caret line, inside the window, and scrolls', async ({
+    editor,
+    page,
+  }) => {
+    const menu = editor.portal('slash-menu');
+    const line = (): Promise<{ top: number; bottom: number }> =>
+      page.evaluate(() => {
+        const rect = document.activeElement!.getBoundingClientRect();
+        return { top: rect.top, bottom: rect.bottom };
+      });
+    const beside = async (size: { width: number; height: number }, when: string) => {
+      const box = (await menu.boundingBox())!;
+      const caret = await line();
+      const where = `${size.width}x${size.height}, ${when}: menu ${box.y}..${box.y + box.height}, line ${caret.top}..${caret.bottom}`;
+      expect(box.y >= caret.bottom || box.y + box.height <= caret.top, where).toBe(true);
+      expect(box.y, where).toBeGreaterThanOrEqual(0);
+      expect(box.y + box.height, where).toBeLessThanOrEqual(size.height);
+      return box;
+    };
+    const seen = async (where: string) => {
+      const box = (await menu.boundingBox())!;
+      const option = (await active(editor).boundingBox())!;
+      expect(option.y, where).toBeGreaterThanOrEqual(box.y - 1);
+      expect(option.y + option.height, where).toBeLessThanOrEqual(box.y + box.height + 1);
+    };
+
+    for (const size of [
+      { width: 550, height: 400 },
+      { width: 412, height: 380 },
+      { width: 390, height: 360 },
+      { width: 320, height: 256 },
+    ]) {
+      await page.setViewportSize(size);
+
+      for (const id of ['a', 'c', 'e']) {
+        await editor.load({ doc: 'five' });
+        await page.evaluate(() => {
+          document.body.style.minHeight = '2000px';
+        });
+        await editor.caretAtEnd(id);
+        await editor.press('Enter');
+        await editor.type('/');
+        await expect(menu).toBeVisible();
+        await beside(size, `after ${id}`);
+        await seen(`after ${id}, the option Enter applies`);
+
+        // The last option, by the keyboard: the list scrolls inside the cut.
+        await editor.press('ArrowUp');
+        await expect(options(editor).last()).toHaveAttribute('aria-selected', 'true');
+        await seen(`after ${id}, the last option`);
+
+        // A re-placement that moves nothing leaves the list where it was
+        // scrolled to: measuring the menu's own height lets go of the cut
+        // for a moment, and in Firefox and WebKit the list came back
+        // scrolled short (590 to 472), its last option under the cut.
+        const list = menu.locator('[role=listbox]');
+        const scrolled = await list.evaluate((element) => element.scrollTop);
+        expect(scrolled, `after ${id}: the list is scrolled`).toBeGreaterThan(0);
+        await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+        await editor.settle();
+        expect(await list.evaluate((element) => element.scrollTop), `after ${id}`).toBe(scrolled);
+
+        // The page moving under it changes the room, and so the cut: the
+        // highlighted option is kept inside what is left.
+        await page.evaluate(() => window.scrollBy(0, 6));
+        await expect.poll(async () => (await line()).top).not.toBe(0);
+        await editor.settle();
+        await beside(size, `after ${id}, scrolled`);
+        await seen(`after ${id}, the last option after a scroll`);
+        await page.keyboard.press('Escape');
+      }
+    }
+
+    // With room again the menu has its own height and no cut left on it.
+    await editor.load({ doc: 'five' });
+    await editor.caretAtEnd('c');
+    await editor.press('Enter');
+    await editor.type('/');
+    await expect(menu).toBeVisible();
+    const cut = (await menu.boundingBox())!.height;
+    expect(cut).toBeLessThan(200);
+    await page.setViewportSize({ width: 1100, height: 600 });
+    await expect.poll(async () => (await menu.boundingBox())!.height).toBe(320);
+    expect(await menu.evaluate((element) => (element as HTMLElement).style.maxHeight)).toBe('');
+    await beside({ width: 1100, height: 600 }, 'with room');
+    await page.keyboard.press('Escape');
+  });
+
   // BL P3-1, the finding's literal input: " /quo" then Shift+Enter made the
   // paragraph a quote. Shift+Enter is a soft break in every block.
   test('SL11 Shift+Enter with the menu open is a soft break, not a choice', async ({

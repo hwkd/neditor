@@ -1524,4 +1524,280 @@ test.describe('11 · clipboard', () => {
         .join(''),
     ).toBe('Still stuck? Open an issue.YY');
   });
+
+  /*
+   * 29 Nov, HTML-4. A browser's own copy of the live view -- a range the
+   * reader draws in the page across an editor -- holds the renderer's markup,
+   * not the clipboard writer's. Read as the `<div>`s it is made of, every
+   * list item, to-do, toggle, callout and equation was a paragraph at depth
+   * 0, and with a typesetter a display equation arrived twice.
+   */
+  for (const math of [undefined, 'katex'] as const) {
+    test(`C31${math ? 'b' : 'a'} a page range drawn across a read-only editor pastes as the blocks it drew${math ? ', one equation with a typesetter' : ''}`, async ({
+      editor,
+      page,
+    }) => {
+      await editor.load({ doc: 'empty', editable: false, math });
+      await editor.setDocument({
+        blocks: [
+          { id: 'h', type: 'heading2', depth: 0, content: [{ text: 'Heading' }] },
+          { id: 'b1', type: 'bulleted_list', depth: 0, content: [{ text: 'bullet' }] },
+          {
+            id: 'b2',
+            type: 'numbered_list',
+            depth: 1,
+            content: [{ text: 'nested  number\nsecond line' }],
+          },
+          { id: 'td1', type: 'todo', depth: 0, checked: true, content: [{ text: 'done todo' }] },
+          { id: 'td2', type: 'todo', depth: 0, checked: false, content: [{ text: 'open todo' }] },
+          {
+            id: 'tg',
+            type: 'toggle',
+            depth: 0,
+            collapsed: false,
+            content: [{ text: 'Toggle title' }],
+          },
+          { id: 'c1', type: 'paragraph', depth: 1, content: [{ text: 'toggle child' }] },
+          { id: 'e1', type: 'paragraph', depth: 1, content: [] },
+          { id: 'tg2', type: 'toggle', depth: 0, collapsed: true, content: [{ text: 'Closed' }] },
+          { id: 'c2', type: 'paragraph', depth: 1, content: [{ text: 'hidden child' }] },
+          { id: 'q', type: 'quote', depth: 0, content: [{ text: 'Quote' }] },
+          { id: 'co', type: 'callout', depth: 0, icon: '🔥', content: [{ text: 'Callout' }] },
+          { id: 'cd', type: 'code', depth: 1, content: [{ text: 'x = 1\n  y' }] },
+          { id: 'eq', type: 'math', depth: 0, content: [{ text: 'E=mc^2' }] },
+          { id: 'hr', type: 'divider', depth: 0, content: [] },
+          { id: 'pz', type: 'paragraph', depth: 0, content: [{ text: 'Last' }] },
+        ],
+      });
+      // The page's own text, above and below the editor.
+      await page.evaluate(() => {
+        const stage = document.querySelector('#stage')!;
+
+        for (const [id, where] of [
+          ['page-above', 'beforebegin'],
+          ['page-below', 'afterend'],
+        ] as const) {
+          const text = document.createElement('p');
+
+          text.id = id;
+          text.textContent = `Page text ${id === 'page-above' ? 'above' : 'below'} the editor`;
+          stage.insertAdjacentElement(where, text);
+        }
+      });
+
+      if (math) {
+        // The typesetter has drawn: the copy holds the picture too.
+        await expect(editor.root.locator('.neditor-math-block__preview .katex')).toBeVisible();
+      }
+
+      // A real drag, from the page's text above to the page's text below.
+      const above = (await page.locator('#page-above').boundingBox())!;
+      const below = (await page.locator('#page-below').boundingBox())!;
+
+      await page.mouse.move(above.x + 4, above.y + above.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(above.x + 40, above.y + above.height / 2 + 4, { steps: 5 });
+      await page.mouse.move(below.x + 60, below.y + below.height / 2, { steps: 25 });
+      await page.mouse.up();
+      // The browser's own range, across the blocks: nothing of the editor's.
+      expect(await editor.selected()).toEqual([]);
+      expect(
+        await page.evaluate(() => String(document.getSelection()).includes('Toggle title')),
+      ).toBe(true);
+      await page.keyboard.press(`${MOD}+c`);
+
+      // Into an editable editor.
+      await editor.load({ doc: 'empty' });
+      await editor.placeCaret('p1', 0);
+      await page.keyboard.press(`${MOD}+v`);
+
+      const blocks = (await editor.doc()).blocks.map((block) => ({
+        type: block.type,
+        depth: block.depth,
+        text: block.content.map((run) => run.text).join(''),
+        ...(block.type === 'todo' ? { checked: block.checked } : {}),
+        ...(block.type === 'toggle' ? { collapsed: block.collapsed === true } : {}),
+        ...(block.type === 'callout' ? { icon: block.icon } : {}),
+      }));
+
+      // The page's text at either end is whatever the drag took of it.
+      expect(blocks[0]).toMatchObject({ type: 'paragraph', depth: 0 });
+      expect(blocks.at(-1)).toMatchObject({ type: 'paragraph', depth: 0 });
+      expect(blocks.at(-1)!.text).toMatch(/^Page/);
+      expect(blocks.slice(1, -1)).toEqual([
+        { type: 'heading2', depth: 0, text: 'Heading' },
+        { type: 'bulleted_list', depth: 0, text: 'bullet' },
+        { type: 'numbered_list', depth: 1, text: 'nested  number\nsecond line' },
+        { type: 'todo', depth: 0, text: 'done todo', checked: true },
+        { type: 'todo', depth: 0, text: 'open todo', checked: false },
+        { type: 'toggle', depth: 0, text: 'Toggle title', collapsed: false },
+        { type: 'paragraph', depth: 1, text: 'toggle child' },
+        { type: 'paragraph', depth: 1, text: '' },
+        // A collapsed toggle's children are not drawn, so not in the copy.
+        { type: 'toggle', depth: 0, text: 'Closed', collapsed: true },
+        { type: 'quote', depth: 0, text: 'Quote' },
+        // Its icon's button is in no engine's copy: the block's root carries it.
+        { type: 'callout', depth: 0, text: 'Callout', icon: '🔥' },
+        { type: 'code', depth: 1, text: 'x = 1\n  y' },
+        { type: 'math', depth: 0, text: 'E=mc^2' },
+        { type: 'divider', depth: 0, text: '' },
+        { type: 'paragraph', depth: 0, text: 'Last' },
+      ]);
+    });
+  }
+
+  test('C32 a Google Docs checklist and a table with merged cells paste as what they drew', async ({
+    editor,
+    page,
+  }) => {
+    // 29 Nov, HTML-2 and HTML-3: the checklist was bullets with a remote
+    // picture under each and the checked one struck through, and the cells
+    // beside and below a merged one stood under the wrong columns.
+    const requests: string[] = [];
+
+    page.on('request', (request) => {
+      if (request.url().includes('googleusercontent')) {
+        requests.push(request.url());
+      }
+    });
+    await editor.load({ doc: 'empty' });
+    await copyFromPage(page, MOD, {
+      html:
+        '<meta charset="utf-8"><b style="font-weight:normal;" id="docs-internal-guid-1c1e7b0c-7fff-aaaa-bbbb-000000000000">' +
+        '<ul style="margin-top:0;margin-bottom:0;padding-inline-start:28px;">' +
+        '<li role="checkbox" aria-checked="true" dir="ltr" style="list-style-type:none;font-size:11pt;" aria-level="1">' +
+        '<img src="https://lh7-rt.googleusercontent.com/docsz/checked" width="17.6" height="17.6" alt="checked" aria-roledescription="checked checkbox" style="margin-right:3px;" />' +
+        '<p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt;display:inline-block;" role="presentation">' +
+        '<span style="font-size:11pt;font-family:Arial,sans-serif;color:#000000;font-weight:400;text-decoration:line-through;white-space:pre-wrap;">Buy milk</span></p></li>' +
+        '<li role="checkbox" aria-checked="false" dir="ltr" style="list-style-type:none;font-size:11pt;" aria-level="1">' +
+        '<img src="https://lh7-rt.googleusercontent.com/docsz/unchecked" width="17.6" height="17.6" alt="unchecked" aria-roledescription="unchecked checkbox" style="margin-right:3px;" />' +
+        '<p dir="ltr" style="line-height:1.38;margin-top:0pt;margin-bottom:0pt;display:inline-block;" role="presentation">' +
+        '<span style="font-size:11pt;font-family:Arial,sans-serif;color:#000000;font-weight:400;text-decoration:none;white-space:pre-wrap;">Call Sam</span></p></li>' +
+        '</ul></b>' +
+        '<table><thead><tr><th rowspan="2">Region</th><th colspan="2">Sales</th></tr><tr><th>Q1</th><th>Q2</th></tr></thead>' +
+        '<tbody><tr><td rowspan="2">North</td><td>10</td><td>20</td></tr><tr><td>30</td><td>40</td></tr>' +
+        '<tr><td>South</td><td colspan="2">n/a</td></tr></tbody></table>',
+      text: 'PLAIN',
+    });
+    await editor.placeCaret('p1', 0);
+    await page.keyboard.press(`${MOD}+v`);
+
+    const blocks = (await editor.doc()).blocks;
+
+    expect(
+      blocks.filter((block) => block.type !== 'table').map(({ id: _id, ...rest }) => rest),
+    ).toEqual([
+      { type: 'todo', depth: 0, checked: true, content: [{ text: 'Buy milk' }] },
+      { type: 'todo', depth: 0, checked: false, content: [{ text: 'Call Sam' }] },
+    ]);
+    expect(
+      blocks
+        .find((block) => block.type === 'table')
+        ?.rows?.map((row) => row.map((cell) => cell.map((run) => run.text).join(''))),
+    ).toEqual([
+      ['Region', 'Sales', ''],
+      ['', 'Q1', 'Q2'],
+      ['North', '10', '20'],
+      ['', '30', '40'],
+      ['South', 'n/a', ''],
+    ]);
+    // The boxes' pictures were never drawn, so never asked for.
+    expect(requests).toEqual([]);
+  });
+
+  test("C33 a browser's own copy of a list range from a nested item to a later outer item pastes no empty item", async ({
+    editor,
+    page,
+  }) => {
+    // V2H-2. Chromium and WebKit write the nested list in an `<li>` of
+    // nothing else, then the outer item; Firefox writes bare items. Read as
+    // an empty item its lists hang off, the first pasted an empty bullet on top.
+    await editor.load({ doc: 'empty' });
+    await page.evaluate(() => {
+      const source = document.createElement('div');
+
+      source.innerHTML =
+        '<p>Intro para</p><ul><li>parent item<ul><li id="nested">xxx nested</li><li>x2 nested</li></ul></li>' +
+        '<li id="outer">yyy outer</li></ul>';
+      document.body.prepend(source);
+    });
+
+    const nested = (await page.locator('#nested').boundingBox())!;
+    const outer = (await page.locator('#outer').boundingBox())!;
+
+    // A real drag, from the start of the nested item into the outer one.
+    await page.mouse.move(nested.x + 2, nested.y + nested.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(nested.x + 20, nested.y + nested.height / 2 + 2, { steps: 4 });
+    await page.mouse.move(outer.x + 75, outer.y + outer.height / 2, { steps: 10 });
+    await page.mouse.up();
+    expect(await page.evaluate(() => String(document.getSelection()))).toMatch(
+      /nested\s+x2 nested\s+yyy/,
+    );
+    await page.keyboard.press(`${MOD}+c`);
+    await editor.placeCaret('p1', 0);
+    await page.keyboard.press(`${MOD}+v`);
+
+    const texts = (await editor.doc()).blocks.map((block) =>
+      block.content.map((run) => run.text).join(''),
+    );
+
+    expect(texts).toHaveLength(3);
+    expect(texts[0]).toMatch(/nested$/);
+    expect(texts[1]).toBe('x2 nested');
+    expect(texts[2]).toMatch(/^yyy/);
+  });
+
+  test('C34 a page range that ends at the start of a code block pastes no empty code block', async ({
+    editor,
+    page,
+  }) => {
+    // V3H-1. Chromium and WebKit write the block a drag ended at the start
+    // of as its wrapper alone -- for a code block, with its `<pre>`, which
+    // was read as a code block of its own. Firefox writes an emptied host.
+    await editor.load({ doc: 'empty', editable: false });
+    await editor.setDocument({
+      blocks: [
+        { id: 'h', type: 'heading2', depth: 0, content: [{ text: 'Heading' }] },
+        { id: 'p', type: 'paragraph', depth: 0, content: [{ text: 'Para one' }] },
+        { id: 'cd', type: 'code', depth: 0, content: [{ text: 'x = 1' }] },
+        { id: 'z', type: 'paragraph', depth: 0, content: [{ text: 'Last' }] },
+      ],
+    });
+    await page.evaluate(() => {
+      const text = document.createElement('p');
+
+      text.id = 'page-above';
+      text.textContent = 'Page text above the editor';
+      document.querySelector('#stage')!.insertAdjacentElement('beforebegin', text);
+    });
+
+    const above = (await page.locator('#page-above').boundingBox())!;
+    const code = (await editor.content('cd').boundingBox())!;
+
+    // A real drag, from the page's text to the very start of the code.
+    await page.mouse.move(above.x + 60, above.y + above.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(above.x + 66, above.y + above.height / 2 + 3, { steps: 3 });
+    await page.mouse.move(code.x + 1, code.y + code.height / 2, { steps: 25 });
+    await page.mouse.up();
+
+    const selected = await page.evaluate(() => String(document.getSelection()));
+
+    expect(selected).toContain('Para one');
+    expect(selected).not.toContain('x = 1');
+    await page.keyboard.press(`${MOD}+c`);
+
+    await editor.load({ doc: 'empty' });
+    await editor.placeCaret('p1', 0);
+    await page.keyboard.press(`${MOD}+v`);
+
+    const blocks = (await editor.doc()).blocks.map(
+      (block) => `${block.type}:${block.content.map((run) => run.text).join('')}`,
+    );
+
+    expect(blocks).toHaveLength(3);
+    expect(blocks[0]).toMatch(/^paragraph:.*above the editor$/);
+    expect(blocks.slice(1)).toEqual(['heading2:Heading', 'paragraph:Para one']);
+  });
 });

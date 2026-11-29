@@ -252,11 +252,26 @@ function liftAnchor(element: Element, anchor: AnchorRect): AnchorRect {
 export const PORTAL_GAP_PX = 8;
 export const PORTAL_MARGIN_PX = 8;
 
+/**
+ * The least height a portal is cut down to beside its anchor: one of the slash
+ * menu's options and half of the next, which shows that the list goes on. With
+ * less room than that on both sides there is no place beside the anchor.
+ */
+export const PORTAL_MIN_HEIGHT_PX = 72;
+
 export interface PositionOptions {
   readonly prefer: 'above' | 'below';
   readonly gap?: number;
   readonly margin?: number;
+  /**
+   * The portal scrolls its own content (the slash menu's list), so it can be
+   * cut to the room there is. Any other would lose the controls past the cut.
+   */
+  readonly shrinks?: boolean;
 }
+
+/** The portals the last placement cut, by an inline `max-height` of its own. */
+const cutPortals = new WeakSet<HTMLElement>();
 
 /**
  * Places a portal against an anchor rect, flipping when it would overflow.
@@ -264,6 +279,19 @@ export interface PositionOptions {
  * The element must already be visible: its real measured size is used rather
  * than an estimate, so a filtered menu that shrank to one row sits tight
  * against the caret instead of floating away from it.
+ *
+ * A portal that scrolls its own content (`shrinks`: the slash menu) and that
+ * neither side of its anchor has room for goes on the roomier side, cut to
+ * that room, so it neither crosses its anchor nor leaves the viewport: the
+ * full menu was drawn over the line its `/` was typed on in any window
+ * shorter than twice its height (200% zoom, a phone with the keyboard up),
+ * and at 320x256 its top was above the window. Only with less than
+ * `PORTAL_MIN_HEIGHT_PX` on both sides -- a caret line that all but fills the
+ * window -- does it go over its anchor, cut to the viewport. The cut lasts
+ * for one placement. The toolbars and the dialogs do not scroll and are never
+ * cut: where neither side has room they go below, clamped into the viewport
+ * and so over their anchor -- the range, the picture, the icon or the formula
+ * they hold the controls for, while focus is in the dialog itself.
  */
 export function positionPortal(
   element: HTMLElement,
@@ -287,7 +315,19 @@ export function positionPortal(
   const gap = options.gap ?? PORTAL_GAP_PX;
   const margin = options.margin ?? PORTAL_MARGIN_PX;
 
-  const { width, height } = element.getBoundingClientRect();
+  // Its own height, not the one the last placement cut it to. Letting go of
+  // the cut lets the list grow, and Firefox and WebKit then pull back what had
+  // been scrolled inside it (590 to 472 for the menu's last option), so those
+  // offsets are put back once it is placed.
+  const scrolled = cutPortals.has(element)
+    ? [...element.children].map((node) => [node, node.scrollTop] as const)
+    : [];
+
+  if (cutPortals.delete(element)) {
+    element.style.maxHeight = '';
+  }
+
+  const { width, height: natural } = element.getBoundingClientRect();
 
   // The side is chosen by the room in what can be seen of the anchor's window
   // (`setAnchorBand`), and only the side: the portal is then placed against
@@ -301,20 +341,36 @@ export function positionPortal(
   const seenBottom = Math.min(viewportBottom, band?.bottom ?? Infinity);
   const roomAbove = anchor.top - seenTop - gap;
   const roomBelow = seenBottom - anchor.bottom - gap;
-  const fitsAbove = roomAbove >= height;
-  const fitsBelow = roomBelow >= height;
-  // Where neither side fits, the side with more of it seen, if the portal
-  // fits there in its own viewport -- above, that is, without crossing the
-  // viewport's top, where a frame clips it -- and otherwise below. Only where
-  // the band does cut the viewport; otherwise below, as it always was.
+  const fitsAbove = roomAbove >= natural;
+  const fitsBelow = roomBelow >= natural;
+  // Where neither side fits and a band cuts the viewport, the side with more
+  // of it seen, if the portal fits there in its own viewport -- above, that
+  // is, without crossing the viewport's top, where a frame clips it -- and
+  // otherwise below. The band chooses the side only, so nothing is cut to it.
   const cut = seenTop > viewportTop || seenBottom < viewportBottom;
+  // With no band, a portal that can be cut goes on the roomier side, cut to
+  // its room less the margin kept from the viewport's edge; with too little
+  // on both, below and over the anchor, as it always was, cut to the viewport.
+  const squeezed = options.shrinks === true && !fitsAbove && !fitsBelow && !cut;
+  const room = Math.max(roomAbove, roomBelow) - margin;
+  const beside = squeezed && room >= PORTAL_MIN_HEIGHT_PX;
+  const limit = beside ? room : squeezed ? viewportHeight - 2 * margin : Infinity;
+
+  if (limit < natural && limit > 0) {
+    element.style.maxHeight = `${Math.floor(limit)}px`;
+    cutPortals.add(element);
+  }
+
+  const height = cutPortals.has(element) ? element.getBoundingClientRect().height : natural;
 
   const above =
     fitsAbove && fitsBelow
       ? options.prefer === 'above'
       : fitsAbove || fitsBelow
         ? fitsAbove
-        : cut && roomAbove > roomBelow && anchor.top - gap - height >= viewportTop + margin;
+        : beside
+          ? roomAbove > roomBelow
+          : cut && roomAbove > roomBelow && anchor.top - gap - height >= viewportTop + margin;
 
   const top = above ? anchor.top - gap - height : anchor.bottom + gap;
   // Aligned on the reading-start edge: the portal's left to the anchor's left
@@ -337,4 +393,8 @@ export function positionPortal(
 
   element.style.left = `${Math.round(left)}px`;
   element.style.top = `${Math.round(placed)}px`;
+
+  for (const [node, offset] of scrolled) {
+    node.scrollTop = offset;
+  }
 }

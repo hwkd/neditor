@@ -1,7 +1,15 @@
 // @vitest-environment happy-dom
 import { describe, expect, test } from 'vitest';
 
-import { asElement, hasInputType, isElement, isNode, isShadowRoot, isTextNode } from './dom.ts';
+import {
+  asElement,
+  hasInputType,
+  isApplePlatform,
+  isElement,
+  isNode,
+  isShadowRoot,
+  isTextNode,
+} from './dom.ts';
 
 /**
  * The realm-safety contract.
@@ -124,5 +132,34 @@ describe('hasInputType', () => {
   test('recognises an input event by shape, not by constructor', () => {
     expect(hasInputType({ inputType: 'insertText' } as unknown as Event)).toBe(true);
     expect(hasInputType(new Event('input'))).toBe(false);
+  });
+});
+
+// One statement of "is this an Apple keyboard", for the editor's `Mod` and
+// the toolbar's tooltips alike: read from the window it is handed, never a
+// global, `userAgentData` before the frozen `platform`, both anchored.
+describe('isApplePlatform', () => {
+  const view = (navigator: unknown) => ({ navigator }) as unknown as Window & typeof globalThis;
+
+  test('reads the platform of the window it is given', () => {
+    expect(isApplePlatform(view({ platform: 'MacIntel' }))).toBe(true);
+    expect(isApplePlatform(view({ platform: 'iPhone' }))).toBe(true);
+    expect(isApplePlatform(view({ platform: 'Win32' }))).toBe(false);
+    expect(isApplePlatform(view({ platform: 'Linux x86_64' }))).toBe(false);
+  });
+
+  test('userAgentData wins over the frozen platform string', () => {
+    expect(
+      isApplePlatform(view({ platform: 'MacIntel', userAgentData: { platform: 'Windows' } })),
+    ).toBe(false);
+    expect(isApplePlatform(view({ platform: 'Win32', userAgentData: { platform: 'macOS' } }))).toBe(
+      true,
+    );
+  });
+
+  test('a platform that only mentions one later on does not match, and no window is none', () => {
+    expect(isApplePlatform(view({ platform: 'Linux (not Mac)' }))).toBe(false);
+    expect(isApplePlatform(view({}))).toBe(false);
+    expect(isApplePlatform(null)).toBe(false);
   });
 });
