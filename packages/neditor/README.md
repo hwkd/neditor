@@ -27,9 +27,13 @@ not tested. The end-to-end suite (`apps/e2e`) runs in current Chromium,
 Firefox and WebKit only, so an older engine above the floor is supported in
 principle but unverified.
 
-`Intl.Segmenter` is used to take the first grapheme of a callout icon, but it
-is feature-detected — Firefox below 125 keeps the whole string instead of
-cutting an emoji in half.
+`Intl.Segmenter` is feature-detected. It takes the first grapheme of a callout
+icon, keeps a caret or range the editor writes off the middle of a character
+(carrying one over a peer's `setDocument`, for one), and finds the word a
+double-click drag reaches. Without it (Firefox below 125), an icon keeps its
+whole first line instead of cutting an emoji in half, those carets are kept
+only off the middle of a surrogate pair, and a drag that began on a word goes
+on by character.
 
 **A shadow-root mount needs Safari 17.** Safari has no
 `ShadowRoot.getSelection()`, and its document selection is retargeted to the
@@ -454,7 +458,8 @@ the reader's selection, and draws nothing (in Chromium, a field inside the
 editor's own shadow root still does) -- and
 formatting armed at
 the caret (`⌘B` with nothing selected) stays armed while that block keeps its
-id and its text.
+id and its text. Armed formatting ends when the editor is made read-only, and
+it is never applied in a block that has become a code block or an equation.
 
 The editor never guesses where the reader was: block ids decide, and nothing
 else. A block selection keeps the blocks the new document still has under
@@ -615,8 +620,8 @@ does an emphasis or link opened before it and closed after it, typed or pasted
 
 Code spans pair backtick runs by length, but a span typed with a single
 backtick closes on the first backtick of a longer run inside it, which has not
-arrived yet when it does: `` `a `` b` `` comes back as the code `a b`, where
-CommonMark keeps the two backticks, and a paste reads it the same way. Open
+arrived yet when it does: `` `a `` b` `` comes back as one code run holding
+the text a, two spaces and b (the backticks gone), where CommonMark keeps the two backticks, and a paste reads it the same way. Open
 such a span with a run longer than any inside it.
 
 The HTML spellings the Markdown writer uses for formatting that starts or ends
@@ -648,12 +653,21 @@ a signed or tracking URL, does not survive this editor's own Markdown: it comes
 back as its Markdown text -- every character of its label and URL, though
 formatting inside the label still applies -- with no link (HTML keeps it). A
 long label is split into pieces the reader can reach, each written as a link
-that repeats the URL, so beside a long URL it can be written many times over;
-any piece that still does not fit (a word too long for the room beside the URL,
-or, after a word of more than about 1,500 characters, that word and the rest of
-the label) comes back as its own Markdown text, brackets and URL included. A URL that leaves (about) no room for any label is
-written once, whole, for each stretch of the label that shares its formatting
-(a bold word in the middle of a label makes three).
+that repeats the URL; a piece holds as much label as fits in the reach beside
+the URL (at most about 1,500 characters), and a word with no space in reach is
+cut between characters a reader sees as one. Where the URL leaves a piece room
+for fewer than 500 characters of label (a URL of roughly 1,450 to 1,500
+characters or more: the label's formatting takes room too), a stretch of the
+label too long for one piece is not split: its link is written once, whole,
+and comes back as its Markdown text with no link. Each stretch of a label that
+shares its formatting is written on its own (a bold word in the middle makes
+three), so one that fits beside the URL is still a link. A marked
+run with no space or line break round-trips whatever its length: past about
+2,000 characters it is written as adjacent pieces of about 1,500,
+cut between characters a reader sees as one (never inside a flag, a skin-tone
+emoji or a ZWJ sequence), which the reader merges back into one run. Each
+piece that ends at such a cut is written in HTML tags, and the last one as any
+run is (`<strong>…</strong><strong>…</strong>**…**`).
 
 A link written inside another link's destination -- `[x](…)` inside a URL,
 which only foreign Markdown can hold, since the writer escapes every `](` in a
@@ -719,7 +733,11 @@ in document order, and whatever sat between them stays where it was. Dropped
 among a parent's children, the blocks join them at their depth, and a block
 that was not moved keeps its parent -- the nearest shallower block above it --
 unless that parent was moved; one whose parent was moved goes with the block
-before it. Holding
+before it. A drop never makes a block shallower, except where it would
+otherwise sit more than one level below the block above it (at the top of the
+document, below nothing): a toggle's child dropped below the next top-level block
+becomes that block's child. To take a block out of its parent use `Shift`+`Tab`
+or `Backspace` at the start of its text. Holding
 the pointer near the top or bottom edge of the visible part of a scroll
 container scrolls it, faster the closer the pointer is, so a block can be moved
 further than one screen. The nearest scrolling ancestor goes first (a `<body>`
@@ -887,6 +905,10 @@ carries `tabindex="-1"` so that a block selection can hold focus, for copying),
 and `Tab` then moves on from the editor's first control rather than from the
 point that was clicked.
 
+A reader's block selection in a read-only view holds focus on the editor, where
+WebKit reads `Backspace` as Back: the key deletes nothing there, and aimed at the
+editor itself it is cancelled, so the reader is not taken off the page.
+
 **Getting out.** `Tab` indents, but only when indenting is possible — a `Tab`
 that would change nothing moves focus onward instead, so the editor is never a
 keyboard trap. In a table, `Tab` past the last cell adds a row only when the last
@@ -940,7 +962,10 @@ inside a callout), the error text 5.2:1 on its popover, and the primary button
 hover tint. The lowest pairing anywhere is 4.6:1, inside a selected block. Component edges
 and states clear 1.4.11: input borders, the pressed toolbar bar and the
 highlighted command each reach 3:1. Placeholders are drawn only on hosts that
-take typing, so a read-only view shows no authoring prompts.
+take typing, so a read-only view shows no authoring prompts. The popover
+fields' placeholders (link, image URL, alt text, icon, equation) are drawn in
+`--neditor-placeholder` at full opacity, not the browser's grey: 5.6:1 on the
+light popover, 7.1:1 on the dark one.
 
 The accent is a foreground as well as a fill — it colours the active toolbar
 glyph — so dark mode re-tunes `--neditor-accent` and `--neditor-on-accent`
@@ -1015,7 +1040,7 @@ reader renders in its own locale rather than yours.
 
 ## Undo and redo
 
-`⌘`/`Ctrl` + `Z` undoes, `⌘⇧Z` or `Ctrl+Y` redoes. Undo from the browser's Edit
+`⌘`/`Ctrl` + `Z` undoes, `⇧⌘Z` or `Ctrl+Y` redoes. Undo from the browser's Edit
 menu and trackpad gestures is routed into the same history rather than letting
 the browser mutate the DOM behind the model's back.
 
@@ -1027,7 +1052,7 @@ undos. Anything structural (Enter, a block type change, indent, paste, applying 
 mark) is always its own step.
 
 A keystroke that changes nothing takes no step and emits no `change`. Pressing
-`⌘⇧↑` against the top of the document, or dropping a dragged block back in its
+`⇧⌘↑` against the top of the document, or dropping a dragged block back in its
 own gap, leaves the history exactly as it was — otherwise holding the key down
 would push out the edits you actually wanted back.
 
@@ -1078,10 +1103,10 @@ one pointer per block and there is no inverse operation to get wrong.
 | `⌘`/`⌥`/`Ctrl` + `↑`/`↓`                          | The platform's own: start or end of the block, never across.                                           |
 | `↓` at the end of the document                    | After a code block, equation, table or divider, open a paragraph.                                      |
 | `⌘`/`Ctrl` + `Shift` + `↑`/`↓`                    | Move the block itself.                                                                                 |
-| `⌘`/`Ctrl` + `Enter`                              | Toggle a to-do.                                                                                        |
+| `⌘`/`Ctrl` + `Enter`                              | Toggle a to-do; in any other block, what `Enter` does there.                                           |
 | `⌘`/`Ctrl` + `Shift` + `E`                        | Insert or edit an inline equation.                                                                     |
 | `⌘`/`Ctrl` + `Z`                                  | Undo.                                                                                                  |
-| `⌘⇧Z` / `Ctrl` + `Y`                              | Redo.                                                                                                  |
+| `⇧⌘Z` / `Ctrl` + `Y`                              | Redo.                                                                                                  |
 | `Escape`                                          | Step up from text to the block.                                                                        |
 | `/`                                               | Open the command menu.                                                                                 |
 
@@ -1117,8 +1142,11 @@ stays put, which is what keeps `←`/`→` inside a wrapped paragraph as they cr
 its line breaks. One limit follows from it. In a line that mixes directions
 Firefox moves by what is drawn, and its arrows can stop against the edge of the
 line in the middle of the text without ever reaching either end; there, `↑`/`↓`
-(and in most such lines the other arrow) still leave the block. A held arrow
-crosses one edge per repeat. Table cells are steps in reading order, and
+(and in most such lines the other arrow) still leave the block. Beside an
+inline formula the editor steps one offset itself, but not in a block that mixes
+left-to-right and right-to-left text: there `←`/`→` are the browser's own, so
+Firefox cannot step back over a formula that starts such a block (`↑`/`↓` and the
+other arrow still leave). A held arrow crosses one edge per repeat. Table cells are steps in reading order, and
 dividers are stepped over.
 
 ³ Or a table: neither holds text another block can merge with. Selecting it is
@@ -1145,6 +1173,13 @@ editor, toggling a mark (so ⌘B there types bold text after the link), any othe
 edit, undo or redo. A word composed through an IME over the selection, or at that
 caret, gets the same formatting.
 
+The first character typed after a line break (`Shift`+`Enter`, or `Enter` in a
+table cell or a code block) is written by the editor too, with the formatting
+the caret had before the break: left to the browsers, it was plain in Chromium
+and Safari and bold in Firefox. For that character the editor cancels the
+browser's `beforeinput` and no `input` event follows; `change` fires as for any
+other edit. A composition is never taken over.
+
 ## Block types
 
 `paragraph`, `heading1`, `heading2`, `heading3`, `bulleted_list`,
@@ -1159,8 +1194,16 @@ is another, and so is pasting several blocks after the start of its title).
 
 A **callout** carries an `icon`, any single emoji. Clicking it opens a small
 picker with common choices and an input that takes anything else. Only the first
-grapheme is kept, so `⚠️` survives intact rather than losing its variation
-selector.
+grapheme of its first line is kept, taken after any leading whitespace and
+invisible characters (a direction mark, a word joiner, a byte-order mark) and
+without control characters, so `⚠️` survives
+intact rather than losing its variation selector. That holds for every way an
+icon comes in: `setCalloutIcon`, a stored document, pasted HTML, and pasted
+Markdown, where the label of `> [!NOTE] x` is read as the icon `N`. When
+nothing is left (a control character, whitespace, a combining mark with no
+letter under it, half a surrogate pair), a stored or pasted callout
+takes `DEFAULT_CALLOUT_ICON`, and `setCalloutIcon` leaves the current icon and
+records nothing.
 
 A **toggle** carries `collapsed`. Collapsing hides every block nested under it,
 and those blocks then **travel with it**: selecting, moving, copying or deleting
@@ -1202,7 +1245,10 @@ the clipboard all keep treating a table as a single unit.
 
 Row 0 is always the header. Every operation keeps the grid rectangular and
 non-empty, so deleting the last row or column empties it rather than leaving a
-table with nothing in it.
+table with nothing in it. A table holds at most 1,000 rows and 64 columns
+(`MAX_TABLE_ROWS` and `MAX_TABLE_COLUMNS`, exported from both entries):
+`tableInsertRow` and `tableInsertColumn` return an equal grid at the cap, and
+`createTableRows` clamps its counts to it.
 
 With the caret in a cell, a toolbar offers insert and delete for the current row
 and column. `Tab` and `Shift`+`Tab` walk the cells in reading order, and `Tab`
@@ -1216,7 +1262,8 @@ extending into block selection, or moving it.
 The grid operations are exported and pure, if you would rather drive them
 yourself: `createTableRows`, `tableInsertRow`, `tableDeleteRow`,
 `tableInsertColumn`, `tableDeleteColumn`, `tableSetCell`, `tableSize`,
-`tableStep`.
+`tableStep`. `tableDeleteRow` and `tableDeleteColumn` with an index that names
+no row or column return an equal grid.
 
 ## Math
 
@@ -1290,6 +1337,17 @@ undo step, like any other, and applying a formula unchanged is no edit at all.
 Formatting and links do not apply to an equation's TeX (or a code block's): the
 toolbar does not offer them there, `toggleMark` and `openLinkEditor` do
 nothing, and `setLink` returns `false`.
+
+A known limit, Chromium and Safari: the place between a line break and an
+inline formula directly after it holds no caret. Letters typed straight after
+`Shift`+`Enter` (or `Enter` in a table cell) still land after the break, except
+in Chromium inside a shadow root; a caret brought back to that place later is
+not held there, and what is typed next lands in front of the break (after a
+click in Safari, with a math renderer, at the start of the block). Firefox
+types after the break throughout. `Delete` in front of such a break and
+`Backspace` behind it delete the break alone (in Chromium inside a shadow
+root, where the caret reads as in front of the break, `Backspace` takes the
+character before it).
 
 **Accessibility.** In an editable equation the TeX is the text assistive
 technology reads and edits, and the picture beside it is `aria-hidden` and out
@@ -1410,12 +1468,31 @@ therefore deeply equal.
 
 `normalizeDocument()` fills in missing fields, drops unknown marks, and migrates
 the pre-rich-text `text: string` shape, so content from a database or an older
-schema is safe to pass straight to `setDocument()`.
+schema is safe to pass straight to `setDocument()`. It also cuts a stored table
+to its first 1,000 rows and each row to its first 64 cells, so check a table
+that may be larger against `MAX_TABLE_ROWS` and `MAX_TABLE_COLUMNS` first; drops
+a table's `content` (its text is in `rows`); reads a cell stored as a string as
+its text; and reads a callout's `icon` by the rule in
+[Callouts and toggles](#callouts-and-toggles).
 
 The rich-text operations are exported if you want to build content
 programmatically: `richFromPlainText`, `richSlice`, `richSplit`, `richConcat`,
 `richInsert`, `richDelete`, `richSetMark`, `richToggleMark`, `richSetLink`,
-`richActiveMarks`, `richActiveLink`. All are pure and offset-based.
+`richActiveMarks`, `richActiveLink`. All are pure and offset-based: an offset that
+is `NaN` or missing is read as 0 and a fractional one is truncated, and
+`richSetMark`, `richToggleMark` and `richSetLink` over an empty or reversed
+range return the content as it stands.
+
+`richSetLink(content, start, end, href)` reads `href` as a destination found
+in content, not as typed input, and stores it sanitised (`//a.b` as
+`https://a.b/`). A refused `href` (`example.com`, `javascript:…`, `''`)
+changes nothing; only `null` clears a link. For typed input pass
+`sanitizeUrl(href)`'s answer, as `editor.setLink` does.
+
+`createBlock(type, content)` builds the block as its type holds it: no content
+for a divider or a table, plain text for `code` and `math` (no marks, links or
+formulas), `\r\n` read as `\n`, and control characters other than a tab and a
+line feed dropped.
 
 ## Copying and pasting
 
@@ -1455,6 +1532,14 @@ nested lists), `<li>` with a checkbox, `<blockquote>`, `<pre>` and `<hr>` map
 onto block types; `<b>`, `<i>`, `<u>`, `<s>`, `<code>` and inline
 `font-weight` / `font-style` / `text-decoration` map onto marks, so content from
 Word, Google Docs and other editors keeps both its structure and its formatting.
+An `<li role="checkbox">` is a to-do too, checked when `aria-checked="true"`
+(Google Docs checklists): the item's own checkbox picture is no image block
+and is never loaded, wherever the item is read (in a table cell too), and a
+strike-through covering all of a checked item's text is dropped. The checkbox
+picture is the item's leading picture when it is bullet-sized or an
+`aria-roledescription` names a checkbox, whatever its alt text says (an
+application writes that in its reader's language); any other leading picture
+is the item's image.
 Word's list paragraphs (`mso-list:… levelN`) become list items at their level --
 numbered when the marker Word wrote is a number, with or without its full stop
 (`1`, `1.1`, a legal `1.01`, a multilevel `1.1.`), or a letter or a roman
@@ -1550,7 +1635,12 @@ its row is looked for once more right after the next tab on the row's line, and
 a row whose first cell is empty, holds only a picture or is spelled differently
 is placed at the start of the first line after the last block matched, since
 Firefox writes each row on a line of its own. A block's last newline -- or a vertical tab or form feed,
-read as one -- ends its last line and adds none, a code block's included. A space WebKit converted to a no-break space at an element boundary is
+read as one -- ends its last line and adds none, a code block's included. A block, list item, table cell, toggle title, figure or table caption, or a
+container (`<div>`, `<dd>`) whose whole content is one no-break space (Word's
+blank line, its empty cell, webmail's `<div>&nbsp;</div>`) reads as empty,
+unless a style preserves whitespace there; a no-break space beside any other
+character is kept. A space
+WebKit converted to a no-break space at an element boundary is
 read back as an ordinary space; a run of them, or one beside another space, is
 never collapsed away, while a lone one -- WebKit writes the undrawn space at the
 end of a line or a block that way too -- collapses like any space. A lone one
@@ -1581,8 +1671,9 @@ is all a loose `<div>` holds, as Gmail and Outlook write an empty line
 (`<div><br></div>`), or one standing alone between blocks, is a blank line
 between the blocks around it, and at either end of the paste, with nothing to
 stand between, it is trimmed --, a block that declares its own
-`white-space` -- this editor's writer marks every block that way, so an empty
-paragraph it wrote is pasted as the empty line it is -- whitespace a style or a
+`white-space` -- this editor's writer marks every block that way, a code
+block's `<pre>` and a toggle's `<details>` included, so an empty paragraph, code
+block or toggle it wrote is pasted as the empty block it is -- whitespace a style or a
 `<pre>` keeps, a no-break space, this editor's HTML from before it marked its
 blocks, and a copy of nothing but empty blocks. ProseMirror (and so Tiptap)
 says where its copy's edges are, in the `data-pm-slice="<openStart> <openEnd>
@@ -1623,7 +1714,10 @@ what is saved and what is loaded again.
 
 When the clipboard carries no HTML, the plain text is parsed as **Markdown** —
 `# `, `- `, `1. `, `> `, `- [x] `, `---`, fenced code and `$$` equations, plus the
-inline rules.
+inline rules. `####` to `######` are read as a third-level heading, as `<h4>` to
+`<h6>` are from HTML, though typing converts only `# `, `## ` and `### `. An ATX
+closing sequence is dropped (`## Title ##` is the heading "Title"), while
+`Title#` and `Title \#` keep their hashes.
 So do setext headings (a line of `===` or `---` directly under a paragraph's
 line), `~~~` fences, and an image inside a line, which cuts a paragraph into
 text, picture and text as an inline `<img>` does (a linked badge is its
@@ -1640,14 +1734,17 @@ is read as paragraphs that keep their numbers as text, because the model
 numbers a list from 1.
 One line becomes one block, so soft-wrapped prose arrives as several paragraphs.
 Inline parsing replays the same rules used while typing, so pasting `**a**` and
-typing it give the same result. Three things differ, because a paste sees the
+typing it give the same result. Four things differ, because a paste sees the
 whole line and typing only what is before the caret: a link destination that
 never closes on its line (`**see [docs](x**`, or `[a](<b and *y*` with no `>)`)
 is not a link, so the formatting after it applies, where typing waits for the
 `)` that may be the next key; a backslash escape is honoured when pasted
 (`\*a*` is literal `*a*`; in a link destination `\$` is `$`), where a typed
 backslash stays a backslash -- including one inside a code span, which a paste
-reads as an escape and CommonMark does not; and a rule that fires inside a
+reads as an escape and CommonMark does not; a numeric character reference at
+the edge of a block, or at the start of a line after a soft break (`a&#32;`, how
+the writer spells edge whitespace), is decoded when pasted and stays its
+characters when typed; and a rule that fires inside a
 formula while it is typed has already taken its delimiters out of the TeX by
 the time the closing `$` arrives (`$a*b*c$` typed is `abc`, pasted `a*b*c`).
 
@@ -1710,6 +1807,21 @@ neditor reads the runs from an `application/x-neditor` entry beside them instead
 of the HTML, so they merge in at the caret exactly as they were; that entry is
 treated as untrusted, like a loaded document. A cut is one undo step.
 
+A browser's own copy of the editor's rendered view -- a page range drawn across
+an editor, or select-all in a read-only one -- pastes the blocks the range
+covers whole as the blocks they are: type, depth, to-do state, a toggle open or
+closed, code, a callout's icon, and a display equation once, from its TeX. The
+block a range starts or ends inside is whatever the browser copied of it, which
+differs by engine: an equation cut down to its picture pastes as the picture's
+text, and an empty text, code or equation block that is the first or last of
+the view's blocks in the copy can be dropped, because a browser writes the
+block a drag ended at the start of the same way, emptied (a divider, table or
+image never is). Markup that carries the view's class and type but holds
+other content beside the block's own parts is read as ordinary HTML. Three
+things do not survive even a whole copy: a collapsed
+toggle's children are not in the view, an image with no source has no alt text,
+and a numbered list copied from its middle renumbers from 1.
+
 Callouts and toggles have no Markdown of their own, so both degrade to something
 readable that still parses back:
 
@@ -1729,7 +1841,19 @@ quote, and an icon that is not an emoji still names a callout.
 
 Tables are faithful in both formats — a GFM table pasted as plain text becomes a
 real table, cell formatting included, and a ragged one is squared off rather
-than rejected. An image keeps its source, alt text and caption in both. The delimiter row is read as GFM defines it, so `| - | - |`
+than rejected. An image keeps its source, alt text and caption in both. `colspan` and `rowspan` are
+read: a merged cell is read in the column and row it starts in, and a column is
+one of the table's only where some cell starts in it, so a title or "no
+results" row with `colspan="100"` over two real columns pastes as two columns,
+and a cell after a wide span keeps its place; the first 64 such columns are
+kept. A `rowspan` runs as far as its own row group has rows, as HTML has it (a
+`<thead>`, `<tbody>` or `<tfoot>`, or the rows written directly in the table up
+to the next of those), and `rowspan="0"` to the end of that group.
+A table of more than 1,000 rows, pasted as
+Markdown or HTML, becomes consecutive table blocks of at most 1,000 rows each,
+at the same depth: no row is lost, no header row is made up for the later
+ones, and a cell spanning rows across the cut still holds its column in the next
+table; columns past 64 are dropped. The delimiter row is read as GFM defines it, so `| - | - |`
 works as well as `| --- | --- |`, with or without alignment colons.
 
 One GFM allowance is not implemented: a row must keep its outer pipes. Deciding
@@ -1818,6 +1942,36 @@ const back = toMarkdown(doc);
 `model/rich-text` surface need nothing but JavaScript. `blocksToHtml` and
 `blocksFromHtml` take a `Document`, so on the server they need a DOM shim
 (`happy-dom`, `jsdom`) passed in as the first argument.
+
+Every runtime export, by group. Both entries export them unless marked _main
+entry only_; signatures and doc comments are in the bundled type declarations.
+
+- Editor (main entry only): `createEditor`, `NEditor`.
+- Structural operations: `createBlock`, `createEmptyDocument`, `cloneBlock`,
+  `cloneDocument`, `normalizeDocument`, `normalizeDepths`, `sameBlocks`,
+  `blockText`, `blockIdRange`, `acceptsChildren`, `isLiteralType`,
+  `isTableType`, `DEFAULT_CALLOUT_ICON`, `computeListNumbers`, `descendantsOf`,
+  `hiddenBlockIds`, `visibleBlocks`, `withHiddenDescendants`, `duplicateBlocks`,
+  `indentBlocks`, `moveBlocks`, `moveVisibleBlocks`, `removeBlocks`,
+  `sliceDocument`.
+- Rich text: `MARKS`, `MATH_ATOM`, `isMathRun`, `isRichEmpty`, `normalizeRuns`,
+  `richActiveLink`, `richActiveMarks`, `richConcat`, `richDelete`, `richEquals`,
+  `richFromPlainText`, `richInsert`, `richLength`, `richMath`, `richSetLink`,
+  `richSetMark`, `richSlice`, `richSplit`, `richToPlainText`,
+  `richToSourceText`, `richToggleMark`.
+- Tables: `MAX_TABLE_ROWS`, `MAX_TABLE_COLUMNS`, `createTableRows`,
+  `normalizeTableRows`, `tableCell`, `tableDeleteColumn`, `tableDeleteRow`,
+  `tableInsertColumn`, `tableInsertRow`, `tableSetCell`, `tableSize`,
+  `tableStep`.
+- Markdown and input rules: `toMarkdown`, `richToMarkdown`,
+  `blocksFromMarkdown`, `parseInlineMarkdown`, `INPUT_RULES`, `matchInputRule`,
+  `matchInlineRule`.
+- Rendering and clipboard (main entry only): `renderRichText`, `parseRichText`,
+  `parseRichTextFromHtml`, `blocksToHtml`, `blocksFromHtml`, `NEDITOR_STYLES`,
+  `injectStyles`.
+- Labels and commands (main entry only): `DEFAULT_LABELS`, `resolveLabels`,
+  `SLASH_COMMANDS`, `filterCommands`.
+- URL sanitisers: `sanitizeUrl`, `sanitizeImageUrl`.
 
 `blocksFromHtml(doc, html, options)` takes an optional `HtmlReadOptions`:
 

@@ -1,3 +1,4 @@
+import { devices } from '@playwright/test';
 import type { Locator } from '@playwright/test';
 import { EditorPage, expect, test } from '../helpers/test.ts';
 
@@ -847,6 +848,269 @@ test.describe('05 · slash menu', () => {
     expect(menu.y + menu.height).toBeLessThanOrEqual(block.y + 1);
     expect(menu.y).toBeGreaterThanOrEqual(0);
     await page.keyboard.press('Escape');
+  });
+
+  /**
+   * UI-2, UI-4. The full menu is 20rem tall, and wherever neither side of
+   * the caret had room for that it was clamped into the window, over the
+   * line the "/" had just been typed on: 72..392 over lines at 102..132,
+   * 164..194 and 226..256 in a 550x400 window (1100x800 at 200% zoom), the
+   * same in a 412x380 and a 390x360 one (a phone with the keyboard up), and
+   * from -72, above the window, at 320x256. It goes on the roomier side, cut
+   * to the room there, and its list scrolls. The finding's literal steps.
+   */
+  test('SL12 in a short window the full menu stays beside its caret line, inside the window, and scrolls', async ({
+    editor,
+    page,
+  }) => {
+    const menu = editor.portal('slash-menu');
+    const line = (): Promise<{ top: number; bottom: number }> =>
+      page.evaluate(() => {
+        const rect = document.activeElement!.getBoundingClientRect();
+        return { top: rect.top, bottom: rect.bottom };
+      });
+    const beside = async (size: { width: number; height: number }, when: string) => {
+      const box = (await menu.boundingBox())!;
+      const caret = await line();
+      const where = `${size.width}x${size.height}, ${when}: menu ${box.y}..${box.y + box.height}, line ${caret.top}..${caret.bottom}`;
+      expect(box.y >= caret.bottom || box.y + box.height <= caret.top, where).toBe(true);
+      expect(box.y, where).toBeGreaterThanOrEqual(0);
+      expect(box.y + box.height, where).toBeLessThanOrEqual(size.height);
+      return box;
+    };
+    const seen = async (where: string) => {
+      const box = (await menu.boundingBox())!;
+      const option = (await active(editor).boundingBox())!;
+      expect(option.y, where).toBeGreaterThanOrEqual(box.y - 1);
+      expect(option.y + option.height, where).toBeLessThanOrEqual(box.y + box.height + 1);
+    };
+
+    for (const size of [
+      { width: 550, height: 400 },
+      { width: 412, height: 380 },
+      { width: 390, height: 360 },
+      { width: 320, height: 256 },
+    ]) {
+      await page.setViewportSize(size);
+
+      for (const id of ['a', 'c', 'e']) {
+        await editor.load({ doc: 'five' });
+        await page.evaluate(() => {
+          document.body.style.minHeight = '2000px';
+        });
+        await editor.caretAtEnd(id);
+        await editor.press('Enter');
+        await editor.type('/');
+        await expect(menu).toBeVisible();
+        await beside(size, `after ${id}`);
+        await seen(`after ${id}, the option Enter applies`);
+
+        // The last option, by the keyboard: the list scrolls inside the cut.
+        await editor.press('ArrowUp');
+        await expect(options(editor).last()).toHaveAttribute('aria-selected', 'true');
+        await seen(`after ${id}, the last option`);
+
+        // A re-placement that moves nothing leaves the list where it was
+        // scrolled to: measuring the menu's own height lets go of the cut
+        // for a moment, and in Firefox and WebKit the list came back
+        // scrolled short (590 to 472), its last option under the cut.
+        const list = menu.locator('[role=listbox]');
+        const scrolled = await list.evaluate((element) => element.scrollTop);
+        expect(scrolled, `after ${id}: the list is scrolled`).toBeGreaterThan(0);
+        await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+        await editor.settle();
+        expect(await list.evaluate((element) => element.scrollTop), `after ${id}`).toBe(scrolled);
+
+        // The page moving under it changes the room, and so the cut: the
+        // highlighted option is kept inside what is left.
+        await page.evaluate(() => window.scrollBy(0, 6));
+        await expect.poll(async () => (await line()).top).not.toBe(0);
+        await editor.settle();
+        await beside(size, `after ${id}, scrolled`);
+        await seen(`after ${id}, the last option after a scroll`);
+        await page.keyboard.press('Escape');
+      }
+    }
+
+    // With room again the menu has its own height and no cut left on it.
+    await editor.load({ doc: 'five' });
+    await editor.caretAtEnd('c');
+    await editor.press('Enter');
+    await editor.type('/');
+    await expect(menu).toBeVisible();
+    const cut = (await menu.boundingBox())!.height;
+    expect(cut).toBeLessThan(200);
+    await page.setViewportSize({ width: 1100, height: 600 });
+    await expect.poll(async () => (await menu.boundingBox())!.height).toBe(320);
+    expect(await menu.evaluate((element) => (element as HTMLElement).style.maxHeight)).toBe('');
+    await beside({ width: 1100, height: 600 }, 'with room');
+    await page.keyboard.press('Escape');
+  });
+
+  /**
+   * UI-1's two literal cases. In a short window the menu is cut to the room
+   * beside its caret, every scroll of the page changes that room, and each
+   * re-placement brought the highlighted option back into view: a list the
+   * reader had scrolled away from the highlight by hand jumped back to it
+   * with the next movement of the page.
+   */
+  const openCutMenu = async (editor: EditorPage): Promise<Locator> => {
+    await editor.load({ doc: 'long' });
+    await editor.page.evaluate(() => {
+      const ed = window.__e2e.editor;
+      ed.element.querySelectorAll('.neditor-block')[30]!.scrollIntoView({ block: 'center' });
+      ed.focus('p30', 0);
+    });
+    await editor.type(' /');
+    const menu = editor.portal('slash-menu');
+    await expect(menu).toBeVisible();
+    expect(await menu.evaluate((element) => (element as HTMLElement).style.maxHeight)).not.toBe('');
+    return menu.locator('[role=listbox]');
+  };
+  /** The list's scroll offset once it has stopped moving. */
+  const restingAt = async (list: Locator): Promise<number> => {
+    let last = -1;
+    await expect
+      .poll(
+        async () => {
+          const now = await list.evaluate((element) => element.scrollTop);
+          const still = now === last;
+          last = now;
+          return still;
+        },
+        { intervals: [100] },
+      )
+      .toBe(true);
+    return last;
+  };
+
+  test('SL13 a cut list wheeled away from the highlighted option stays there when the page scrolls', async ({
+    editor,
+    page,
+  }) => {
+    await page.setViewportSize({ width: 550, height: 400 });
+    const list = await openCutMenu(editor);
+
+    for (let press = 0; press < 8; press += 1) {
+      await editor.press('ArrowDown');
+    }
+
+    await expect(options(editor).nth(8)).toHaveAttribute('aria-selected', 'true');
+    expect(await restingAt(list)).toBeGreaterThan(0);
+
+    // The wheel, with the pointer on the list's own padding: over an option
+    // it would move the highlight there. Never more than is left to scroll,
+    // since a wheel on a list already at its top is the page's.
+    const box = (await list.boundingBox())!;
+    await page.mouse.move(box.x + 2, box.y + box.height / 2);
+
+    for (let turn = 0; turn < 6; turn += 1) {
+      const left = await restingAt(list);
+
+      if (left === 0) {
+        break;
+      }
+
+      await page.mouse.wheel(0, -left);
+      await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBeLessThan(left);
+    }
+
+    expect(await restingAt(list)).toBe(0);
+    await expect(options(editor).nth(8)).toHaveAttribute('aria-selected', 'true');
+
+    // The page, by the wheel, with the pointer off the menu.
+    await page.mouse.move(540, 8);
+    const pageAt = await page.evaluate(() => window.scrollY);
+    await expect(async () => {
+      await page.mouse.wheel(0, 12);
+      await expect
+        .poll(() => page.evaluate(() => window.scrollY), { timeout: 1_000 })
+        .not.toBe(pageAt);
+    }).toPass();
+    await editor.settleScroll();
+
+    await expect(editor.portal('slash-menu')).toBeVisible();
+    expect(await restingAt(list), 'the list is where the wheel left it').toBe(0);
+    await expect(options(editor).nth(8)).toHaveAttribute('aria-selected', 'true');
+
+    // The keyboard still brings its option into view from there.
+    await editor.press('ArrowDown');
+    const menu = (await editor.portal('slash-menu').boundingBox())!;
+    const option = (await active(editor).boundingBox())!;
+    expect(option.y).toBeGreaterThanOrEqual(menu.y - 1);
+    expect(option.y + option.height).toBeLessThanOrEqual(menu.y + menu.height + 1);
+    await page.keyboard.press('Escape');
+  });
+
+  test('SL14 a cut list a finger dragged to its end stays there when one more swipe moves the page', async ({
+    browser,
+    browserName,
+    baseURL,
+  }) => {
+    test.skip(browserName !== 'chromium', 'a real touch drag is dispatched through CDP');
+    const context = await browser.newContext({
+      ...devices['Pixel 7'],
+      viewport: { width: 412, height: 380 },
+      baseURL,
+    });
+
+    try {
+      const page = await context.newPage();
+      const editor = new EditorPage(page);
+      const list = await openCutMenu(editor);
+      const cdp = await context.newCDPSession(page);
+      const box = (await list.boundingBox())!;
+      const finger = {
+        x: Math.round(box.x + box.width / 2),
+        y: Math.round(box.y + box.height / 2),
+      };
+      const fromEnd = (): Promise<number> =>
+        list.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop);
+
+      // Raw touch events at a finger's pace, as touch.spec.ts sends them: the
+      // protocol's own synthesized scroll gesture moved nothing on CI's Linux
+      // Chromium.
+      const swipeUp = async (distance: number): Promise<void> => {
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchStart',
+          touchPoints: [finger],
+        });
+        for (let moved = 5; moved <= distance; moved += 5) {
+          await cdp.send('Input.dispatchTouchEvent', {
+            type: 'touchMove',
+            touchPoints: [{ x: finger.x, y: finger.y - moved }],
+          });
+        }
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      };
+
+      // Swipes on the list until it is at its end; none moves the page.
+      const pageBefore = await page.evaluate(() => window.scrollY);
+      for (let swipes = 0; swipes < 12 && (await fromEnd()) > 1; swipes += 1) {
+        await swipeUp(Math.round(box.height / 2) - 10);
+        await restingAt(list);
+      }
+      expect(await page.evaluate(() => window.scrollY)).toBe(pageBefore);
+      expect(await restingAt(list)).toBeGreaterThan(0);
+      expect(await fromEnd()).toBeLessThanOrEqual(1);
+      await expect(options(editor).first()).toHaveAttribute('aria-selected', 'true');
+
+      // The list is at its end, so the page takes the next swipe.
+      const pageAt = await page.evaluate(() => window.scrollY);
+      await swipeUp(40);
+      await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(pageAt);
+      await editor.settleScroll();
+
+      await expect(editor.portal('slash-menu')).toBeVisible();
+      expect(await restingAt(list)).toBeGreaterThan(0);
+      expect(await fromEnd(), 'the list is still at its end').toBeLessThanOrEqual(1);
+      const menu = (await editor.portal('slash-menu').boundingBox())!;
+      const last = (await options(editor).last().boundingBox())!;
+      expect(last.y + last.height).toBeLessThanOrEqual(menu.y + menu.height + 1);
+      expect(last.y).toBeGreaterThanOrEqual(menu.y - 1);
+    } finally {
+      await context.close();
+    }
   });
 
   // BL P3-1, the finding's literal input: " /quo" then Shift+Enter made the

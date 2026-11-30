@@ -295,3 +295,51 @@ describe('redo restores where the redone edit left the reader (TXT-12)', () => {
     );
   });
 });
+
+// KEYS-7 (29 Nov audit): the formula a `$` rule made, taken back by the digit
+// typed after it. The edit that replaces the withdrawn one is where the entry
+// before it now leaves the reader, and nothing could say so: redo came back
+// to where that entry had settled before the rule fired, one character short.
+describe('withdraw hands the next settle to the entry left on top', () => {
+  const at = (offset: number) => ({
+    selection: { blockId: 'p', start: offset, end: offset },
+  });
+
+  test('redo restores what was settled after the withdrawal', () => {
+    const history = new History();
+    const rule = entry('typed');
+
+    history.record(entry('before'), 'insert:p');
+    history.settle(at(5));
+    history.record(rule);
+    history.settle(at(3));
+
+    expect(history.withdraw(rule.blocks)).toBe(true);
+    history.settle(at(6));
+
+    expect(label(history.undo(entry('now')))).toBe('before');
+    expect(history.redo(entry('before'))?.selection).toEqual(at(6).selection);
+  });
+
+  test('a withdrawal that takes nothing back re-arms nothing', () => {
+    const history = new History();
+
+    history.record(entry('before'));
+    history.settle(at(5));
+    expect(history.withdraw([])).toBe(false);
+    history.settle(at(9));
+
+    history.undo(entry('now'));
+    expect(history.redo(entry('before'))?.selection).toEqual(at(5).selection);
+  });
+
+  test('withdrawing the only entry leaves nothing to settle', () => {
+    const history = new History();
+    const only = entry('only');
+
+    history.record(only);
+    expect(history.withdraw(only.blocks)).toBe(true);
+    history.settle(at(1));
+    expect(history.canUndo).toBe(false);
+  });
+});

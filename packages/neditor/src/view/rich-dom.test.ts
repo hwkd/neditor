@@ -13,6 +13,7 @@ import { isRichEmpty, richToPlainText } from '../model/rich-text.ts';
 import {
   blocksFromHtml,
   blocksToHtml,
+  dropPlaceholderBreak,
   parseRichText,
   parseRichTextFromHtml,
   renderRichText,
@@ -1645,7 +1646,7 @@ describe('a code block keeps its first line through the clipboard', () => {
       { id: 'c', type: 'code', depth: 0, content: [{ text: 'x' }] },
     ]);
 
-    expect(html).toContain('<pre><code>');
+    expect(html).toContain('<pre style="white-space: pre-wrap;"><code>');
   });
 });
 
@@ -2528,7 +2529,8 @@ describe('audit 32', () => {
       [
         { type: 'numbered_list', depth: 0, text: 'Install it.' },
         { type: 'code', depth: 1, text: 'npm i' },
-        { type: 'paragraph', depth: 1, text: '\u00a0' },
+        // One no-break space is an application's empty line (29 Nov, HTML-5).
+        { type: 'paragraph', depth: 1, text: '' },
       ],
     ],
     [
@@ -4461,12 +4463,12 @@ describe('the clipboard writes breaks and spaces other applications keep', () =>
 
   test('a line break is a <br>, never a raw newline, outside a code block', () => {
     const html = blocksToHtml(document, blocks);
-    const outsideCode = html.replace(/<pre>[\s\S]*?<\/pre>/g, '');
+    const outsideCode = html.replace(/<pre[^>]*>[\s\S]*?<\/pre>/g, '');
 
     expect(outsideCode).not.toContain('\n');
     expect(html).toContain('line<br>break');
     expect(html).toContain('<strong>soft<br>break </strong>');
-    expect(html).toContain('<pre><code>x  =  1\n\n  y</code></pre>');
+    expect(html).toContain('<pre style="white-space: pre-wrap;"><code>x  =  1\n\n  y</code></pre>');
   });
 
   test('every element holding text says it preserves whitespace', () => {
@@ -6218,7 +6220,10 @@ describe('a block emptied by a selection is empty whatever inline markup it kept
     ['<p><b><br></b></p><p>beta</p>', ['paragraph:', 'paragraph:beta']],
     ['<p><span style="white-space:pre"> </span></p><p>beta</p>', ['paragraph: ', 'paragraph:beta']],
     ['<pre> </pre><p>beta</p>', ['code: ', 'paragraph:beta']],
-    ['<p>&nbsp;</p><p>beta</p>', ['paragraph: ', 'paragraph:beta']],
+    // Kept as a line, and an empty one: one no-break space is how an
+    // application writes a block with nothing in it (29 Nov, HTML-5).
+    ['<p>&nbsp;</p><p>beta</p>', ['paragraph:', 'paragraph:beta']],
+    ['<p>&nbsp;x</p><p>beta</p>', ['paragraph:\u00a0x', 'paragraph:beta']],
     [
       '<p style="white-space: pre-wrap"><span></span></p><p>beta</p>',
       ['paragraph:', 'paragraph:beta'],
@@ -12235,4 +12240,254 @@ describe('an ordered list keeps the numbers the model cannot draw (CB3)', () => 
       ]),
     ).toEqual(blocks.map((b) => [b.type, b.depth, blockText(b)]));
   });
+});
+
+describe('audit 29 Nov: an empty block at the edge of a block copy is a block', () => {
+  // HTML-1: the reader takes a block at a copy's edge that draws nothing and
+  // declares no `white-space` for the one Firefox leaves emptied where a drag
+  // ended, and drops it. The writer left a code block's `<pre>` and a
+  // toggle's `<details>` unmarked, so an empty one first or last in a copy
+  // was deleted by cutting everything and pasting it back, and an untitled
+  // toggle's children went to the root.
+  let next = 0;
+  const block = (over: Partial<Block>): Block =>
+    ({ id: `e${(next += 1)}`, type: 'paragraph', depth: 0, content: [], ...over }) as Block;
+  const text = (value: string): RichText => [{ text: value }];
+  const shapeOf = ({ id: _id, ...rest }: Block): Omit<Block, 'id'> => rest;
+  const round = (blocks: Block[]): Array<Omit<Block, 'id'>> =>
+    blocksFromHtml(document, blocksToHtml(document, blocks)).map(shapeOf);
+  const written = (blocks: Block[]): Array<Omit<Block, 'id'>> => blocks.map(shapeOf);
+
+  test("the finding's documents: type, depth and children all come back", () => {
+    for (const doc of [
+      [
+        block({ type: 'toggle', collapsed: false }),
+        block({ depth: 1, content: text('child') }),
+        block({ content: text('tail') }),
+      ],
+      [block({ content: text('intro') }), block({ type: 'code' })],
+      [block({ type: 'code' }), block({ content: text('after') })],
+    ]) {
+      expect(round(doc)).toEqual(written(doc));
+    }
+  });
+
+  test('an empty toggle, open or closed, with children or none, first and last', () => {
+    for (const collapsed of [false, true]) {
+      for (const doc of [
+        [block({ type: 'toggle', collapsed }), block({ content: text('after') })],
+        [block({ content: text('before') }), block({ type: 'toggle', collapsed })],
+        [
+          block({ content: text('before') }),
+          block({ type: 'toggle', collapsed }),
+          block({ type: 'bulleted_list', depth: 1, content: text('child') }),
+          block({ type: 'code', depth: 2 }),
+        ],
+        [
+          block({ type: 'toggle', collapsed, depth: 0 }),
+          block({ type: 'toggle', collapsed, depth: 1 }),
+          block({ depth: 2, content: text('deep') }),
+          block({ type: 'toggle', collapsed, depth: 1 }),
+        ],
+      ]) {
+        expect(round(doc)).toEqual(written(doc));
+      }
+    }
+  });
+
+  test('an empty code block at a depth, first and last, alone and in a run of them', () => {
+    for (const doc of [
+      [block({ type: 'code', depth: 0 }), block({ type: 'code', depth: 1 })],
+      [block({ type: 'bulleted_list', content: text('item') }), block({ type: 'code', depth: 1 })],
+      [block({ type: 'code' }), block({ content: text('mid') }), block({ type: 'code' })],
+    ]) {
+      expect(round(doc)).toEqual(written(doc));
+    }
+  });
+
+  test('every block type, empty, at both edges of a copy', () => {
+    const types = [
+      'paragraph',
+      'heading1',
+      'heading2',
+      'heading3',
+      'bulleted_list',
+      'numbered_list',
+      'todo',
+      'toggle',
+      'quote',
+      'callout',
+      'code',
+      'math',
+      'divider',
+    ] as const;
+    const empty = (type: (typeof types)[number]): Block =>
+      block({
+        type,
+        ...(type === 'todo' ? { checked: false } : {}),
+        ...(type === 'toggle' ? { collapsed: false } : {}),
+        ...(type === 'callout' ? { icon: '💡' } : {}),
+      });
+
+    for (const type of types) {
+      const doc = [empty(type), block({ content: text('mid') }), empty(type)];
+
+      expect(round(doc)).toEqual(written(doc));
+    }
+  });
+
+  test('the marks that keep them: every block the writer emits declares white-space', () => {
+    const html = blocksToHtml(document, [
+      block({ type: 'code' }),
+      block({ type: 'toggle', collapsed: true }),
+    ]);
+
+    expect(html).toBe(
+      '<pre style="white-space: pre-wrap;"><code></code></pre>' +
+        '<details style="white-space: pre-wrap;"><summary style="white-space: pre-wrap;"></summary></details>',
+    );
+  });
+
+  test("the writer's toggle from before the mark, empty at an edge, is still a toggle", () => {
+    // Its `<summary>` was marked and its `<details>` was not.
+    const old = '<details open=""><summary style="white-space: pre-wrap;"></summary></details>';
+
+    expect(
+      blocksFromHtml(
+        document,
+        `${old}<p style="white-space: pre-wrap;" data-neditor-depth="1">child</p>` +
+          `<p style="white-space: pre-wrap;">tail</p>${old}`,
+      ).map((read) => [read.type, read.depth, blockText(read)]),
+    ).toEqual([
+      ['toggle', 0, ''],
+      ['paragraph', 1, 'child'],
+      ['paragraph', 0, 'tail'],
+      ['toggle', 0, ''],
+    ]);
+  });
+
+  test("Firefox's emptied block at a drag's edge still goes", () => {
+    expect(
+      blocksFromHtml(
+        document,
+        '<details><summary></summary></details><p>kept</p><pre><code></code></pre>',
+      ).map((read) => [read.type, blockText(read)]),
+    ).toEqual([['paragraph', 'kept']]);
+  });
+});
+
+// V2E-1 (29 Nov audit, review): Chromium and WebKit leave a placeholder <br>
+// where the only text between a line start and a formula a renderer draws
+// was deleted. No engine here does, so the node is put where they leave it
+// and the artifact is pinned: what `dropPlaceholderBreak` removes, and what
+// the host then reads as. The engines themselves are `math.spec.ts` V1.
+describe('the placeholder <br> a deletion leaves before a formula', () => {
+  const formula = (tex: string) => ({ text: '\uFFFC', math: tex });
+  const shape = (host: HTMLElement): string[] =>
+    [...host.childNodes].map((node) =>
+      node.nodeType === 3
+        ? JSON.stringify((node as Text).data)
+        : (node as Element).hasAttribute('data-neditor-math')
+          ? 'formula'
+          : `${node.nodeName}${(node as Element).className ? `.${(node as Element).className}` : ''}`,
+    );
+  const draw = (content: RichText): HTMLElement => {
+    const host = document.createElement('div');
+    host.append(renderRichText(document, content, { editing: true }));
+    return host;
+  };
+  const br = () => document.createElement('br');
+  const formulaOf = (host: HTMLElement) => host.querySelector('[data-neditor-math]')!;
+  // Where the deletion leaves the caret: at the placeholder itself.
+  const at = (node: Node) => ({
+    node: node.parentNode!,
+    offset: [...node.parentNode!.childNodes].indexOf(node as ChildNode),
+  });
+  const placeholder = (host: HTMLElement) => at(host.querySelector('br')!);
+
+  test('with the caret at it, it goes before the host is read', () => {
+    // "ab⏎Z⟨x⟩cd" less its "Z".
+    const line = draw([{ text: 'ab\nZ' }, formula('x'), { text: 'cd' }]);
+    (line.firstChild as Text).data = 'ab\n';
+    formulaOf(line).before(br());
+    expect(parseRichText(line)).toEqual([{ text: 'ab\n\n' }, formula('x'), { text: 'cd' }]);
+    expect(dropPlaceholderBreak(line, placeholder(line))).toBe(true);
+    expect(shape(line)).toEqual(['"ab\\n"', 'formula', '"cd"']);
+    expect(parseRichText(line)).toEqual([{ text: 'ab\n' }, formula('x'), { text: 'cd' }]);
+
+    // "Z⟨c⟩yz" less its "Z", at the start of a block.
+    const start = draw([{ text: 'Z' }, formula('c'), { text: 'yz' }]);
+    start.firstChild!.remove();
+    formulaOf(start).before(br());
+    expect(dropPlaceholderBreak(start, placeholder(start))).toBe(true);
+    expect(shape(start)).toEqual(['formula', '"yz"']);
+
+    // Inside the formatting the deleted text had.
+    const bold = draw([{ text: 'ab\nZ', marks: ['bold'] }, formula('x')]);
+    const strong = bold.querySelector('strong')!;
+    (strong.firstChild as Text).data = 'ab\n';
+    strong.append(br());
+    dropPlaceholderBreak(bold, placeholder(bold));
+    expect(parseRichText(bold)).toEqual([{ text: 'ab\n', marks: ['bold'] }, formula('x')]);
+    expect(strong.querySelector('br')).toBeNull();
+  });
+
+  test('never the filler that ends the host, the separator beside it, nor a <br> anywhere else', () => {
+    // A formula that ends its block, as the renderer draws it, with the
+    // caret at the filler, at the separator and after the formula.
+    const ending = draw([{ text: 'ab' }, formula('x')]);
+    const drawn = ['"ab"', 'formula', 'IMG.neditor-math__separator', 'BR'];
+    expect(shape(ending)).toEqual(drawn);
+
+    for (const node of [ending.lastChild!, ending.querySelector('img')!]) {
+      expect(dropPlaceholderBreak(ending, at(node))).toBe(false);
+      expect(shape(ending)).toEqual(drawn);
+    }
+
+    expect(dropPlaceholderBreak(ending, { node: ending, offset: 4 })).toBe(false);
+    expect(shape(ending)).toEqual(drawn);
+
+    const elsewhere = draw([{ text: 'ab' }, formula('x'), { text: 'cd' }]);
+    elsewhere.insertBefore(br(), elsewhere.firstChild);
+    expect(dropPlaceholderBreak(elsewhere, placeholder(elsewhere))).toBe(false);
+    expect(shape(elsewhere)).toEqual(['BR', '"ab"', 'formula', '"cd"']);
+  });
+
+  // A <br> an edit put before a formula (a keyboard whose Enter the browser
+  // applies itself) is a break, whatever is deleted further along the block.
+  test('only where the deletion left the caret', () => {
+    const far = draw([{ text: 'ab' }, formula('x'), { text: 'cd' }]);
+    formulaOf(far).before(br());
+
+    expect(dropPlaceholderBreak(far, { node: far.lastChild!, offset: 1 })).toBe(false);
+    expect(dropPlaceholderBreak(far, { node: far.firstChild!, offset: 1 })).toBe(false);
+    expect(shape(far).slice(0, 3)).toEqual(['"ab"', 'BR', 'formula']);
+    // At the end of the text before it, the caret is at it.
+    expect(dropPlaceholderBreak(far, { node: far.firstChild!, offset: 2 })).toBe(true);
+    expect(shape(far).slice(0, 2)).toEqual(['"ab"', 'formula']);
+  });
+
+  // It runs after every deletion in a host of any size, and asks from the
+  // caret, not of every formula: timed with the caret before the last of n.
+  test('its work does not grow faster than the host', () => {
+    expect(
+      growthOf((n) => {
+        const host = document.createElement('div');
+
+        for (let index = 0; index < n; index += 1) {
+          const element = document.createElement('span');
+          element.setAttribute('data-neditor-math', 'x');
+          host.append('a\n', '', '', element);
+        }
+
+        // In front of the last formula, where there is no <br>: the walk is
+        // made and nothing is changed, so each call does the same work.
+        const caret = { node: host, offset: host.childNodes.length - 1 };
+
+        return () => {
+          dropPlaceholderBreak(host, caret);
+        };
+      }, 150),
+    ).toBeLessThan(LINEAR);
+  }, 60_000);
 });

@@ -8,6 +8,7 @@
  * only place that has to reason about the tree.
  */
 
+import { MATH_ATOM } from '../model/rich-text.ts';
 import { codePointEnd, codePointStart, graphemeEnd, graphemeStart } from '../util/grapheme.ts';
 
 export interface OffsetRange {
@@ -615,9 +616,39 @@ export function locate(element: HTMLElement, offset: number): { node: Node; offs
   return last;
 }
 
-/** The length of `element`'s text, a formula counting as one character. */
-function hostLength(element: HTMLElement): number {
+/**
+ * The length of `element`'s text, a formula counting as one character: what
+ * an offset from this module is compared with for "at the end". Never
+ * `textContent.length`, which counts a formula's drawing -- compared with
+ * that, a caret at the end of a block holding a formula was never at its end,
+ * and `→` and Shift+↓ there never left the block.
+ */
+export function hostLength(element: HTMLElement): number {
   return offsetOf(element, element, element.childNodes.length);
+}
+
+/**
+ * `element`'s text as this module's offsets index it: the walk `offsetOf`
+ * makes, a formula being the one atom character the model holds for it.
+ * `textContent` holds the formula's drawing instead, so `text[offset]` named
+ * a character of the drawing: with a formula on a line above it, a caret on
+ * the last line read as having a line break after it, and ↓ never left.
+ */
+export function hostText(element: HTMLElement): string {
+  const walker = element.ownerDocument.createTreeWalker(element, SHOW_TEXT | SHOW_ELEMENT, {
+    acceptNode: (node) => (isAtom(node.parentNode) ? FILTER_REJECT : FILTER_ACCEPT),
+  });
+  const parts: string[] = [];
+
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    if (isAtom(node)) {
+      parts.push(MATH_ATOM);
+    } else if (node.nodeType === 3) {
+      parts.push((node as Text).data);
+    }
+  }
+
+  return parts.join('');
 }
 
 /** The current selection as offsets into `element`, or null when it is elsewhere. */
@@ -1240,7 +1271,7 @@ export function isOnEdgeLine(
   direction: 1 | -1,
   side: 'upper' | 'lower' | null = null,
 ): boolean | null {
-  const text = element.textContent ?? '';
+  const text = hostText(element);
   const at = Math.max(0, Math.min(offset, text.length));
   const between = direction === -1 ? text.slice(0, at) : text.slice(at);
 
@@ -1291,7 +1322,7 @@ export function isOnEdgeLine(
  * the start of the line box is used instead.
  */
 export function caretX(element: HTMLElement, offset: number): number | null {
-  const text = element.textContent ?? '';
+  const text = hostText(element);
   const at = Math.max(0, Math.min(offset, text.length));
   const rtl = isRtl(element);
   const lead = (rect: DOMRect): number => (rtl ? rect.right : rect.left);
@@ -1375,7 +1406,7 @@ function lineStartX(element: HTMLElement, rtl: boolean): number | null {
  * nothing is laid out.
  */
 export function isSoftWrap(element: HTMLElement, offset: number): boolean {
-  const text = element.textContent ?? '';
+  const text = hostText(element);
 
   if (offset <= 0 || offset >= text.length || text[offset] === '\n' || text[offset - 1] === '\n') {
     return false;

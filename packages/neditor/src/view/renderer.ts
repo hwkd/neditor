@@ -236,17 +236,24 @@ export class Renderer {
       this.#applyImagePlaceholder(view);
     }
 
-    // The checkbox stays focusable and in the tree in a read-only view -- it is
-    // the to-do's state, and a reader has to be able to hear it -- but it no
-    // longer takes a press, and `checkbox` is a role that may say so. Without
-    // it a screen reader offered a box to tick that did nothing.
-    const checkbox = type === 'todo' ? view.root.querySelector('.neditor-block__checkbox') : null;
+    // The checkbox stays in the tree in a read-only view -- it is the to-do's
+    // state, and a reader has to be able to hear it -- but it no longer takes
+    // a press, and `checkbox` is a role that may say so. Without it a screen
+    // reader offered a box to tick that did nothing. It is a tab stop there
+    // and only there: the text beside it takes no caret, so Tab is the one way
+    // a keyboard reaches the state (it was -1 in every view, and Tab passed
+    // it); editable, the caret is in the text and the box stays out of the
+    // order, as it is made.
+    const checkbox =
+      type === 'todo' ? view.root.querySelector<HTMLElement>('.neditor-block__checkbox') : null;
 
     if (checkbox && checkbox.hasAttribute('aria-readonly') === this.#editable) {
       if (this.#editable) {
         checkbox.removeAttribute('aria-readonly');
+        checkbox.tabIndex = -1;
       } else {
         checkbox.setAttribute('aria-readonly', 'true');
+        checkbox.tabIndex = 0;
       }
     }
 
@@ -910,7 +917,9 @@ export class Renderer {
       // Named by the to-do's own text; the box itself is drawn entirely in CSS
       // and would otherwise announce as an unlabelled "checkbox".
       checkbox.setAttribute('aria-labelledby', this.#domId(block.id));
-      // Keeps the caret in the text when the checkbox is clicked.
+      // Out of the tab order while the text beside it can be typed in; a
+      // read-only view makes it a stop (#applyEditable). The cancelled
+      // mousedown is what keeps the caret in the text when it is clicked.
       checkbox.tabIndex = -1;
       checkbox.addEventListener('mousedown', (event) => {
         event.preventDefault();
@@ -1010,6 +1019,17 @@ export class Renderer {
 
       if (iconElement && iconElement.textContent !== icon) {
         iconElement.textContent = icon;
+      }
+
+      // On the block too, beside its type, depth and state: the button is
+      // not selectable, so no browser's own copy of the view holds it, and
+      // the clipboard reader (`pushViewBlock`) took the default for every
+      // callout. A view is rebuilt when its block changes type (`viewKey`),
+      // so only a callout's root ever carries it.
+      // Under a name of its own: an icon font's stock rule for
+      // `[data-icon]` would draw the icon a second time.
+      if (root.dataset.calloutIcon !== icon) {
+        root.dataset.calloutIcon = icon;
       }
     }
 

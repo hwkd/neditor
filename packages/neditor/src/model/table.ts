@@ -1,5 +1,5 @@
 import type { RichText, TextRun } from './rich-text.ts';
-import { cloneRichText, normalizeRuns } from './rich-text.ts';
+import { cloneRichText, normalizeRuns, richFromPlainText } from './rich-text.ts';
 
 /**
  * Table geometry.
@@ -58,25 +58,64 @@ export function createTableRows(rowCount = 3, columnCount = 3): TableRows {
   return Array.from({ length: rows }, () => Array.from({ length: columns }, (): RichText => []));
 }
 
-/** Coerces anything grid-shaped into a rectangular, non-empty table. */
+/**
+ * Coerces anything grid-shaped into a rectangular, non-empty table.
+ *
+ * Rows past {@link MAX_TABLE_ROWS} and columns past {@link MAX_TABLE_COLUMNS}
+ * are cut. That is right for a stored grid, which is one block and has to
+ * stay one; a reader of pasted content asks {@link splitTableRows} instead,
+ * which keeps every row.
+ */
 export function normalizeTableRows(value: unknown): TableRows {
-  if (!Array.isArray(value) || value.length === 0) {
-    return createTableRows();
-  }
+  const rows = rowsOf(value).slice(0, MAX_TABLE_ROWS);
 
-  const rows = (value.filter(Array.isArray) as unknown[][]).slice(0, MAX_TABLE_ROWS);
+  return rows.length === 0 ? createTableRows() : squareRows(rows);
+}
+
+/**
+ * Every row of a grid, as tables of at most {@link MAX_TABLE_ROWS} rows each:
+ * what a reader of foreign content (pasted Markdown, pasted HTML) makes its
+ * table blocks from, one block per grid returned, in order.
+ *
+ * {@link normalizeTableRows} cut a pasted table at 1,000 rows and the rest was
+ * in no block, with no sign of it. Here the rows past the cap go on in a
+ * further table: each row is in exactly one grid, none is repeated and no
+ * header row is made up for the later ones. All the grids are squared off to
+ * one width, the widest row's, as the single table would have been; columns
+ * past {@link MAX_TABLE_COLUMNS} are still cut, since a column has nowhere
+ * else to go. Always at least one grid, as `normalizeTableRows` always
+ * answers a table.
+ */
+export function splitTableRows(value: unknown): TableRows[] {
+  const rows = rowsOf(value);
 
   if (rows.length === 0) {
-    return createTableRows();
+    return [createTableRows()];
   }
 
+  const squared = squareRows(rows);
+  const tables: TableRows[] = [];
+
+  for (let from = 0; from < squared.length; from += MAX_TABLE_ROWS) {
+    tables.push(squared.slice(from, from + MAX_TABLE_ROWS));
+  }
+
+  return tables;
+}
+
+/** The rows of anything grid-shaped: what is not a row is dropped. */
+function rowsOf(value: unknown): unknown[][] {
+  return Array.isArray(value) ? (value.filter(Array.isArray) as unknown[][]) : [];
+}
+
+/** `rows`, at least one, as a rectangle of canonical cells no wider than the cap. */
+function squareRows(rows: readonly unknown[][]): TableRows {
   // The widest row sets the width; short rows are padded rather than dropped.
   //
   // Folded rather than spread. `Math.max(...rows.map(…))` passes one argument
   // per row and overflows the call stack somewhere north of 100,000 of them,
   // which is a RangeError out of `setDocument` for a document that merely has a
-  // lot of rows. The slice above already keeps it under that today; the fold is
-  // what stops raising MAX_TABLE_ROWS from quietly reintroducing the crash.
+  // lot of rows -- and `splitTableRows` hands this every row there is.
   const columns = Math.min(
     MAX_TABLE_COLUMNS,
     rows.reduce((widest, row) => Math.max(widest, row.length), MIN_TABLE_SIZE),
@@ -85,6 +124,13 @@ export function normalizeTableRows(value: unknown): TableRows {
   return rows.map((row) =>
     Array.from({ length: columns }, (_, index) => {
       const cell = row[index];
+
+      // A cell stored as a string is its text, as a block's string `content`
+      // is (`normalizeDocument`): `rows: [['a', 'b']]` came back as two empty
+      // cells where `content: 'a'` was migrated.
+      if (typeof cell === 'string') {
+        return richFromPlainText(cell);
+      }
 
       // A cell that is not a list of runs is read as a single run, which
       // `normalizeRuns` then keeps or drops on its own terms. Passing it
@@ -145,8 +191,15 @@ export function tableInsertRow(rows: TableRows, at: number): TableRows {
   return next;
 }
 
-/** Removes a row. The last remaining row is kept, emptied instead. */
+/**
+ * Removes a row. The last remaining row is kept, emptied instead. An `at`
+ * that names no row changes nothing: it used to empty a one-row table.
+ */
 export function tableDeleteRow(rows: TableRows, at: number): TableRows {
+  if (!(Number.isInteger(at) && at >= 0 && at < rows.length)) {
+    return rows.map((row) => [...row]);
+  }
+
   if (rows.length <= MIN_TABLE_SIZE) {
     return createTableRows(MIN_TABLE_SIZE, tableSize(rows).columns);
   }
@@ -167,8 +220,15 @@ export function tableInsertColumn(rows: TableRows, at: number): TableRows {
   });
 }
 
-/** Removes a column. The last remaining column is kept, emptied instead. */
+/**
+ * Removes a column. The last remaining column is kept, emptied instead. An
+ * `at` that names no column changes nothing, as for a row.
+ */
 export function tableDeleteColumn(rows: TableRows, at: number): TableRows {
+  if (!(Number.isInteger(at) && at >= 0 && at < tableSize(rows).columns)) {
+    return rows.map((row) => [...row]);
+  }
+
   if (tableSize(rows).columns <= MIN_TABLE_SIZE) {
     return createTableRows(rows.length, MIN_TABLE_SIZE);
   }

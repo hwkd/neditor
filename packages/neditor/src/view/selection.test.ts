@@ -9,7 +9,10 @@ import {
   getCaretOffset,
   getSelectionEnds,
   getSelectionRange,
+  hostLength,
+  hostText,
   isCaretAtEnd,
+  isOnEdgeLine,
   offsetWithin,
   readSelection,
   readSelectionAnchor,
@@ -1606,5 +1609,54 @@ describe('graphemeStart and graphemeEnd ask for one cluster, not every one befor
     }
 
     expect(best).toBeLessThan(150);
+  });
+});
+
+// KEYS-1 (29 Nov audit): a model offset compared with `textContent`, which
+// holds a formula's drawing, not the one character the model counts.
+describe("a host's text and length count a formula as the one character it is", () => {
+  function hostWith(...parts: (string | { math: string; drawn: string })[]): HTMLElement {
+    const host = document.createElement('div');
+
+    for (const part of parts) {
+      if (typeof part === 'string') {
+        host.append(part);
+        continue;
+      }
+
+      const formula = document.createElement('span');
+      formula.setAttribute('data-neditor-math', part.math);
+      formula.contentEditable = 'false';
+      formula.innerHTML = `<span>${part.drawn}</span>`;
+      host.append(formula);
+    }
+
+    document.body.replaceChildren(host);
+    return host;
+  }
+
+  test('the text is the model\u2019s, an atom per formula, and the length is its length', () => {
+    const host = hostWith('ab', { math: 'x^2+y', drawn: 'x^2+y' }, 'cd');
+
+    expect(host.textContent).toBe('abx^2+ycd');
+    expect(hostText(host)).toBe('ab\uFFFCcd');
+    expect(hostLength(host)).toBe(5);
+    expect(hostLength(hostWith())).toBe(0);
+  });
+
+  // happy-dom lays nothing out, so only the half of `isOnEdgeLine` that needs
+  // no layout is observable here: the line break looked for between the caret
+  // and the edge. Indexed into `textContent`, the caret at the end of
+  // "⟨x^2+y⟩\nz" (offset 3) stood at "x^2|+y\nz", with a break after it: not
+  // the last line, and ↓ never left the block.
+  test('a caret after a formula is on the last line when no break follows it', () => {
+    const host = hostWith({ math: 'x^2+y', drawn: 'x^2+y' }, '\nz');
+
+    expect(isOnEdgeLine(host, 3, 1)).toBe(true);
+    expect(isOnEdgeLine(host, 1, 1)).toBe(false);
+    // And upwards: "z\n⟨x^2+y⟩" at offset 2 has the break before it.
+    const below = hostWith('z\n', { math: 'x^2+y', drawn: 'x^2+y' });
+    expect(isOnEdgeLine(below, 2, -1)).toBe(false);
+    expect(isOnEdgeLine(below, 0, -1)).toBe(true);
   });
 });

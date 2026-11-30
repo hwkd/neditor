@@ -164,7 +164,20 @@ export class SlashMenu {
     }
 
     this.#anchor = anchor;
-    positionPortal(this.#element, anchor, { prefer: 'below' });
+
+    // In a short window the menu is cut to the room beside the caret, and
+    // that room changes with every scroll of the page: a list that got
+    // shorter left the highlighted option under the cut. The option is
+    // brought back only where it was in view before this placement. A list
+    // the reader has scrolled away from it, by wheel or finger, stays where
+    // they put it; the keyboard brings its option into view when it moves.
+    const shown = this.#list.clientHeight;
+    const inView = this.#activeInView();
+    positionPortal(this.#element, anchor, { prefer: 'below', shrinks: true });
+
+    if (inView && this.#list.clientHeight !== shown) {
+      this.#scrollActiveIntoView();
+    }
   }
 
   close(): void {
@@ -336,11 +349,13 @@ export class SlashMenu {
       this.#list.append(item);
     });
 
-    this.#scrollActiveIntoView();
-
+    // Placed first: the placement can cut the menu to the room beside the
+    // caret, and the highlighted option is brought into what is left.
     if (this.#anchor && this.#open) {
-      positionPortal(this.#element, this.#anchor, { prefer: 'below' });
+      positionPortal(this.#element, this.#anchor, { prefer: 'below', shrinks: true });
     }
+
+    this.#scrollActiveIntoView();
 
     // Opening and filtering end here, and the arrow keys and a mouse crossing
     // an item end in #highlight, which asks the same thing -- so every path
@@ -373,5 +388,19 @@ export class SlashMenu {
     } else if (itemBottom > viewBottom) {
       this.#list.scrollTop = itemBottom - this.#list.clientHeight;
     }
+  }
+
+  /** Whether the whole active item is inside what the list shows. */
+  #activeInView(): boolean {
+    const active = this.#list.querySelector<HTMLElement>('[data-active="true"]');
+
+    if (!active) {
+      return false;
+    }
+
+    const viewTop = this.#list.scrollTop;
+    const viewBottom = viewTop + this.#list.clientHeight;
+
+    return active.offsetTop >= viewTop && active.offsetTop + active.offsetHeight <= viewBottom;
   }
 }

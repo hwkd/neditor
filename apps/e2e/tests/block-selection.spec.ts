@@ -2641,3 +2641,43 @@ test.describe('08 · block selection (keyboard)', () => {
     }
   });
 });
+
+// KEYS-8 (29 Nov audit): a reader's block selection leaves focus on the
+// root, where WebKit's Backspace goes back in history as it does on the
+// page. The URL pins nothing off macOS (no Linux WebKit port binds Backspace
+// to Back), so the key itself is observed: cancelled, on the root.
+test.describe('08 · block selection (keyboard): read-only', () => {
+  test('Backspace over a read-only block selection is cancelled and changes nothing', async ({
+    editor,
+    page,
+  }) => {
+    await editor.load({ doc: 'paragraphs', editable: false });
+    const before = await editor.doc();
+    const url = page.url();
+
+    await page.evaluate(() => {
+      const seen: string[] = [];
+      (window as unknown as { __backspaces: string[] }).__backspaces = seen;
+      window.addEventListener('keydown', (event) => {
+        if (event.key === 'Backspace') {
+          const target = event.target as Element;
+          seen.push(
+            `${target.classList.contains('neditor') ? 'root' : target.nodeName}:${event.defaultPrevented}`,
+          );
+        }
+      });
+      window.__e2e.editor.selectBlocks(['p1']);
+    });
+    await expect.poll(() => editor.selected()).toEqual(['p1']);
+
+    await editor.press('Backspace');
+    await editor.settle();
+
+    expect(
+      await page.evaluate(() => (window as unknown as { __backspaces: string[] }).__backspaces),
+    ).toEqual(['root:true']);
+    expect(page.url()).toBe(url);
+    expect(await editor.doc()).toEqual(before);
+    expect(await editor.selected()).toEqual(['p1']);
+  });
+});

@@ -136,4 +136,40 @@ test.describe('27 · demo site smoke', () => {
       expect(lede).toContain(phrase);
     }
   });
+
+  // The copy is written in Apple's glyphs and order (`⇧⌘Z`) and, off Apple
+  // platforms, rewritten to the keys the editor takes there. The page asks
+  // `navigator.platform`, so each test answers for it: both hold on any host.
+  for (const platform of ['MacIntel', 'Win32']) {
+    test(`DS6 the shortcuts in the copy name the keys of the platform (${platform})`, async ({
+      page,
+    }) => {
+      await page.addInitScript((value) => {
+        Object.defineProperty(Navigator.prototype, 'platform', {
+          configurable: true,
+          get: () => value,
+        });
+      }, platform);
+      await page.goto(DEMO_URL);
+      await page.locator('#editor.neditor').waitFor();
+      expect(await page.evaluate(() => navigator.platform)).toBe(platform);
+
+      const keys = (await page.locator('kbd').allTextContents()).map((text) => text.trim());
+      const hint = ((await page.locator('.editor-actions__hint').textContent()) ?? '').trim();
+      const all = [...keys, hint];
+
+      if (platform === 'MacIntel') {
+        expect(hint).toBe('⌘Z / ⇧⌘Z');
+        expect(keys).toEqual(expect.arrayContaining(['⌘B', '⌘K', '⇧⌘↑', '⌘Z', '⇧⌘E']));
+        expect(all.filter((text) => /Ctrl|Shift/.test(text))).toEqual([]);
+      } else {
+        expect(hint).toBe('Ctrl+Z / Ctrl+Shift+Z');
+        expect(keys).toEqual(
+          expect.arrayContaining(['Ctrl+B', 'Ctrl+K', 'Ctrl+Shift+↑', 'Ctrl+Z', 'Ctrl+Shift+E']),
+        );
+        expect(all.filter((text) => /[⌘⇧]/.test(text))).toEqual([]);
+        expect(all.filter((text) => text.includes('Shift+Ctrl+'))).toEqual([]);
+      }
+    });
+  }
 });

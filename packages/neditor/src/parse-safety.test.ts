@@ -267,9 +267,11 @@ describe('a bracketed label does not backtrack exponentially', () => {
 
     expect(image).toMatchObject({ type: 'image', alt: 'a]b\\', src: 'https://a.test/x.png' });
 
-    const callout = blocksFromMarkdown('> [!x\\]y] note')[0];
+    // An icon is one character (`normalizeCalloutIcon`), so the escaped
+    // bracket is the whole label here.
+    const callout = blocksFromMarkdown('> [!\\]] note')[0];
 
-    expect(callout).toMatchObject({ type: 'callout', icon: 'x]y' });
+    expect(callout).toMatchObject({ type: 'callout', icon: ']', content: [{ text: 'note' }] });
   });
 });
 

@@ -715,3 +715,56 @@ describe('a read-only empty image offers nothing to author', () => {
     expect(root.querySelectorAll('.neditor-image__placeholder')).toHaveLength(1);
   });
 });
+
+describe("a callout's icon is on its block", () => {
+  // 29 Nov, HTML-4: the icon is drawn in a button no browser copies (it is
+  // not selectable), so a native copy of the view lost it. The block's root
+  // carries it beside its type, depth and state, where the clipboard reader
+  // finds it.
+  const iconOf = (id: string): string | undefined => renderer.getView(id)!.root.dataset.calloutIcon;
+
+  test('stamped as drawn, the default included', () => {
+    renderer.render([
+      block({ id: 'a', type: 'callout', icon: '🔥' }),
+      block({ id: 'b', type: 'callout' }),
+    ]);
+
+    expect(iconOf('a')).toBe('🔥');
+    expect(iconOf('b')).toBe('💡');
+    expect(renderer.getView('a')!.root.querySelector('.neditor-block__icon')?.textContent).toBe(
+      '🔥',
+    );
+  });
+
+  test('kept in step when the icon changes, on the same root', () => {
+    renderer.render([block({ id: 'a', type: 'callout', icon: '🔥' })]);
+    const before = renderer.getView('a')!.root;
+
+    renderer.render([block({ id: 'a', type: 'callout', icon: '⚠️' })]);
+
+    expect(renderer.getView('a')!.root).toBe(before);
+    expect(iconOf('a')).toBe('⚠️');
+  });
+
+  test('gone when the block stops being a callout, and on no other block', () => {
+    renderer.render([
+      block({ id: 'a', type: 'callout', icon: '🔥' }),
+      block({ id: 'b', type: 'quote', icon: '🔥' }),
+    ]);
+    expect(iconOf('b')).toBeUndefined();
+
+    renderer.render([block({ id: 'a', type: 'paragraph' }), block({ id: 'b', type: 'quote' })]);
+
+    expect(iconOf('a')).toBeUndefined();
+    expect(root.querySelector('[data-callout-icon]')).toBeNull();
+  });
+
+  test("under a name of its own: a page's stock `[data-icon]` rule matches nothing in the view", () => {
+    // An icon font kit's `[data-icon]:before { content: attr(data-icon) }`
+    // drew the icon a second time beside the callout.
+    renderer.render([block({ id: 'a', type: 'callout', icon: '🔥' })]);
+
+    expect(renderer.getView('a')!.root.getAttribute('data-callout-icon')).toBe('🔥');
+    expect(root.querySelector('[data-icon]')).toBeNull();
+  });
+});

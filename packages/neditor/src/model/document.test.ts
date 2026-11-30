@@ -497,8 +497,10 @@ describe('normalizeDocument is the boundary, so it degrades instead of throwing'
     expect(doc.blocks[0]?.rows?.[0]?.[1]).toEqual([{ text: 'Qty' }]);
   });
 
+  // A string is the exception: it is the cell's text, as a block's string
+  // `content` is (audit-29nov-model.test.ts).
   test('a cell holding something that is not a run at all becomes empty', () => {
-    for (const cell of [42, true, 'text']) {
+    for (const cell of [42, true, null, { marks: ['bold'] }]) {
       const doc = normalizeDocument({
         blocks: [
           { id: 't', type: 'table', depth: 0, content: [], rows: [[cell]] } as unknown as Block,
@@ -690,14 +692,16 @@ describe('a span longer than the reader will look back', () => {
   });
 
   /**
-   * Stated rather than hidden: a single unbroken token past the bound has no
-   * space to split at, and splitting it anywhere else would change the text.
-   * Nothing a person types looks like this.
+   * A single unbroken token past the bound has no space to split at, and was
+   * long written whole on the grounds that nobody types one -- which every
+   * paragraph in a script without spaces is. It is cut between characters,
+   * and the pieces come back as the one run (round-trip.test.ts has the
+   * scripts, marks and lengths).
    */
-  test('one unbroken token past the bound is the case that still does not survive', () => {
+  test('one unbroken token past the bound survives too', () => {
     const back = roundTrip([{ text: 'x'.repeat(2500), marks: ['bold'] }]);
 
-    expect(back.every((run) => (run.marks ?? []).length === 0)).toBe(true);
+    expect(back).toEqual([{ text: 'x'.repeat(2500), marks: ['bold'] }]);
   });
 });
 
@@ -994,7 +998,8 @@ describe('a label is written on one line', () => {
     const markdown = toMarkdown({ blocks: [callout] });
 
     expect(markdown).toBe('> [!x y] c');
-    expect(blocksFromMarkdown(markdown)).toMatchObject([{ type: 'callout', icon: 'x y' }]);
+    // One block still, with the one character an icon is.
+    expect(blocksFromMarkdown(markdown)).toMatchObject([{ type: 'callout', icon: 'x' }]);
   });
 });
 

@@ -1,5 +1,5 @@
 import type { NEditorLabels } from '../labels.ts';
-import { firstGrapheme } from '../util/grapheme.ts';
+import { normalizeCalloutIcon } from '../model/document.ts';
 import type { PortalTheme } from './portal.ts';
 import type { AnchorPin } from './portal.ts';
 import { createPortal, holdsFocus, positionPortal } from './portal.ts';
@@ -224,7 +224,9 @@ export class IconPicker {
   }
 
   #commitInput(): void {
-    const value = firstGrapheme(this.#input.value);
+    // The one icon rule (the model's), so what the field offers is what
+    // `setCalloutIcon` keeps: a control character in front is not the icon.
+    const value = normalizeCalloutIcon(this.#input.value);
 
     if (value === undefined) {
       this.#hooks.onDismiss();

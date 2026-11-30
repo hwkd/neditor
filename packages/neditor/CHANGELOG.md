@@ -137,6 +137,32 @@ that changes what you store or what other applications receive is listed first.
   than the first (`sliceDocument`, so the `text/html` and `text/plain` of a
   block copy): copying `A(2) B(3) C(1) D(2)` wrote D beside C instead of
   under it.
+- **A callout's icon is one grapheme, on every way in.** `normalizeDocument`
+  (so `setDocument` and `createEditor({ doc })`), pasted HTML and pasted
+  Markdown keep the first grapheme of the icon's first line, taken after any
+  leading whitespace and invisible characters (a direction mark, a word joiner,
+  a byte-order mark) and without control characters, as `setCalloutIcon` did; the default icon where nothing is left (a combining mark with no letter under it and half a surrogate pair are nothing).
+  A stored or pasted multi-character icon is now its first character: GitHub's
+  `> [!NOTE]` pastes as a callout with the icon `N`. Before, only
+  `setCalloutIcon` cut it.
+- **A long link label beside a long URL is written whole.** A link whose URL
+  leaves under 500 characters of label per piece (a URL of roughly 1,450 to
+  1,500 characters or more, depending on the label's formatting) and whose label is too long for one piece is written once and
+  comes back as text; before, it was written once per word or per few
+  characters, up to megabytes of Markdown and a `RangeError` on very long
+  labels. A long spaced run dense with escapes is written in a few pieces, not
+  one per word.
+- **Tables are at most 1,000 rows by 64 columns** (`MAX_TABLE_ROWS`,
+  `MAX_TABLE_COLUMNS`, exported from both entries). `normalizeDocument` cuts a
+  stored table to them, drops a table's `content` (its text is in `rows`) and
+  reads a cell stored as a string as its text. A pasted table of more than
+  1,000 rows, Markdown or HTML, becomes consecutive table blocks of at most
+  1,000 rows each, with no row lost and no header repeated; columns past 64 are
+  dropped.
+- **Markdown reader:** `####` to `######` are read as a third-level heading, as
+  `<h4>` to `<h6>` are from HTML (typing still converts only `# `, `## ` and
+  `### `), and an ATX closing sequence is dropped: `## Title ##` is the
+  heading "Title"; `Title#` and `Title \#` keep their hashes.
 
 ### Changed types
 
@@ -153,6 +179,8 @@ that changes what you store or what other applications receive is listed first.
 ### Changed behaviour
 
 - **A second editor on one element throws.** `new NEditor(element)` on an element another live editor is mounted on now throws `An editor is already mounted on this element: destroy it first.`; before, both drew into the same root.
+- **Exported operations hold to what their types allow.** `richSetLink` with an `href` that the rule for a destination read out of content refuses (`example.com`, `javascript:…`, `''`) changes nothing, where it cleared the link already on the range; pass `sanitizeUrl`'s answer for typed input, as `editor.setLink` does. `tableDeleteRow` and `tableDeleteColumn` with an index that names nothing change nothing, where one emptied a one-row table. `tableInsertRow` and `tableInsertColumn` at the cap, and `createTableRows` past it, stay within it. An offset that is `NaN` or missing is read as 0 in every `rich*` operation, a fractional one is truncated, and `richSetMark`, `richToggleMark` and `richSetLink` over an empty or reversed range change nothing. `createBlock(type, content)` builds the block as its type holds it: no content for a divider or a table, plain text for `code` and `math`, `\r\n` as `\n`, control characters dropped.
+- **The first character typed after a line break is written by the editor**, not the browser (`Shift`+`Enter`, or `Enter` in a table cell or a code block). It has the formatting the caret had before the break in every browser. A page listening on the editor's root sees that character's `beforeinput` cancelled and no `input` event for it; `change` fires as before, and a composition is never taken over.
 - **Code blocks are literal, like equations.** The selection toolbar is not
   offered in one, `toggleMark` and `openLinkEditor` do nothing there and
   `setLink` returns `false`: marks and links in a code block were dropped
@@ -224,7 +252,7 @@ that changes what you store or what other applications receive is listed first.
 - Popovers are re-placed when the visual viewport changes (a phone's on-screen keyboard).
 - A drop on an image's picture or on a divider inserts the payload after that block; before, the browser never delivered it.
 - Image apply and remove ask the same read-only question as every other edit.
-- Pasted relative links and images (`README.md`, `logo.png`) no longer link to a host of that name, and a stored document's relative link is no longer promoted to one either; inline Markdown images and badges paste as images; lists whose numbering the model cannot draw keep their numbers as text; setext headings and `~~~` fences are read.
+- Pasted relative links and images (`README.md`, `logo.png`) no longer link to a host of that name, and a stored document's relative link is no longer promoted to one either; inline Markdown images and badges paste as images; an ordered list whose first item the model would not draw with the number it was written with (`5. five` in Markdown, `<ol start="5">` or `1986. A great year` in HTML or Markdown) pastes as paragraphs that keep their numbers as text, since the model numbers a list from 1, rather than as a list renumbered from 1; setext headings and `~~~` fences are read.
 - Host theme-token overrides (`.neditor { --neditor-* }`) now apply in dark mode too (`theme: 'auto'` on a dark OS, or `theme: 'dark'`).
 - A `labels.slashCommands` entry that gives only some fields keeps the defaults for the rest; one giving only `label` crashed the slash menu's filter.
 - Scrolling or resizing no longer closes the equation popover while you type in it, and clicking a formula, Escape and Apply no longer scroll the page.
@@ -239,6 +267,32 @@ that changes what you store or what other applications receive is listed first.
 - Touch targets are at least 24×24 CSS pixels under a coarse pointer.
 - The icon picker's field comes first in the tab order, and the arrow keys move in its grid.
 - The table toolbar wraps on narrow screens.
+- The slash menu no longer covers the line its `/` was typed on in a short window (200% zoom, a phone with the keyboard up): it goes on the roomier side of the caret, cut to the room there with its list scrolling, and never leaves the viewport; with under 72px on both sides it goes over the line, cut to the viewport.
+- Popover field placeholders (link, image URL, alt text, icon, equation) use `--neditor-placeholder` instead of the browser's default grey, which was 2.35:1 in WebKit and 3.11:1 in Firefox on the light popover and 3.33:1 in Chromium on the dark one.
+- A read-only to-do's checkbox is a tab stop (`tabindex="0"`), as the README said; in an editable view it stays `-1`.
+- Format-toolbar tooltips write shortcuts in the platform's convention: `Strikethrough (⇧⌘X)` and `Inline equation (⇧⌘E)` on Apple platforms (they read `⌘ShiftX`), `Ctrl+Shift+X` elsewhere.
+- A marked run of any length with no space or line break round-trips through Markdown: past about 2,000 characters it is written as adjacent pieces, each one that ends at a cut in HTML tags (`<strong>…</strong><strong>…</strong>**…**`), where its mark was lost.
+- A character typed straight after an input rule fired -- the `***` of typed `***bold italic***`, a code or formula span typed inside emphasis, `Mod+B` then `/` -- now runs the input rules, so it matches the same text pasted.
+- `Backspace` over a reader's block selection in a read-only view, aimed at the editor, is cancelled, so WebKit does not go back in history.
+- Letters typed straight after `Shift`+`Enter` (or `Enter` in a table cell) directly before an inline formula land after the break, except in Chromium inside a shadow root (a caret brought back there later still types in front of it in Chromium and Safari: see the README's Math limit).
+- With a math renderer, deleting the only text between a line start and an inline formula no longer leaves a line break in the document (Chromium, Safari).
+- Typing over a selection, with formatting armed, or an inline rule such as `**bold**`, in a block taller than the window no longer scrolls the page.
+- `Delete` at the end of a line before an inline formula deletes the line break alone; it took the formula too.
+- `Backspace` after text typed behind a formula that ends a block deletes that text on the first press.
+- A line break typed over a selected line break is no edit: no `change`, no undo step.
+- Formatting armed at the caret (`Cmd`/`Ctrl`+`B` with nothing selected, or carried over a line break) is not written into a block that has since become a code block or an equation, and ends when the editor is made read-only (after an unlock the next letter was bold in Chromium and Firefox and plain in Safari).
+- Formatting continues across `Shift`+`Enter` in every browser (the letter after the break has the marks the caret had before it), and marks that were only armed never leave a formatted line break behind.
+- Firefox: `Delete` at a line start in front of formatted text deletes the character (it did nothing); and no `change` event fires for an input that changed nothing.
+- Redo after a formula is taken back by a digit (`x $a$5`) restores the caret after the digit.
+- `setCalloutIcon` no longer stores a control character, and leaves the icon alone (recording nothing) when nothing is left of its argument.
+- `destroy()` removes an empty `style` attribute the mount did not come with (Firefox leaves one after find-as-you-type on the focused root).
+- `←`/`→` and `Shift`+arrows step over an inline formula one offset at a time; `Delete` before a formula that starts a block deletes only it (Firefox); a click just left of a leading formula types in the text (Firefox, and Chromium with KaTeX); `→`, `Shift`+`↓` and `↓` leave a block or cell that holds a formula.
+- An empty code block or toggle at the edge of a cut or copy is no longer lost on paste; the writer marks a `<pre>` and a `<details>` `white-space: pre-wrap` as it does every other block.
+- Pasted tables with merged cells keep values in their columns: a span wider than the table adds no columns, and a `rowspan` ends with its row group. One of more than 1,000 rows keeps every row, as further tables.
+- Google Docs checklists (`<li role="checkbox">`) paste as to-dos, their checkbox picture is never loaded, and a strike-through over a checked item's whole text is dropped.
+- A browser's own copy of the rendered editor (a page range across it, select-all in a read-only view) pastes as the blocks it drew, a display equation once and a callout with its icon.
+- A page range copied in WebKit on Linux, which ends its copy with two line-break markers, no longer pastes the emptied block it ended at.
+- A pasted block, list item, cell, title, caption or container holding only a no-break space (Word's blank line, its empty cell, webmail's `<div>&nbsp;</div>`) is empty.
 
 - **Security** -- HTML paste and drop (also on earlier versions): an event
   handler on pasted or dropped markup could run, in every engine, and so could

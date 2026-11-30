@@ -1,5 +1,6 @@
 import type { NEditorLabels } from '../labels.ts';
 import type { Mark } from '../model/rich-text.ts';
+import { isApplePlatform } from '../util/dom.ts';
 import type { PortalTheme } from './portal.ts';
 import { createPortal, positionPortal } from './portal.ts';
 
@@ -42,10 +43,32 @@ const LINK_ICON =
   'stroke-width="1.5" stroke-linecap="round"><path d="M6.5 9.5a2.5 2.5 0 0 0 3.54 0l2-2a2.5 2.5 0 0 0-3.54-3.54l-.7.7"/>' +
   '<path d="M9.5 6.5a2.5 2.5 0 0 0-3.54 0l-2 2a2.5 2.5 0 0 0 3.54 3.54l.7-.7"/></svg>';
 
-/** Renders `Mod` as the platform's modifier key. */
+/**
+ * Apple's modifier symbols, in the order the system's own menus write them
+ * (Control, Option, Shift, Command; only the two used here).
+ */
+const APPLE_MODIFIERS: ReadonlyArray<readonly [string, string]> = [
+  ['Shift', '⇧'],
+  ['Mod', '⌘'],
+];
+
+/**
+ * Writes a shortcut as the reader's platform does: on Apple platforms the
+ * modifier symbols run together before the key, Shift before Command; elsewhere
+ * the names on the keys, joined by "+". Dropping the "+" alone made the first
+ * "⌘ShiftX", an English key name run into its neighbours.
+ */
 function shortcutLabel(shortcut: string, doc: Document): string {
-  const isApple = /Mac|iPhone|iPad/i.test(doc.defaultView?.navigator.platform ?? '');
-  return shortcut.replace('Mod', isApple ? '⌘' : 'Ctrl').replace(/\+/g, isApple ? '' : '+');
+  const keys = shortcut.split('+');
+
+  // The editor's own rule for what `Mod` is, so a tooltip names the key that works.
+  if (!isApplePlatform(doc.defaultView)) {
+    return keys.map((key) => (key === 'Mod' ? 'Ctrl' : key)).join('+');
+  }
+
+  const symbols = APPLE_MODIFIERS.filter(([name]) => keys.includes(name)).map(([, sign]) => sign);
+
+  return `${symbols.join('')}${keys.at(-1) ?? ''}`;
 }
 
 export class FormatToolbar {

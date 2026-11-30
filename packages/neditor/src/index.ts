@@ -69,6 +69,8 @@ export {
 
 export type { TableRows, TableSize } from './model/table.ts';
 export {
+  MAX_TABLE_COLUMNS,
+  MAX_TABLE_ROWS,
   createTableRows,
   normalizeTableRows,
   tableCell,

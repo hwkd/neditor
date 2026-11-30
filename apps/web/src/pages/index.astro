@@ -17,12 +17,12 @@ import Layout from '../layouts/Layout.astro';
         <code>**bold**</code>, <code>*italic*</code>, <code>`code`</code> or{' '}
         <code>[text](url)</code> inline — and <kbd>/</kbd>, <code>#&nbsp;</code>,{' '}
         <code>-&nbsp;</code>, <code>[]&nbsp;</code> for blocks. <kbd>Tab</kbd> indents,{' '}
-        <kbd>⌘⇧↑</kbd> moves a block, <kbd>⌘Z</kbd> undoes — a run of typing at a time.{' '}
+        <kbd>⇧⌘↑</kbd> moves a block, <kbd>⌘Z</kbd> undoes — a run of typing at a time.{' '}
         <strong>Hover a block</strong> for its handle: click to select, drag to reorder.{' '}
         <kbd>Esc</kbd> steps up from text to the block itself. Paste Markdown or rich
         HTML and it arrives as real blocks. Inside a table, <kbd>Tab</kbd> walks the
         cells and adds a row at the end. Math is TeX, drawn here by KaTeX: type{' '}
-        <code>$x^2$</code> inline or <code>$$</code> for an equation, press <kbd>⌘⇧E</kbd>,
+        <code>$x^2$</code> inline or <code>$$</code> for an equation, press <kbd>⇧⌘E</kbd>,
         and click a formula to edit it.
       </p>
     </header>
@@ -35,7 +35,7 @@ import Layout from '../layouts/Layout.astro';
                described was gone. -->
           <button type="button" data-action="undo" autocomplete="off" disabled>Undo</button>
           <button type="button" data-action="redo" autocomplete="off" disabled>Redo</button>
-          <span class="editor-actions__hint">⌘Z / ⌘⇧Z</span>
+          <span class="editor-actions__hint">⌘Z / ⇧⌘Z</span>
         </div>
         <div id="editor" class="editor-surface"></div>
       </div>
@@ -95,7 +95,11 @@ import Layout from '../layouts/Layout.astro';
 
   if (!mac) {
     for (const node of document.querySelectorAll<HTMLElement>('kbd, .editor-actions__hint')) {
-      node.textContent = (node.textContent ?? '').replace(/⌘/g, 'Ctrl+').replace(/⇧/g, 'Shift+');
+      // `⇧⌘Z` is Apple's order; elsewhere the same keys are written Ctrl+Shift+Z.
+      node.textContent = (node.textContent ?? '')
+        .replace(/⇧⌘/g, 'Ctrl+Shift+')
+        .replace(/⌘/g, 'Ctrl+')
+        .replace(/⇧/g, 'Shift+');
     }
   }
 

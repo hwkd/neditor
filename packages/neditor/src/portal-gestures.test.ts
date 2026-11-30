@@ -937,6 +937,104 @@ describe('the portal measures the viewport the user can actually see', () => {
   });
 });
 
+describe('a portal that scrolls is cut to the room beside its anchor', () => {
+  /**
+   * UI-2, UI-4. The full slash menu (20rem) was clamped into the viewport
+   * whenever neither side of the caret had room for it, which drew it over
+   * the line the "/" was typed on: 72..392 over a line at 164..194 in a
+   * 550x400 window (1100x800 at 200% zoom), and from -72 at 320x256. The
+   * literal sizes; happy-dom lays nothing out, so the element reports its own
+   * height cut by the inline max-height the placement writes, and the real
+   * layout is pinned in e2e (SL12).
+   */
+  const portal = (natural: number): HTMLElement => {
+    const element = document.createElement('div');
+    element.style.position = 'fixed';
+    document.body.append(element);
+    element.getBoundingClientRect = () =>
+      new DOMRect(
+        0,
+        0,
+        320,
+        Math.min(natural, Number.parseFloat(element.style.maxHeight) || natural),
+      );
+
+    return element;
+  };
+  const top = (element: HTMLElement): number => Number.parseInt(element.style.top, 10);
+  const bottom = (element: HTMLElement): number =>
+    top(element) + element.getBoundingClientRect().height;
+  const original = window.visualViewport;
+  const viewport = (width: number, height: number): void => {
+    Object.defineProperty(window, 'visualViewport', {
+      value: { width, height, offsetTop: 0 },
+      configurable: true,
+    });
+  };
+
+  afterEach(() => {
+    Object.defineProperty(window, 'visualViewport', { value: original, configurable: true });
+  });
+
+  test('neither side has room: the roomier side, cut to its room, never over the line', () => {
+    const menu = portal(320);
+    viewport(550, 400);
+
+    // A caret line at 164..194: 148 above, 190 below.
+    positionPortal(menu, new DOMRect(20, 164, 1, 30), { prefer: 'below', shrinks: true });
+    expect(top(menu), 'below the line, a gap from it').toBe(202);
+    expect(bottom(menu), "a margin from the window's bottom").toBe(392);
+
+    // At 226..256 the room is above.
+    positionPortal(menu, new DOMRect(20, 226, 1, 30), { prefer: 'below', shrinks: true });
+    expect(top(menu), "a margin from the window's top").toBe(8);
+    expect(bottom(menu), 'above the line, a gap from it').toBe(218);
+
+    // 320x256, the line at 102..132: it was placed at -72.
+    viewport(320, 256);
+    positionPortal(menu, new DOMRect(20, 102, 1, 30), { prefer: 'below', shrinks: true });
+    expect([top(menu), bottom(menu)]).toEqual([140, 248]);
+
+    menu.remove();
+  });
+
+  test('the cut lasts for one placement', () => {
+    const menu = portal(320);
+    viewport(550, 400);
+    positionPortal(menu, new DOMRect(20, 164, 1, 30), { prefer: 'below', shrinks: true });
+    expect(menu.style.maxHeight).toBe('190px');
+
+    // Room again, in a taller window: its own height, and no inline cut left.
+    viewport(1100, 600);
+    positionPortal(menu, new DOMRect(20, 164, 1, 30), { prefer: 'below', shrinks: true });
+    expect(menu.style.maxHeight).toBe('');
+    expect([top(menu), bottom(menu)]).toEqual([202, 522]);
+
+    menu.remove();
+  });
+
+  test('with no room worth the name on either side it goes over the line, inside the window', () => {
+    const menu = portal(320);
+    // 56px above the line and 56px below, less than one option and a half.
+    viewport(320, 190);
+    positionPortal(menu, new DOMRect(20, 80, 1, 30), { prefer: 'below', shrinks: true });
+    expect([top(menu), bottom(menu)]).toEqual([8, 182]);
+
+    menu.remove();
+  });
+
+  test('a portal that does not scroll is never cut: its controls would go with the cut', () => {
+    // The image editor, 118px, on a picture at 94..161 in a 320x256 window.
+    const dialog = portal(118);
+    viewport(320, 256);
+    positionPortal(dialog, new DOMRect(20, 94, 200, 67), { prefer: 'below' });
+    expect(dialog.style.maxHeight).toBe('');
+    expect([top(dialog), bottom(dialog)], 'below, clamped into the window').toEqual([130, 248]);
+
+    dialog.remove();
+  });
+});
+
 describe('the slash menu is dismissed like every other popover', () => {
   /**
    * It was left out of `#openPopovers()`, so it was the one popover an outside

@@ -692,16 +692,30 @@ export const NEDITOR_STYLES: string = `
   display: none;
 }
 
+/* A popover field's placeholder is its only visible label. Left to the
+   browser's own grey it was 2.35:1 in WebKit and 3.11:1 in Firefox on the
+   light popover and 3.33:1 in Chromium on the dark one. Opaque, since Firefox
+   draws a placeholder at about half of whatever colour it is given. */
+.neditor-portal input::placeholder {
+  color: var(--neditor-placeholder);
+  opacity: 1;
+}
+
 .neditor-slash-menu {
   width: 20em;
   /* As the other popovers: 20em is wider than a 320px screen. */
   max-width: calc(100vw - 2rem);
   max-height: 20rem;
   overflow: hidden;
+  /* A column, so the list takes the height the menu has: positionPortal cuts
+     the menu to the room beside its caret in a short window, and a list that
+     kept its own 20rem ran on under the cut, where no scrolling reached. */
+  display: flex;
+  flex-direction: column;
 }
 
 .neditor-slash-menu__list {
-  max-height: 20rem;
+  min-height: 0;
   overflow-y: auto;
   padding: 0.375rem;
 }

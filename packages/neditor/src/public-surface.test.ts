@@ -1105,3 +1105,48 @@ describe('a shadow-mounted editor places its caret where the browser will take i
     }
   });
 });
+
+describe('the table caps are part of the surface', () => {
+  // A host validating a document before `setDocument` has to be able to ask
+  // what a table may hold: the caps were enforced on every way in and
+  // exported from neither entry.
+  test('both entries export the caps the model enforces', async () => {
+    const main = await import('./index.ts');
+    const model = await import('./model.ts');
+    const grid = Array.from({ length: 1001 }, () => Array.from({ length: 65 }, () => []));
+
+    for (const entry of [main, model]) {
+      const rows = entry.normalizeTableRows(grid);
+
+      expect([entry.MAX_TABLE_ROWS, entry.MAX_TABLE_COLUMNS]).toEqual([1000, 64]);
+      expect([rows.length, rows[0]?.length]).toEqual([
+        entry.MAX_TABLE_ROWS,
+        entry.MAX_TABLE_COLUMNS,
+      ]);
+    }
+  });
+});
+
+describe('every export is in the README', () => {
+  // A name exported from an entry and written down nowhere is a surface a host
+  // can only find by reading the declarations: about three dozen were. The
+  // README's export list holds them; this keeps it holding the next one.
+  test('each runtime export of both entries appears as a whole word', async () => {
+    const { readFileSync } = await import('node:fs');
+    const path = await import('node:path');
+    // `import.meta.dirname`, not a URL: under happy-dom `import.meta.url` is
+    // not a file URL.
+    const readme = readFileSync(path.join(import.meta.dirname, '..', 'README.md'), 'utf8');
+    const main = await import('./index.ts');
+    const model = await import('./model.ts');
+    const names = [...new Set([...Object.keys(main), ...Object.keys(model)])];
+
+    expect(names.length).toBeGreaterThan(70);
+
+    const missing = names.filter(
+      (name) => !new RegExp(`(?<![\\w$])${name.replaceAll('$', '\\$')}(?![\\w$])`).test(readme),
+    );
+
+    expect(missing).toEqual([]);
+  });
+});

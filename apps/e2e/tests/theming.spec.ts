@@ -188,6 +188,99 @@ test.describe('20 · theming & visual', () => {
     }
   });
 
+  /**
+   * UI-3. No rule drew the popover fields' placeholders, their only visible
+   * labels, so each engine used its own grey: 2.35:1 in WebKit and 3.11:1 in
+   * Firefox on the light popover, 3.33:1 in Chromium on the dark one. Each
+   * field's placeholder, as the engine computes it, over its popover's ground.
+   */
+  test('V8 the placeholder of every popover field is the placeholder token, readable in both themes', async ({
+    editor,
+    page,
+  }) => {
+    const measure = () =>
+      page.evaluate(() => {
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 1;
+        const context = canvas.getContext('2d', { willReadFrequently: true })!;
+        const drawn = (ground: string, ink: string, opacity: number) => {
+          context.globalAlpha = 1;
+          context.fillStyle = ground;
+          context.fillRect(0, 0, 1, 1);
+          context.globalAlpha = opacity;
+          context.fillStyle = ink;
+          context.fillRect(0, 0, 1, 1);
+          return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3);
+        };
+        const luminance = (rgb: number[]) => {
+          const [r, g, b] = rgb.map((value) => {
+            const c = value / 255;
+            return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+        };
+
+        return [
+          ...document.querySelectorAll<HTMLInputElement>('.neditor-portal:not([hidden]) input'),
+        ]
+          .filter((input) => input.placeholder !== '')
+          .map((input) => {
+            const portal = input.closest<HTMLElement>('.neditor-portal')!;
+            const ground = getComputedStyle(portal).backgroundColor;
+            const placeholder = getComputedStyle(input, '::placeholder');
+            const token = getComputedStyle(portal).getPropertyValue('--neditor-placeholder');
+            const ink = drawn(ground, placeholder.color, Number(placeholder.opacity));
+            const [a, b] = [luminance(ink), luminance(drawn(ground, ground, 1))];
+
+            return {
+              field: input.placeholder,
+              ink: ink.join(','),
+              token: drawn(ground, token, 1).join(','),
+              ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05),
+            };
+          });
+      });
+    const seen: string[] = [];
+    const check = async (where: string, fields: number) => {
+      const read = await measure();
+      expect(read, where).toHaveLength(fields);
+
+      for (const { field, ink, token, ratio } of read) {
+        expect(ink, `${where}: "${field}" is drawn in the token`).toBe(token);
+        expect(ratio, `${where}: "${field}"`).toBeGreaterThanOrEqual(4.5);
+        seen.push(field);
+      }
+    };
+
+    for (const theme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: theme });
+      await editor.load({ doc: 'kitchen-sink', theme });
+      await editor.placeCaret('h2', 0, 7);
+      await editor.press(`${MOD}+k`);
+      await expect(editor.portal('link-editor')).toBeVisible();
+      await check(`${theme}, link`, 1);
+
+      await editor.load({ doc: 'kitchen-sink', theme });
+      await editor.clickControl(editor.block('img').locator('.neditor-image__trigger'));
+      await expect(editor.portal('image-editor')).toBeVisible();
+      await check(`${theme}, image`, 2);
+
+      await editor.load({ doc: 'kitchen-sink', theme });
+      await editor.clickControl(editor.block('co').locator('.neditor-block__icon'));
+      await expect(editor.portal('icon-picker')).toBeVisible();
+      await check(`${theme}, icon`, 1);
+
+      // An equation with no TeX yet: the field shows its placeholder.
+      await editor.load({ doc: 'paragraphs', theme });
+      await editor.placeCaret('p1', 0);
+      await editor.press(`${MOD}+Shift+e`);
+      await expect(editor.portal('math-editor')).toBeVisible();
+      await check(`${theme}, equation`, 1);
+    }
+
+    expect(new Set(seen).size, 'five different fields').toBe(5);
+  });
+
   test.describe('V6 screenshot baselines', () => {
     test.beforeEach(({ browserName }) => {
       // Recorded on Linux Chromium only (plan §5): fonts differ everywhere else.

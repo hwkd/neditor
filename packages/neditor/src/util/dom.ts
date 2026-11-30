@@ -48,6 +48,25 @@ export function asElement(value: unknown): Element | null {
   return isNode(value) ? value.parentElement : null;
 }
 
+/**
+ * Whether `view`'s keyboard is an Apple one: what `Mod` is for the editor's
+ * shortcuts, and how the toolbar's tooltips write them.
+ *
+ * Read from the window it is handed, never a global: the editor is mounted
+ * into foreign documents on purpose. `userAgentData` first, since `platform`
+ * is deprecated and frozen; both are anchored, so a string that merely
+ * mentions a platform later on cannot match.
+ */
+export function isApplePlatform(view: Window | null | undefined): boolean {
+  const agent = view?.navigator as
+    | (Navigator & { userAgentData?: { platform?: string } })
+    | undefined;
+
+  const platform = agent?.userAgentData?.platform ?? agent?.platform ?? '';
+
+  return /^(mac|iphone|ipad|ipod)/i.test(platform);
+}
+
 /** True for an `InputEvent`-shaped event, whatever realm produced it. */
 export function hasInputType(event: Event): event is InputEvent {
   return typeof (event as InputEvent).inputType === 'string';
