@@ -1067,24 +1067,37 @@ test.describe('05 · slash menu', () => {
       const fromEnd = (): Promise<number> =>
         list.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop);
 
-      await cdp.send('Input.synthesizeScrollGesture', {
-        ...finger,
-        yDistance: -900,
-        gestureSourceType: 'touch',
-        speed: 1200,
-      });
+      // Raw touch events at a finger's pace, as touch.spec.ts sends them: the
+      // protocol's own synthesized scroll gesture moved nothing on CI's Linux
+      // Chromium.
+      const swipeUp = async (distance: number): Promise<void> => {
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchStart',
+          touchPoints: [finger],
+        });
+        for (let moved = 5; moved <= distance; moved += 5) {
+          await cdp.send('Input.dispatchTouchEvent', {
+            type: 'touchMove',
+            touchPoints: [{ x: finger.x, y: finger.y - moved }],
+          });
+        }
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      };
+
+      // Swipes on the list until it is at its end; none moves the page.
+      const pageBefore = await page.evaluate(() => window.scrollY);
+      for (let swipes = 0; swipes < 12 && (await fromEnd()) > 1; swipes += 1) {
+        await swipeUp(Math.round(box.height / 2) - 10);
+        await restingAt(list);
+      }
+      expect(await page.evaluate(() => window.scrollY)).toBe(pageBefore);
       expect(await restingAt(list)).toBeGreaterThan(0);
       expect(await fromEnd()).toBeLessThanOrEqual(1);
       await expect(options(editor).first()).toHaveAttribute('aria-selected', 'true');
 
       // The list is at its end, so the page takes the next swipe.
       const pageAt = await page.evaluate(() => window.scrollY);
-      await cdp.send('Input.synthesizeScrollGesture', {
-        ...finger,
-        yDistance: -14,
-        gestureSourceType: 'touch',
-        speed: 200,
-      });
+      await swipeUp(40);
       await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(pageAt);
       await editor.settleScroll();
 

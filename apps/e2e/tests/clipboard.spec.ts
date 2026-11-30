@@ -77,20 +77,22 @@ test.describe('11 · clipboard', () => {
 
       // Read the HTML flavour the editor wrote, from inside a second real copy.
       await page.evaluate(() => window.__e2e.editor.selectBlocks(['l0', 'l1', 'l2']));
-      const written = page.evaluate(
-        () =>
-          new Promise<string>((resolve) =>
-            document.addEventListener(
-              'copy',
-              (event) => queueMicrotask(() => resolve(event.clipboardData!.getData('text/html'))),
-              {
-                once: true,
-              },
-            ),
+      // The listener is in place before the key is pressed (see A8).
+      await page.evaluate(() => {
+        (window as unknown as { copied: Promise<string> }).copied = new Promise<string>((resolve) =>
+          document.addEventListener(
+            'copy',
+            (event) => queueMicrotask(() => resolve(event.clipboardData!.getData('text/html'))),
+            {
+              once: true,
+            },
           ),
-      );
+        );
+      });
       await page.keyboard.press(`${MOD}+c`);
-      const markup = await written;
+      const markup = await page.evaluate(
+        () => (window as unknown as { copied: Promise<string> }).copied,
+      );
       expect(markup).toMatch(/<ul[^>]*>\s*<li[^>]*>Level zero\s*<ul/);
     });
 

@@ -415,16 +415,21 @@ test.describe('21 · accessibility', () => {
     await editor.clickAt('p2', 3);
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
-    const swallowed = page.evaluate(
-      () =>
-        new Promise<boolean>((resolve) =>
+    // The listener is in place before the key is pressed: started and left
+    // to run beside the press, the key could arrive first, and the promise
+    // never settled (a timeout on CI).
+    await page.evaluate(() => {
+      (window as unknown as { tabSeen: Promise<boolean> }).tabSeen = new Promise<boolean>(
+        (resolve) =>
           document.addEventListener('keydown', (event) => resolve(event.defaultPrevented), {
             once: true,
           }),
-        ),
-    );
+      );
+    });
     await page.keyboard.press('Tab');
-    expect(await swallowed).toBe(false);
+    expect(
+      await page.evaluate(() => (window as unknown as { tabSeen: Promise<boolean> }).tabSeen),
+    ).toBe(false);
     expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false);
     expect((await editor.doc()).blocks.map((block) => block.depth)).toEqual([0, 0, 0]);
   });
