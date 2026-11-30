@@ -567,9 +567,18 @@ function contentOfType(type: BlockType, content: RichText): RichText {
 const LEADING_UNDRAWN = /^[\s\p{Default_Ignorable_Code_Point}]+/u;
 
 /**
+ * No character at all: combining marks with nothing under them (and what
+ * draws nothing between them), or text holding half of a surrogate pair,
+ * which is a lone surrogate under the `u` flag.
+ */
+const NO_CHARACTER = /^[\p{M}\p{Default_Ignorable_Code_Point}]+$|\p{Surrogate}/u;
+
+/**
  * A callout's icon as the model holds it, or undefined when `icon` holds
  * none: the first character a reader sees of its first line, with no control
- * character (`normalizeControlCharacters`) and nothing undrawn before it.
+ * character (`normalizeControlCharacters`) and nothing undrawn before it. A
+ * combining mark that starts the text has no letter under it, and half of a
+ * surrogate pair is half a character: neither is an icon.
  *
  * The one statement of the rule, for every way an icon comes in. The README
  * says "only the first grapheme is kept", which held for `setCalloutIcon`
@@ -588,9 +597,12 @@ export function normalizeCalloutIcon(icon: unknown): string | undefined {
   // and a lamp was the U+200F, an icon nobody can see. Only at the start: a
   // ZWJ, a keycap's or an emoji's selector inside the icon are part of it.
   const clean = normalizeControlCharacters(icon).replace(LEADING_UNDRAWN, '');
+  // The first line, for where there is no `Intl.Segmenter`: `firstGrapheme`
+  // then answers the whole text it is handed.
   const lineEnd = clean.indexOf('\n');
+  const first = firstGrapheme(lineEnd === -1 ? clean : clean.slice(0, lineEnd));
 
-  return firstGrapheme(lineEnd === -1 ? clean : clean.slice(0, lineEnd));
+  return first === undefined || NO_CHARACTER.test(first) ? undefined : first;
 }
 
 /** Coerces anything that might be block content into canonical runs. */
@@ -1868,10 +1880,9 @@ function splitPoint(text: string, limit: number): number {
  * Japanese characters are one long paragraph -- and so is a token in inline
  * code: minified JSON, a JWT, base64. Written whole, the span was one the
  * reader could not close: the mark was lost and its `**`, `~~` or backticks
- * came back as text. The pieces either side of such a cut are written in the
- * HTML spelling (`<strong>…</strong><strong>…</strong>`), since two delimiter
- * runs that touch are one (`**a****b**`), and the reader merges them back
- * into one run.
+ * came back as text. The piece that ends at such a cut is written in the HTML
+ * spelling (`<strong>…</strong>**…**`), since two delimiter runs that touch
+ * are one (`**a****b**`), and the reader merges the pieces back into one run.
  */
 function unbrokenSplitPoint(text: string, limit: number): number {
   if (limit < 1 || text.length <= limit) {
@@ -2067,10 +2078,8 @@ function runToMarkdown(run: TextRun, context: RunContext = {}): string {
   // The most text a piece may hold: what the reader closes beside the
   // wrapper, and `SAFE_SPAN` at most. The reader counts an escape as one
   // character, so a piece this long is in its reach however long escaping
-  // writes it, and no piece is ever cut again: cut where its written length
-  // passed the limit, a piece lost one word per cut, each word in a wrapper
-  // of its own -- a 3,000-character label beside a 1,000-character URL was
-  // 343,356 characters of Markdown.
+  // writes it, and no piece is ever cut again: every cut writes the wrapper
+  // once more.
   const limit = Math.min(SAFE_SPAN, INLINE_SPAN_LIMIT - wrapper);
 
   // A link's wrapper is its destination, written again with every piece, so
@@ -2086,11 +2095,8 @@ function runToMarkdown(run: TextRun, context: RunContext = {}): string {
   // nothing but escapes: with the text, which escaping at most doubles, the
   // Markdown is under 14 times the text plus a fixed 6,000 characters, and
   // under 8 times where the destination holds no escape (round-trip.test.ts
-  // pins both).
-  // With nothing bounding it a link labelled with its own 1,990-character URL
-  // was 1.3 MB, and a long label beside one threw `Invalid string length`;
-  // and before that a label was cut to a word a piece beside a URL that left
-  // room for no more, sixty copies of the URL for sixty words.
+  // pins both). With no floor, a destination that leaves a piece room for a
+  // word is written once for every word of the label.
   if (limit < PIECE_FLOOR) {
     return core;
   }
@@ -2125,7 +2131,7 @@ function runToMarkdown(run: TextRun, context: RunContext = {}): string {
   // so beside such a cut any `$` later in the run counts.
   const lastDollar = run.text.lastIndexOf('$');
   let consumed = 0;
-  /** The last cut fell inside unbroken text, so the piece after it is tagged too. */
+  /** The last cut fell inside unbroken text, which can be the middle of a URL. */
   let joined = false;
 
   for (;;) {
@@ -2149,7 +2155,10 @@ function runToMarkdown(run: TextRun, context: RunContext = {}): string {
             context.dollarAfter === true ||
             lastDollarUrl >= consumed + at ||
             ((unbroken || joined) && lastDollar >= consumed + at),
-          tagged: context.tagged === true || unbroken || joined,
+          // Tagged where its end touches the next piece's first character:
+          // two delimiter runs that touch are one. The piece after it opens
+          // against that closing tag, and is written as any run is.
+          tagged: context.tagged === true || unbroken,
           whole: true,
         },
       ),
@@ -2162,10 +2171,7 @@ function runToMarkdown(run: TextRun, context: RunContext = {}): string {
     written =
       rest.length > INLINE_SPAN_LIMIT
         ? rest
-        : runToMarkdown(
-            { ...run, text: rest },
-            { ...context, whole: true, tagged: context.tagged === true || joined },
-          );
+        : runToMarkdown({ ...run, text: rest }, { ...context, whole: true });
   }
 
   return pieces.join('');

@@ -25,6 +25,7 @@ import {
   toMarkdown,
 } from './model.ts';
 import { normalizeCalloutIcon } from './model/document.ts';
+import * as richOps from './model/rich-text.ts';
 import { splitTableRows } from './model/table.ts';
 
 /**
@@ -298,6 +299,16 @@ describe('MODEL-4: an offset that is no number loses no text', () => {
     expect(richSplit(content, NaN).map(richToPlainText)).toEqual(['', 'abcdef']);
   });
 
+  test('richDelete reads an end that is no number as 0, like every other op', () => {
+    const long = richFromPlainText('abcdefgh');
+
+    expect(richToPlainText(richDelete(long, NaN, 5))).toBe('fgh');
+    expect(richToPlainText(richDelete(long, 5, NaN))).toBe('fgh');
+    expect(richToPlainText(richDelete(long, 2, missing))).toBe('cdefgh');
+    expect(richToPlainText(richDelete(long, 2.9, 5.2))).toBe('abfgh');
+    expect(richToPlainText(richDelete(long, 5, 2))).toBe('abfgh');
+  });
+
   test('an offset past either end is still clamped to it', () => {
     expect(richToPlainText(richInsert(content, Infinity, x))).toBe('abcdefX');
     expect(richToPlainText(richInsert(content, -Infinity, x))).toBe('Xabcdef');
@@ -327,6 +338,23 @@ describe('MODEL-5 and MODEL-6: a callout icon is one character, whichever way it
     ['\u200F\u26A0\uFE0F', '\u26A0\uFE0F'],
     ['\u200F\u{1F44D}\u{1F3FD}', '\u{1F44D}\u{1F3FD}'],
     ['\u200F\u{1F1FA}\u{1F1F8}', '\u{1F1FA}\u{1F1F8}'],
+    // A mark with no letter under it, or half a character, is no icon.
+    ['\u0301a', undefined],
+    ['\u0301', undefined],
+    ['\u20E3', undefined],
+    ['\u200F\u0301\u200D', undefined],
+    ['\uD83D', undefined],
+    ['\uD83Dabc', undefined],
+    ['\uDE00x', undefined],
+    // A real character that holds a mark or a selector is one.
+    ['e\u0301', 'e\u0301'],
+    ['\u2764\uFE0F', '\u2764\uFE0F'],
+    ['#\uFE0F\u20E3', '#\uFE0F\u20E3'],
+    ['\u0915\u094D\u0937', '\u0915\u094D\u0937'],
+    [
+      '\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}',
+      '\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}',
+    ],
     ['\u200F\u200E\u2060\uFEFF', undefined],
     ['\u200F\n\u00AD', undefined],
     ['\u0000', undefined],
@@ -337,6 +365,23 @@ describe('MODEL-5 and MODEL-6: a callout icon is one character, whichever way it
   ])('%j', (icon, kept) => {
     expect(normalizeCalloutIcon(icon)).toBe(kept);
     expect(stored(icon)).toBe(kept ?? DEFAULT_CALLOUT_ICON);
+  });
+
+  // Where there is no `Intl.Segmenter` the text is not cut to a grapheme, so
+  // the first line is all that keeps a line break out of the icon.
+  test('without Intl.Segmenter an icon is still its first line alone', () => {
+    const intl = Intl as { Segmenter?: typeof Intl.Segmenter };
+    const real = intl.Segmenter;
+
+    intl.Segmenter = undefined;
+
+    try {
+      expect(normalizeCalloutIcon('x\n\n# Injected')).toBe('x');
+      expect(normalizeCalloutIcon('\n\u26A0\uFE0F\nnext')).toBe('\u26A0\uFE0F');
+      expect(normalizeCalloutIcon('\u0301\nx')).toBeUndefined();
+    } finally {
+      intl.Segmenter = real;
+    }
   });
 
   test('a stored icon with a line break no longer changes through Markdown', () => {
@@ -489,20 +534,77 @@ describe('V2M-2: no mark or link op changes the text', () => {
         wrong.push(`${where}: insert gave ${JSON.stringify(inserted)}`);
       }
 
-      // A bound that is no number deletes nothing; otherwise exactly the range.
-      const numbers = [start, end].every(
-        (value) => typeof value === 'number' && !Number.isNaN(value),
-      );
+      // Exactly the range between the two offsets as read, whichever is first.
       const from = Math.min(read(start, total), read(end, total));
       const to = Math.max(read(start, total), read(end, total));
       const deleted = richToPlainText(richDelete(before, start, end));
 
-      if (deleted !== (numbers ? plain.slice(0, from) + plain.slice(to) : plain)) {
+      if (deleted !== plain.slice(0, from) + plain.slice(to)) {
         wrong.push(`${where}: delete gave ${JSON.stringify(deleted)}`);
       }
     }
 
     expect(wrong.slice(0, 5)).toEqual([]);
+  });
+});
+
+describe('every exported rich* op reads an offset the same way', () => {
+  const missing = undefined as unknown as number;
+  const insert = richFromPlainText('INS');
+
+  /** Every op that takes an offset, called with one or two. */
+  const WITH_OFFSETS: Record<string, (content: RichText, a: number, b: number) => unknown> = {
+    richSlice: (content, a, b) => richOps.richSlice(content, a, b),
+    richSplit: (content, a) => richOps.richSplit(content, a),
+    richInsert: (content, a) => richOps.richInsert(content, a, insert),
+    richDelete: (content, a, b) => richOps.richDelete(content, a, b),
+    richSetMark: (content, a, b) => richOps.richSetMark(content, a, b, 'italic', true),
+    richToggleMark: (content, a, b) => richOps.richToggleMark(content, a, b, 'bold'),
+    richSetLink: (content, a, b) => richOps.richSetLink(content, a, b, 'https://b.test/'),
+    richActiveMarks: (content, a, b) => richOps.richActiveMarks(content, a, b),
+    richActiveLink: (content, a, b) => richOps.richActiveLink(content, a, b),
+    richMarksAt: (content, a) => richOps.richMarksAt(content, a),
+    richLinkAt: (content, a) => richOps.richLinkAt(content, a),
+  };
+  /** And every op that takes none. */
+  const WITHOUT_OFFSETS = [
+    'richConcat',
+    'richEquals',
+    'richFromPlainText',
+    'richLength',
+    'richMath',
+    'richToPlainText',
+    'richToSourceText',
+  ];
+
+  // A new op has to be put in one list or the other, and in the first it is
+  // held to the rule below.
+  test('each one is listed here', () => {
+    const exported = Object.keys(richOps).filter((name) => name.startsWith('rich'));
+
+    expect(exported.sort()).toEqual([...Object.keys(WITH_OFFSETS), ...WITHOUT_OFFSETS].sort());
+  });
+
+  const content: RichText = [
+    { text: 'ab', marks: ['bold'], link: 'https://a.test/' },
+    { text: 'cd', marks: ['code'] },
+    { text: 'efgh' },
+  ];
+  const offsets = [NaN, missing, 0.5, 1.5, 2.9, 7.2, 0, 1, 2, 3, 4, 8];
+  /** NaN or missing is 0, and a fraction is truncated. */
+  const read = (value: number): number =>
+    typeof value !== 'number' || Number.isNaN(value) ? 0 : Math.trunc(value);
+
+  test.each(Object.keys(WITH_OFFSETS))('%s', (name) => {
+    const call = WITH_OFFSETS[name]!;
+
+    for (const a of offsets) {
+      for (const b of offsets) {
+        expect(call(content, a, b), `${name}(${String(a)}, ${String(b)})`).toEqual(
+          call(content, read(a), read(b)),
+        );
+      }
+    }
   });
 });
 

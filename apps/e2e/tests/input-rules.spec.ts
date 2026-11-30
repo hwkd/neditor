@@ -486,3 +486,102 @@ test.describe('04 · a line break typed over a selected line break is no edit', 
     });
   }
 });
+
+// Marks armed at the caret (Mod+B, or the caret's own marks after a line
+// break) outlived a host's `setBlockType` to a code block or an equation,
+// which hold no marks, and the next letter was written bold into it -- to
+// be dropped by the next load.
+test.describe('04 · armed marks are never written into literal text', () => {
+  for (const literal of ['code', 'math'] as const) {
+    test(`bold "ab", Shift+Enter, setBlockType to ${literal}, letters: plain`, async ({
+      editor,
+      page,
+    }) => {
+      await editor.load({ doc: 'empty' });
+      await editor.placeCaret('p1', 0);
+      await editor.press(`${MOD}+b`);
+      await editor.type('ab');
+      await editor.press('Shift+Enter');
+      await page.evaluate((type) => window.__e2e.editor.setBlockType('p1', type), literal);
+      await editor.type('xy');
+
+      expect(await editor.blockData('p1')).toMatchObject({
+        type: literal,
+        content: [{ text: 'ab\nxy' }],
+      });
+    });
+  }
+
+  test(`${MOD}+B alone, then setBlockType to code, a letter: plain`, async ({ editor, page }) => {
+    await editor.load({ doc: 'empty' });
+    await editor.placeCaret('p1', 0);
+    await editor.type('ab');
+    await editor.press(`${MOD}+b`);
+    await page.evaluate(() => window.__e2e.editor.setBlockType('p1', 'code'));
+    expect((await editor.selection())?.marks).toEqual([]);
+    await editor.type('x');
+
+    expect((await editor.blockData('p1'))?.content).toEqual([{ text: 'abx' }]);
+  });
+
+  test(`${MOD}+B, Shift+Enter, a peer's update that makes the block code, a letter: plain`, async ({
+    editor,
+  }) => {
+    await editor.load({ doc: 'empty' });
+    await editor.placeCaret('p1', 0);
+    await editor.type('ab');
+    await editor.press(`${MOD}+b`);
+    await editor.press('Shift+Enter');
+    await editor.setDocument({
+      blocks: [{ id: 'p1', type: 'code', depth: 0, content: [{ text: 'ab\n' }] }],
+    });
+    await editor.type('x');
+
+    expect((await editor.blockData('p1'))?.content).toEqual([{ text: 'ab\nx' }]);
+  });
+});
+
+// Armed marks across a lock were each engine's own: WebKit's lock drops the
+// selection, which ended them, while Chromium and Firefox kept the caret and
+// typed the next letter bold after the unlock. One rule: a lock ends them.
+test.describe('04 · a lock ends armed marks', () => {
+  for (const [name, together] of [
+    ['an unlock later', false],
+    ['an unlock in the same task', true],
+  ] as const) {
+    for (const afterBreak of [false, true]) {
+      test(`${MOD}+B${afterBreak ? ', Shift+Enter' : ''}, a lock, ${name}, a letter: plain`, async ({
+        editor,
+        page,
+      }) => {
+        await editor.load({ doc: 'empty' });
+        await editor.placeCaret('p1', 0);
+        await editor.type('ab');
+        await editor.press(`${MOD}+b`);
+
+        if (afterBreak) {
+          await editor.press('Shift+Enter');
+        }
+
+        if (together) {
+          await page.evaluate(() => {
+            window.__e2e.editor.setEditable(false);
+            window.__e2e.editor.setEditable(true);
+          });
+        } else {
+          await page.evaluate(() => window.__e2e.editor.setEditable(false));
+          await editor.settle();
+          await page.evaluate(() => window.__e2e.editor.setEditable(true));
+        }
+
+        await editor.settle();
+        expect((await editor.selection())?.marks).toEqual([]);
+        await editor.type('x');
+
+        expect((await editor.blockData('p1'))?.content).toEqual([
+          { text: afterBreak ? 'ab\nx' : 'abx' },
+        ]);
+      });
+    }
+  }
+});

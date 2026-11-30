@@ -721,7 +721,7 @@ describe("a callout's icon is on its block", () => {
   // not selectable), so a native copy of the view lost it. The block's root
   // carries it beside its type, depth and state, where the clipboard reader
   // finds it.
-  const iconOf = (id: string): string | undefined => renderer.getView(id)!.root.dataset.icon;
+  const iconOf = (id: string): string | undefined => renderer.getView(id)!.root.dataset.calloutIcon;
 
   test('stamped as drawn, the default included', () => {
     renderer.render([
@@ -756,6 +756,15 @@ describe("a callout's icon is on its block", () => {
     renderer.render([block({ id: 'a', type: 'paragraph' }), block({ id: 'b', type: 'quote' })]);
 
     expect(iconOf('a')).toBeUndefined();
+    expect(root.querySelector('[data-callout-icon]')).toBeNull();
+  });
+
+  test("under a name of its own: a page's stock `[data-icon]` rule matches nothing in the view", () => {
+    // An icon font kit's `[data-icon]:before { content: attr(data-icon) }`
+    // drew the icon a second time beside the callout.
+    renderer.render([block({ id: 'a', type: 'callout', icon: '🔥' })]);
+
+    expect(renderer.getView('a')!.root.getAttribute('data-callout-icon')).toBe('🔥');
     expect(root.querySelector('[data-icon]')).toBeNull();
   });
 });

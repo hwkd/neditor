@@ -2572,7 +2572,7 @@ function srcsetSource(srcset: string): string | null {
  * they are the fallback every browser can show. Each passes the same gate.
  */
 function imageSource(image: Element): string | null {
-  if (CONTROL_PICTURES.has(originalPicture(image))) {
+  if (isControlPicture(image)) {
     return null;
   }
 
@@ -5509,7 +5509,95 @@ const isTable = (candidate: Element): boolean => tagNameOf(candidate) === 'TABLE
 const isFigure = (candidate: Element): boolean => tagNameOf(candidate) === 'FIGURE';
 
 /**
- * Reads one block of the live view as the block it draws, by the same
+ * An element the renderer draws in a block: it carries one of its classes,
+ * and is no block itself, which the renderer never draws inside another.
+ */
+const isViewDrawn = (candidate: Element): boolean =>
+  /(?:^|[ \t\n\r\f])neditor-/.test(candidate.getAttribute('class') ?? '') &&
+  !hasClass(candidate, VIEW_BLOCK_CLASS);
+
+/**
+ * Whether a view block holds nothing around `part` but what the renderer
+ * draws there: beside it, and beside each element between it and the
+ * wrapper, only whitespace and the renderer's own elements (a marker, a
+ * box), none of them with a host of its own -- and beside an equation's
+ * host its picture, which `canonicalizeMath` has already put in the one
+ * spelling a display equation has. The block is read from that one part, so
+ * anything else in the wrapper would be dropped: content beside it, or a
+ * second host, is markup that only carries the view's names.
+ */
+function drawnAround(block: Element, part: Element | null, type: BlockType): boolean {
+  const drawn = (node: Node): boolean => {
+    if (node.nodeType !== ELEMENT_NODE) {
+      return node.nodeType !== TEXT_NODE || !/[^ \t\n\r\f]/.test(node.nodeValue ?? '');
+    }
+
+    const element = node as Element;
+
+    return (
+      readerSkips(element) ||
+      (type === 'math' && element.hasAttribute(MATH_BLOCK_ATTR)) ||
+      (isViewDrawn(element) &&
+        !isViewHost(element) &&
+        viewPart(element, isViewHost, VIEW_HOSTS) === null)
+    );
+  };
+
+  for (let inner: Node | null = part, outer: Node = part?.parentNode ?? block; ;) {
+    for (let node = outer.firstChild; node !== null; node = node.nextSibling) {
+      if (node !== inner && !drawn(node)) {
+        return false;
+      }
+    }
+
+    if (outer === block || outer.parentNode === null) {
+      return true;
+    }
+
+    inner = outer;
+    outer = outer.parentNode;
+  }
+}
+
+/**
+ * The part a block of the live view is read from, when the element is shaped
+ * as one the renderer draws: a text block's host, a table's `<table>`, a
+ * picture's `<figure>`, a rule's own wrapper. Null for one with none of its
+ * own parts -- a wrapper something else stamped, or what a range's edge left
+ * -- for one that holds anything else around that part (`drawnAround`), and
+ * for a picture whose own `<img>` the reader refuses: each is read as any
+ * other element, so nothing in it is dropped.
+ */
+function viewBlockPart(element: Element, type: BlockType): Element | null {
+  if (type === 'divider') {
+    return drawnAround(element, null, type) ? element : null;
+  }
+
+  const part =
+    type === 'table'
+      ? viewPart(element, isTable, VIEW_TABLES)
+      : type === 'image'
+        ? viewPart(element, isFigure, VIEW_FIGURES)
+        : viewPart(element, isViewHost, VIEW_HOSTS);
+
+  if (!part || !drawnAround(element, part, type)) {
+    return null;
+  }
+
+  if (type === 'image') {
+    const picture = pictureOf(part);
+
+    // One with no picture yet is still its block; one whose picture cannot
+    // be shown is not, and a usable picture beside it is read.
+    return picture !== null && imageSource(picture) === null ? null : part;
+  }
+
+  return part;
+}
+
+/**
+ * Reads one block of the live view as the block it draws, from the part
+ * `viewBlockPart` found, by the same
  * readers the clipboard writer's own marks go to: its text from its host
  * (`pushBlock`), a code block's and an equation's literally (`codeText`), a
  * table's by `pushTable`, a picture's by `pushImage`. Read as the `<div>`s it
@@ -5523,76 +5611,62 @@ const isFigure = (candidate: Element): boolean => tagNameOf(candidate) === 'FIGU
  * picture beside it is never visited -- so one a range's edge cut down to
  * its picture is not read as an equation: it falls through and is read as
  * the picture's own text, like anything else a range's edge left. A callout's icon is the one its root
- * carries (`data-icon`): its button is not selectable, so no browser's own
- * copy holds it; a view from before the root carried one is read from the
+ * carries (`data-callout-icon`): its button is not selectable, so no browser's own
+ * copy holds it; a root that carries none is read from the
  * button where it is there, and else takes the default. A collapsed toggle's
  * children are not in the view at all.
- *
- * @returns Whether the block was read. One with none of its own parts -- a
- * wrapper something else stamped, or what a range's edge left -- is not, and
- * is read as any other element.
  */
-function pushViewBlock(out: Block[], element: Element, type: BlockType, fallback: number): boolean {
+function pushViewBlock(
+  out: Block[],
+  element: Element,
+  type: BlockType,
+  part: Element,
+  fallback: number,
+): void {
   const declared = Number.parseInt(element.getAttribute('data-depth') ?? '', 10);
   const depth = Number.isFinite(declared) ? Math.min(Math.max(declared, 0), MAX_DEPTH) : fallback;
 
   if (type === 'divider') {
     out.push(createBlock('divider', [], depth));
 
-    return true;
+    return;
   }
 
   if (type === 'table') {
-    const table = viewPart(element, isTable, VIEW_TABLES);
+    pushTable(out, part, depth);
 
-    if (table) {
-      pushTable(out, table, depth);
-    }
-
-    return table !== null;
+    return;
   }
 
   if (type === 'image') {
-    const figure = viewPart(element, isFigure, VIEW_FIGURES);
-
-    if (!figure) {
-      return false;
-    }
-
     // One with no picture yet is still its block, as the writer's own
     // marked figure is.
-    if (!pushImage(out, figure, depth)) {
-      const caption = ownCaption(figure);
+    if (!pushImage(out, part, depth)) {
+      const caption = ownCaption(part);
 
       out.push(createBlock('image', caption ? readBlockText(caption) : [], depth));
     }
 
-    return true;
-  }
-
-  const host = viewPart(element, isViewHost, VIEW_HOSTS);
-
-  if (!host) {
-    return false;
+    return;
   }
 
   if (type === 'code' || type === 'math') {
-    const literal = normalizeControlCharacters(codeText(host));
+    const literal = normalizeControlCharacters(codeText(part));
 
     passPlain(literal);
     out.push(createBlock(type, literal, depth));
 
-    return true;
+    return;
   }
 
   const before = out.length;
 
-  pushBlock(out, type, host, depth, depth + 1);
+  pushBlock(out, type, part, depth, depth + 1);
 
   const block = out[before];
 
   if (block?.type !== type) {
-    return true;
+    return;
   }
 
   if (type === 'todo') {
@@ -5601,12 +5675,10 @@ function pushViewBlock(out: Block[], element: Element, type: BlockType, fallback
     block.collapsed = element.getAttribute('data-collapsed') === 'true';
   } else if (type === 'callout') {
     const icon = viewPart(element, isViewIcon, VIEW_ICONS);
-    const text = element.getAttribute('data-icon') ?? (icon ? subtreeText(icon) : '');
+    const text = element.getAttribute('data-callout-icon') ?? (icon ? subtreeText(icon) : '');
 
     block.icon = normalizeCalloutIcon(text) ?? DEFAULT_CALLOUT_ICON;
   }
-
-  return true;
 }
 
 /** Everything left below the bound, as one block rather than none. */
@@ -5973,6 +6045,9 @@ function pushTable(out: Block[], element: Element, depth: number): void {
     }
 
     kept.splice(low, 0, column);
+    // The result is the same without this cut, since `squareRows` makes
+    // its own: it keeps the search, and the padding of each row below, to
+    // the columns a table holds.
     kept.length = Math.min(kept.length, MAX_TABLE_COLUMNS);
 
     return true;
@@ -6690,18 +6765,71 @@ function holdsUsablePicture(element: Element): boolean {
 }
 
 /**
- * @param declared Whether the enclosing list is one we wrote, in which case
- * every to-do in it carries {@link TODO_ATTR} and the textual checkbox is
- * decoration rather than a signal to be read back.
+ * Whether a picture draws a control's state rather than shows anything: the
+ * box an ARIA checkbox item is drawn with (see {@link ariaCheckbox}). No
+ * picture to the reader, as one it cannot load is none (`imageSource`): it
+ * makes no image block and splits no text.
+ *
+ * Asked of the picture, by the item around it, so every reader that meets it
+ * agrees -- the list walk, a cell or a caption read as text, what is left
+ * past the nesting bound. Marked by the list walk as it went, a checklist in
+ * a table cell, which that walk never visits, handed its boxes on as images.
+ * Answered once per picture, for the original a copy stands for.
  */
+function isControlPicture(image: Element): boolean {
+  const original = originalPicture(image);
+  let known = CONTROL_PICTURES.get(original);
+
+  if (known === undefined) {
+    const item = enclosingItem(original);
+    const list = item?.parentNode;
+
+    known =
+      item !== null &&
+      ariaCheckbox(item) !== null &&
+      // Never in a list this writer wrote, as `visitListItemInner` reads one.
+      !(list?.nodeType === ELEMENT_NODE && (list as Element).hasAttribute(LIST_ATTR)) &&
+      checkboxPicture(item) === original;
+    CONTROL_PICTURES.set(original, known);
+  }
+
+  return known;
+}
+
+const CONTROL_PICTURES = new WeakMap<Element, boolean>();
+const ENCLOSING_ITEMS = new WeakMap<Node, Element | null>();
+
 /**
- * Pictures that draw a control's state rather than show anything: the box an
- * ARIA checkbox item is drawn with (see {@link ariaCheckbox}). No picture to
- * the reader, as one it cannot load is none (`imageSource`): it makes no
- * image block and splits no text. Marked on the original, which a copy
- * answers for.
+ * The nearest `<li>` around a node. Every element passed on the way up
+ * remembers the answer, so pictures nested one inside the other's wrapper
+ * climb their common ancestors once between them.
  */
-const CONTROL_PICTURES = new WeakSet<Element>();
+function enclosingItem(node: Node): Element | null {
+  const passed: Node[] = [];
+  let found: Element | null = null;
+
+  for (let at = node.parentNode; at !== null; at = at.parentNode) {
+    const known = ENCLOSING_ITEMS.get(at);
+
+    if (known !== undefined) {
+      found = known;
+      break;
+    }
+
+    if (tagNameOf(at) === 'LI') {
+      found = at as Element;
+      break;
+    }
+
+    passed.push(at);
+  }
+
+  for (const element of passed) {
+    ENCLOSING_ITEMS.set(element, found);
+  }
+
+  return found;
+}
 
 /**
  * Whether a list item is a checkbox by its ARIA role, and then whether it is
@@ -6719,13 +6847,39 @@ function ariaCheckbox(item: Element): boolean | null {
 }
 
 /**
+ * Whether a picture is drawn as a checkbox's box: it is the size of a bullet
+ * (`isBulletSized`, the rule a Word picture bullet has), or its
+ * `aria-roledescription` names a checkbox. Size decides whatever the alt text
+ * says: the words an application writes there are in its reader's language,
+ * and a rule that asked for English ones handed every other language's box on
+ * as an image block, loaded. The price is a bullet-sized picture that is
+ * content (an emoji drawn as an image) at the very start of such an item,
+ * which is taken for the box.
+ */
+function drawsCheckbox(image: Element): boolean {
+  return isBulletSized(image) || /checkbox/i.test(image.getAttribute('aria-roledescription') ?? '');
+}
+
+const CHECKBOX_PICTURES = new WeakMap<Element, Element | null>();
+
+/**
  * The picture an ARIA checkbox item draws its box with: the `<img>` the item
- * starts with, before any text of its own and outside any list nested in
- * it, when it is the size of a bullet (`isBulletSized`, the rule a Word
- * picture bullet has) or is itself described as a checkbox
- * (`aria-roledescription`). Any other picture in the item is content.
+ * starts with, before any text of its own and outside any list or item
+ * nested in it, when it is drawn as a box (`drawsCheckbox`). Any other
+ * picture in the item is content. Found once per item.
  */
 function checkboxPicture(item: Element): Element | null {
+  let known = CHECKBOX_PICTURES.get(item);
+
+  if (known === undefined) {
+    known = leadingBox(item);
+    CHECKBOX_PICTURES.set(item, known);
+  }
+
+  return known;
+}
+
+function leadingBox(item: Element): Element | null {
   const walker = item.ownerDocument.createTreeWalker(item, SHOW_TEXT | SHOW_ELEMENT);
 
   for (let found = walker.nextNode(); found !== null; found = walker.nextNode()) {
@@ -6739,17 +6893,12 @@ function checkboxPicture(item: Element): Element | null {
 
     const tag = tagNameOf(found);
 
-    if (tag === 'UL' || tag === 'OL') {
+    if (tag === 'UL' || tag === 'OL' || tag === 'LI') {
       return null;
     }
 
     if (tag === 'IMG') {
-      const image = found as Element;
-
-      return isBulletSized(image) ||
-        /checkbox/i.test(image.getAttribute('aria-roledescription') ?? '')
-        ? image
-        : null;
+      return drawsCheckbox(found as Element) ? (found as Element) : null;
     }
   }
 
@@ -6783,6 +6932,11 @@ function withoutCheckedStrike(runs: RichText): RichText {
   );
 }
 
+/**
+ * @param declared Whether the enclosing list is one we wrote, in which case
+ * every to-do in it carries {@link TODO_ATTR} and the textual checkbox is
+ * decoration rather than a signal to be read back.
+ */
 function visitListItem(
   doc: Document,
   item: Element,
@@ -6820,13 +6974,6 @@ function visitListItemInner(
   const itemDepth = depthOf(item, depth);
   // Never in a list this writer wrote, where its own mark alone makes a to-do.
   const aria = declared ? null : ariaCheckbox(item);
-  const box = aria === null ? null : checkboxPicture(item);
-
-  // Before anything asks what the item holds: its box is no picture of its.
-  if (box) {
-    CONTROL_PICTURES.add(originalPicture(box));
-  }
-
   const blocks = itemBlocks(item, keepsParagraphs);
   // Read in place, never copied: an item holds the whole list below it.
   // Only what is visited as a block is skipped: a list the item does not hold
@@ -8322,14 +8469,15 @@ function visitBlocksInner(
     }
 
     // A block of the live view is the block it draws: see `pushViewBlock`.
+    // Only one shaped as the renderer draws it: any other is read as the
+    // element it is, in the line it stands in.
     const viewType = viewBlockType(element);
+    const viewRead = viewType === null ? null : viewBlockPart(element, viewType);
 
-    if (viewType !== null) {
+    if (viewType !== null && viewRead !== null) {
       flushInline();
-
-      if (pushViewBlock(out, element, viewType, depth)) {
-        continue;
-      }
+      pushViewBlock(out, element, viewType, viewRead, depth);
+      continue;
     }
 
     // `canonicalizeMath` has already put every display equation that stands
@@ -8653,8 +8801,12 @@ function dropSelectionEdges(fragment: DocumentFragment): void {
 
     // With no host at all, by the wrapper itself: Chromium and WebKit write
     // the code block a drag ended at the start of as its wrapper and an
-    // empty `<pre>`, which was read as a code block of its own.
-    return drawsNothing(host ?? node, empty);
+    // empty `<pre>`, which was read as a code block of its own. One that
+    // holds more than a view block does (`drawnAround`) is never emptied by
+    // its first host: the rest of it is read.
+    return host !== null && !drawnAround(node as Element, host, type)
+      ? false
+      : drawsNothing(host ?? node, empty);
   };
   const edgeChild = (parent: Node, from: 'start' | 'end'): Node | null => {
     let node = from === 'start' ? parent.firstChild : parent.lastChild;
@@ -8793,7 +8945,10 @@ function dropSelectionEdges(fragment: DocumentFragment): void {
 
       // Nor into a block of the live view that stays: what it is made of --
       // a callout's box, a code block's `<pre>` -- is the block's own, not
-      // a wrapper a browser wrote around a selection.
+      // a wrapper a browser wrote around a selection. The block is read
+      // from its host, so for the renderer's own parts the result is the
+      // same either way: this keeps the walk out of a typesetter's picture,
+      // whose markup is the host's.
       if (node.nodeType === ELEMENT_NODE && viewBlockType(node as Element) !== null) {
         break;
       }

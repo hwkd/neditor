@@ -986,22 +986,60 @@ describe('audit 3', () => {
     expect(throughMarkdown(table)[0]?.rows).toEqual(start(table)[0]?.rows);
   });
 
-  // The pieces are joined by HTML tags, never by two delimiter runs that
-  // touch (`**a****b**` is one run of four asterisks), and no piece cuts a
-  // character: not a surrogate pair, and not a family joined by ZWJ.
-  test('an unbroken run is cut between characters and written as tagged pieces', () => {
+  /** The text of each piece of a bold run cut inside unbroken text. */
+  const boldPieces = (markdown: string): string[] =>
+    markdown.replace(/^<strong>|(?:<\/strong>|\*\*)$/g, '').split(/<\/strong>(?:<strong>|\*\*)/);
+
+  // A piece that ends at such a cut closes with an HTML tag, so two delimiter
+  // runs never touch (`**a****b**` is one run of four asterisks), and no piece
+  // cuts a character: not a surrogate pair, and not a family joined by ZWJ.
+  test('an unbroken run is cut between characters, each cut closed by a tag', () => {
     const family = '👨‍👩‍👧';
     const markdown = toMarkdown({
       blocks: [b({ content: [{ text: family.repeat(400), marks: ['bold'] }] })],
     });
-    const pieces = markdown.split('</strong><strong>');
+    const pieces = boldPieces(markdown);
 
-    expect(markdown.startsWith('<strong>') && markdown.endsWith('</strong>')).toBe(true);
-    expect(markdown).not.toContain('**');
+    expect(markdown.startsWith('<strong>')).toBe(true);
+    expect(markdown).not.toContain('****');
     expect(pieces.length).toBeGreaterThan(1);
+    expect(pieces.join('')).toBe(family.repeat(400));
 
     for (const piece of pieces) {
-      expect(piece.replace(/<\/?strong>/g, '').length % family.length).toBe(0);
+      expect(piece.length % family.length).toBe(0);
+    }
+  });
+
+  // Only the piece that ends at the cut needs the tag. What follows it starts
+  // after `</strong>`, where a delimiter opens as it does after any other
+  // punctuation, so it is written as any run of its text would be.
+  test('the piece after a cut inside unbroken text is written with delimiters', () => {
+    const tail = [b({ content: [{ text: '字'.repeat(2100), marks: ['bold'] }] })];
+    const middle = [
+      b({ content: [{ text: '字'.repeat(1600) + ' word'.repeat(400), marks: ['bold'] }] }),
+    ];
+    const cell = [b({ type: 'table', rows: [[[{ text: '字'.repeat(2100), marks: ['bold'] }]]] })];
+
+    expect(toMarkdown({ blocks: tail })).toMatch(/^<strong>字+<\/strong>\*\*字+\*\*$/);
+    // The piece after that one starts with a space, which no delimiter opens against.
+    expect(toMarkdown({ blocks: middle })).toMatch(
+      /^<strong>字+<\/strong>\*\*字+( word)+\*\*<strong>( word)+<\/strong>$/,
+    );
+    expect(toMarkdown({ blocks: cell })).toContain('</strong>**字');
+
+    for (const blocks of [tail, middle]) {
+      expect(throughMarkdown(blocks)[0]?.content).toEqual(start(blocks)[0]?.content);
+    }
+
+    expect(throughMarkdown(cell)[0]?.rows).toEqual(start(cell)[0]?.rows);
+
+    for (const marks of MARK_SETS) {
+      const text = `${'a*_`~'.repeat(700)} w_ *x ${'字'.repeat(1700)}\`${' y'.repeat(900)}`;
+      const blocks = [b({ type: 'heading2', content: [...t('x'), { text, marks }, ...t('1')] })];
+
+      expect(throughMarkdown(blocks)[0]?.content, `marks ${marks.join('+')}`).toEqual(
+        start(blocks)[0]?.content,
+      );
     }
   });
 
@@ -1032,9 +1070,7 @@ describe('audit 3', () => {
     for (let phase = 0; phase < 12; phase += 1) {
       const text = 'x'.repeat(phase) + cluster.repeat(Math.ceil(4000 / cluster.length));
       const blocks = [b({ content: [{ text, marks: ['bold'] }] })];
-      const pieces = toMarkdown({ blocks })
-        .replace(/^<strong>|<\/strong>$/g, '')
-        .split('</strong><strong>');
+      const pieces = boldPieces(toMarkdown({ blocks }));
       const allowed = boundaries(text);
       let at = 0;
 
@@ -2286,7 +2322,8 @@ describe('audit 20', () => {
     ];
     const markdown = toMarkdown({ blocks });
     expect(markdown.startsWith('p **aaa**<strong> xxx')).toBe(true);
-    expect(markdown.endsWith('xxx</strong>')).toBe(true);
+    expect(markdown).toMatch(/x<\/strong>\*\*x+\*\*$/);
+    expect(throughMarkdown(blocks)[0]?.content).toEqual(start(blocks)[0]?.content);
   });
 
   // The reader, on typed or foreign text.

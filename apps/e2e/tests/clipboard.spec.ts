@@ -1652,8 +1652,15 @@ test.describe('11 · clipboard', () => {
   }) => {
     // 29 Nov, HTML-2 and HTML-3: the checklist was bullets with a remote
     // picture under each and the checked one struck through, and the cells
-    // beside and below a merged one stood under the wrong columns.
+    // beside and below a merged one stood under the wrong columns. A
+    // checklist in a table cell is the cell's text, and its boxes were handed
+    // on as pictures after the table, and loaded.
     const requests: string[] = [];
+    const cellItem = (checked: boolean, text: string): string =>
+      `<li dir="ltr" role="checkbox" aria-checked="${checked}" style="list-style-type:none;">` +
+      `<img src="https://lh7-rt.googleusercontent.com/docsz/cell-${checked ? 'checked' : 'unchecked'}" width="17.6px" height="17.6px" ` +
+      `alt="${checked ? 'checked' : 'unchecked'}" aria-roledescription="checkbox" style="margin-right:3px;" />` +
+      `<p dir="ltr" role="presentation" style="display:inline"><span style="white-space:pre-wrap;">${text}</span></p></li>`;
 
     page.on('request', (request) => {
       if (request.url().includes('googleusercontent')) {
@@ -1676,13 +1683,19 @@ test.describe('11 · clipboard', () => {
         '</ul></b>' +
         '<table><thead><tr><th rowspan="2">Region</th><th colspan="2">Sales</th></tr><tr><th>Q1</th><th>Q2</th></tr></thead>' +
         '<tbody><tr><td rowspan="2">North</td><td>10</td><td>20</td></tr><tr><td>30</td><td>40</td></tr>' +
-        '<tr><td>South</td><td colspan="2">n/a</td></tr></tbody></table>',
+        '<tr><td>South</td><td colspan="2">n/a</td></tr></tbody></table>' +
+        '<div dir="ltr"><table><tbody><tr><td><p><span>Task</span></p></td>' +
+        `<td><ul>${cellItem(true, 'in a cell')}${cellItem(false, 'second')}</ul></td>` +
+        '</tr></tbody></table></div>',
       text: 'PLAIN',
     });
     await editor.placeCaret('p1', 0);
     await page.keyboard.press(`${MOD}+v`);
 
     const blocks = (await editor.doc()).blocks;
+    const cells = (block: (typeof blocks)[number] | undefined): string[][] | undefined =>
+      block?.rows?.map((row) => row.map((cell) => cell.map((run) => run.text).join('')));
+    const tables = blocks.filter((block) => block.type === 'table');
 
     expect(
       blocks.filter((block) => block.type !== 'table').map(({ id: _id, ...rest }) => rest),
@@ -1690,18 +1703,18 @@ test.describe('11 · clipboard', () => {
       { type: 'todo', depth: 0, checked: true, content: [{ text: 'Buy milk' }] },
       { type: 'todo', depth: 0, checked: false, content: [{ text: 'Call Sam' }] },
     ]);
-    expect(
-      blocks
-        .find((block) => block.type === 'table')
-        ?.rows?.map((row) => row.map((cell) => cell.map((run) => run.text).join(''))),
-    ).toEqual([
+    expect(cells(tables[0])).toEqual([
       ['Region', 'Sales', ''],
       ['', 'Q1', 'Q2'],
       ['North', '10', '20'],
       ['', '30', '40'],
       ['South', 'n/a', ''],
     ]);
-    // The boxes' pictures were never drawn, so never asked for.
+    expect(cells(tables[1])).toEqual([['Task', 'in a cell\nsecond']]);
+    expect(tables).toHaveLength(2);
+    // No box is a picture, in the list or in the cell: none is a block, and
+    // none was drawn, so none was asked for.
+    expect(blocks.filter((block) => block.type === 'image')).toEqual([]);
     expect(requests).toEqual([]);
   });
 

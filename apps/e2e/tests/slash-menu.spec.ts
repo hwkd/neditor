@@ -1,3 +1,4 @@
+import { devices } from '@playwright/test';
 import type { Locator } from '@playwright/test';
 import { EditorPage, expect, test } from '../helpers/test.ts';
 
@@ -944,6 +945,159 @@ test.describe('05 · slash menu', () => {
     expect(await menu.evaluate((element) => (element as HTMLElement).style.maxHeight)).toBe('');
     await beside({ width: 1100, height: 600 }, 'with room');
     await page.keyboard.press('Escape');
+  });
+
+  /**
+   * UI-1's two literal cases. In a short window the menu is cut to the room
+   * beside its caret, every scroll of the page changes that room, and each
+   * re-placement brought the highlighted option back into view: a list the
+   * reader had scrolled away from the highlight by hand jumped back to it
+   * with the next movement of the page.
+   */
+  const openCutMenu = async (editor: EditorPage): Promise<Locator> => {
+    await editor.load({ doc: 'long' });
+    await editor.page.evaluate(() => {
+      const ed = window.__e2e.editor;
+      ed.element.querySelectorAll('.neditor-block')[30]!.scrollIntoView({ block: 'center' });
+      ed.focus('p30', 0);
+    });
+    await editor.type(' /');
+    const menu = editor.portal('slash-menu');
+    await expect(menu).toBeVisible();
+    expect(await menu.evaluate((element) => (element as HTMLElement).style.maxHeight)).not.toBe('');
+    return menu.locator('[role=listbox]');
+  };
+  /** The list's scroll offset once it has stopped moving. */
+  const restingAt = async (list: Locator): Promise<number> => {
+    let last = -1;
+    await expect
+      .poll(
+        async () => {
+          const now = await list.evaluate((element) => element.scrollTop);
+          const still = now === last;
+          last = now;
+          return still;
+        },
+        { intervals: [100] },
+      )
+      .toBe(true);
+    return last;
+  };
+
+  test('SL13 a cut list wheeled away from the highlighted option stays there when the page scrolls', async ({
+    editor,
+    page,
+  }) => {
+    await page.setViewportSize({ width: 550, height: 400 });
+    const list = await openCutMenu(editor);
+
+    for (let press = 0; press < 8; press += 1) {
+      await editor.press('ArrowDown');
+    }
+
+    await expect(options(editor).nth(8)).toHaveAttribute('aria-selected', 'true');
+    expect(await restingAt(list)).toBeGreaterThan(0);
+
+    // The wheel, with the pointer on the list's own padding: over an option
+    // it would move the highlight there. Never more than is left to scroll,
+    // since a wheel on a list already at its top is the page's.
+    const box = (await list.boundingBox())!;
+    await page.mouse.move(box.x + 2, box.y + box.height / 2);
+
+    for (let turn = 0; turn < 6; turn += 1) {
+      const left = await restingAt(list);
+
+      if (left === 0) {
+        break;
+      }
+
+      await page.mouse.wheel(0, -left);
+      await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBeLessThan(left);
+    }
+
+    expect(await restingAt(list)).toBe(0);
+    await expect(options(editor).nth(8)).toHaveAttribute('aria-selected', 'true');
+
+    // The page, by the wheel, with the pointer off the menu.
+    await page.mouse.move(540, 8);
+    const pageAt = await page.evaluate(() => window.scrollY);
+    await expect(async () => {
+      await page.mouse.wheel(0, 12);
+      await expect
+        .poll(() => page.evaluate(() => window.scrollY), { timeout: 1_000 })
+        .not.toBe(pageAt);
+    }).toPass();
+    await editor.settleScroll();
+
+    await expect(editor.portal('slash-menu')).toBeVisible();
+    expect(await restingAt(list), 'the list is where the wheel left it').toBe(0);
+    await expect(options(editor).nth(8)).toHaveAttribute('aria-selected', 'true');
+
+    // The keyboard still brings its option into view from there.
+    await editor.press('ArrowDown');
+    const menu = (await editor.portal('slash-menu').boundingBox())!;
+    const option = (await active(editor).boundingBox())!;
+    expect(option.y).toBeGreaterThanOrEqual(menu.y - 1);
+    expect(option.y + option.height).toBeLessThanOrEqual(menu.y + menu.height + 1);
+    await page.keyboard.press('Escape');
+  });
+
+  test('SL14 a cut list a finger dragged to its end stays there when one more swipe moves the page', async ({
+    browser,
+    browserName,
+    baseURL,
+  }) => {
+    test.skip(browserName !== 'chromium', 'a real touch drag is dispatched through CDP');
+    const context = await browser.newContext({
+      ...devices['Pixel 7'],
+      viewport: { width: 412, height: 380 },
+      baseURL,
+    });
+
+    try {
+      const page = await context.newPage();
+      const editor = new EditorPage(page);
+      const list = await openCutMenu(editor);
+      const cdp = await context.newCDPSession(page);
+      const box = (await list.boundingBox())!;
+      const finger = {
+        x: Math.round(box.x + box.width / 2),
+        y: Math.round(box.y + box.height / 2),
+      };
+      const fromEnd = (): Promise<number> =>
+        list.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop);
+
+      await cdp.send('Input.synthesizeScrollGesture', {
+        ...finger,
+        yDistance: -900,
+        gestureSourceType: 'touch',
+        speed: 1200,
+      });
+      expect(await restingAt(list)).toBeGreaterThan(0);
+      expect(await fromEnd()).toBeLessThanOrEqual(1);
+      await expect(options(editor).first()).toHaveAttribute('aria-selected', 'true');
+
+      // The list is at its end, so the page takes the next swipe.
+      const pageAt = await page.evaluate(() => window.scrollY);
+      await cdp.send('Input.synthesizeScrollGesture', {
+        ...finger,
+        yDistance: -14,
+        gestureSourceType: 'touch',
+        speed: 200,
+      });
+      await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(pageAt);
+      await editor.settleScroll();
+
+      await expect(editor.portal('slash-menu')).toBeVisible();
+      expect(await restingAt(list)).toBeGreaterThan(0);
+      expect(await fromEnd(), 'the list is still at its end').toBeLessThanOrEqual(1);
+      const menu = (await editor.portal('slash-menu').boundingBox())!;
+      const last = (await options(editor).last().boundingBox())!;
+      expect(last.y + last.height).toBeLessThanOrEqual(menu.y + menu.height + 1);
+      expect(last.y).toBeGreaterThanOrEqual(menu.y - 1);
+    } finally {
+      await context.close();
+    }
   });
 
   // BL P3-1, the finding's literal input: " /quo" then Shift+Enter made the

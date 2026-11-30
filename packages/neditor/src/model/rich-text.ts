@@ -322,14 +322,19 @@ export function richInsert(
 
 export function richDelete(content: readonly TextRun[], start: number, end: number): RichText {
   const total = richLength(content);
-  // Ordered first: richSlice clamps rather than rejects, so a reversed range
-  // makes the two slices overlap and this concatenation *duplicates* the text
-  // in between instead of deleting anything. Reachable from the editor when the
-  // caret moves left while the slash menu is still open.
-  const from = Math.max(0, Math.min(start, end));
-  const to = Math.min(total, Math.max(start, end));
+  // Read as every op reads an offset, then ordered: richSlice clamps rather
+  // than rejects, so a reversed range makes the two slices overlap and this
+  // concatenation *duplicates* the text in between instead of deleting
+  // anything. Reachable from the editor when the caret moves left while the
+  // slash menu is still open. Ordered before they were read, one offset that
+  // was no number made both ends NaN and nothing was deleted.
+  const first = clampOffset(start, total);
+  const second = clampOffset(end, total);
 
-  return richConcat(richSlice(content, 0, from), richSlice(content, to, total));
+  return richConcat(
+    richSlice(content, 0, Math.min(first, second)),
+    richSlice(content, Math.max(first, second), total),
+  );
 }
 
 /* -------------------------------------------------------------------------- */
@@ -500,5 +505,9 @@ export function richMarksAt(content: readonly TextRun[], offset: number): Mark[]
 }
 
 export function richLinkAt(content: readonly TextRun[], offset: number): string | null {
-  return richActiveLink(content, offset, offset + 1);
+  // Read before the sum: an offset that is no number is 0, and one more than
+  // NaN is NaN, an empty range that has no link.
+  const at = clampOffset(offset, richLength(content));
+
+  return richActiveLink(content, at, at + 1);
 }

@@ -1026,8 +1026,10 @@ export class Renderer {
       // the clipboard reader (`pushViewBlock`) took the default for every
       // callout. A view is rebuilt when its block changes type (`viewKey`),
       // so only a callout's root ever carries it.
-      if (root.dataset.icon !== icon) {
-        root.dataset.icon = icon;
+      // Under a name of its own: an icon font's stock rule for
+      // `[data-icon]` would draw the icon a second time.
+      if (root.dataset.calloutIcon !== icon) {
+        root.dataset.calloutIcon = icon;
       }
     }
 

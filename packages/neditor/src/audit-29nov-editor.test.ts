@@ -1134,3 +1134,199 @@ describe('V4E-P3b: Backspace at a separator text was typed in front of deletes t
     expect(contentOf(fresh, 'g')).toEqual([{ text: 'ab' }]);
   });
 });
+
+/**
+ * Runs `step` with its `selectionchange` queued, as every browser queues it:
+ * one event, after the step, for the selection the step left. happy-dom
+ * fires one inside each selection write instead, for a selection half made,
+ * which ends armed marks no browser ends.
+ */
+function queued(step: () => void): void {
+  const hold = (event: Event): void => event.stopImmediatePropagation();
+
+  window.addEventListener('selectionchange', hold, true);
+
+  try {
+    step();
+  } finally {
+    window.removeEventListener('selectionchange', hold, true);
+  }
+
+  document.dispatchEvent(new Event('selectionchange'));
+}
+
+describe('armed marks are never written into a block that became literal text', () => {
+  const bold = (): Block[] => [block({ id: 'p', content: [{ text: 'bold', marks: ['bold'] }] })];
+
+  for (const literal of ['code', 'math'] as const) {
+    test(`bold text, Shift+Enter, setBlockType to ${literal}, letters: plain`, () => {
+      const editor = mount(bold());
+
+      editor.focus('p', 4);
+      keydown(hostOf(editor, 'p'), 'Enter', { shiftKey: true });
+      queued(() => editor.setBlockType('p', literal));
+      // Nothing is armed in literal text, for a host's Bold button to light.
+      expect(editor.getSelectionState()?.marks).toEqual([]);
+      type(editor, 'p', 'xy');
+
+      expect(editor.getDocument().blocks[0]).toMatchObject({
+        type: literal,
+        content: [{ text: 'bold\nxy' }],
+      });
+    });
+  }
+
+  test('Mod+B, then setBlockType to code, a letter: plain', () => {
+    const editor = mount([block({ id: 'p', content: text('ab') })]);
+
+    editor.focus('p', 2);
+    editor.toggleMark('bold');
+    queued(() => editor.setBlockType('p', 'code'));
+    type(editor, 'p', 'x');
+    expect(contentOf(editor, 'p')).toEqual([{ text: 'abx' }]);
+  });
+
+  test('Mod+B, Shift+Enter, a peer’s setDocument that makes the block code, a letter: plain', () => {
+    const editor = mount([block({ id: 'p', content: text('ab') })]);
+
+    editor.focus('p', 2);
+    editor.toggleMark('bold');
+    keydown(hostOf(editor, 'p'), 'Enter', { shiftKey: true });
+    // The text is the same, so the armed marks outlive the update.
+    queued(() =>
+      editor.setDocument({
+        blocks: editor.getDocument().blocks.map((peer) => ({ ...peer, type: 'code' as const })),
+      }),
+    );
+    type(editor, 'p', 'x');
+    expect(contentOf(editor, 'p')).toEqual([{ text: 'ab\nx' }]);
+  });
+
+  test('a word composed after Mod+B in a block made code while it was composed: plain', () => {
+    const editor = mount([block({ id: 'p', content: text('ab') })]);
+
+    editor.focus('p', 2);
+    editor.toggleMark('bold');
+    hostOf(editor, 'p').dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    editor.setBlockType('p', 'code');
+
+    const host = hostOf(editor, 'p');
+    const composed = document.createTextNode('か');
+
+    host.insertBefore(composed, host.lastChild?.nodeName === 'BR' ? host.lastChild : null);
+    getSelection()!.collapse(composed, 1);
+    host.dispatchEvent(new CompositionEvent('compositionend', { data: 'か', bubbles: true }));
+    expect(contentOf(editor, 'p')).toEqual([{ text: 'abか' }]);
+  });
+
+  test('in a paragraph they still apply: a heading made from it keeps them', () => {
+    const editor = mount([block({ id: 'p', content: text('ab') })]);
+
+    editor.focus('p', 2);
+    editor.toggleMark('bold');
+    queued(() => editor.setBlockType('p', 'heading1'));
+    type(editor, 'p', 'x');
+    expect(contentOf(editor, 'p')).toEqual([{ text: 'ab' }, { text: 'x', marks: ['bold'] }]);
+  });
+});
+
+describe('a lock ends armed marks, in every engine', () => {
+  const lockAndUnlock = (editor: NEditor): void => {
+    // Chromium and Firefox keep the caret where it was through a lock.
+    queued(() => {
+      editor.setEditable(false);
+      editor.setEditable(true);
+    });
+  };
+
+  test('Mod+B, lock, unlock, a letter: the browser’s own letter, not the armed one', () => {
+    const editor = mount([block({ id: 'p', content: text('ab') })]);
+
+    editor.focus('p', 2);
+    editor.toggleMark('bold');
+    lockAndUnlock(editor);
+    expect(editor.getSelectionState()?.marks).toEqual([]);
+    expect(beforeInput(hostOf(editor, 'p'), 'insertText', 'x').defaultPrevented).toBe(false);
+  });
+
+  test('Mod+B, Shift+Enter, lock, unlock, a letter: the same', () => {
+    const editor = mount([block({ id: 'p', content: text('ab') })]);
+
+    editor.focus('p', 2);
+    editor.toggleMark('bold');
+    keydown(hostOf(editor, 'p'), 'Enter', { shiftKey: true });
+    lockAndUnlock(editor);
+    expect(editor.getSelectionState()?.marks).toEqual([]);
+    expect(beforeInput(hostOf(editor, 'p'), 'insertText', 'x').defaultPrevented).toBe(false);
+  });
+
+  test('a setEditable that switches nothing ends nothing', () => {
+    const editor = mount([block({ id: 'p', content: text('ab') })]);
+
+    editor.focus('p', 2);
+    editor.toggleMark('bold');
+    editor.setEditable(true);
+    expect(beforeInput(hostOf(editor, 'p'), 'insertText', 'x').defaultPrevented).toBe(true);
+    expect(contentOf(editor, 'p')).toEqual([{ text: 'ab' }, { text: 'x', marks: ['bold'] }]);
+  });
+});
+
+describe('a Delete or Backspace keydown is not remembered past the focus it was pressed in', () => {
+  // Firefox's target for a plain Delete before a formula that starts its
+  // block reaches one character past it: the key's own takes the formula
+  // alone, and the same target with no key (an IME) is the browser's.
+  function keylessDelete(editor: NEditor): InputEvent {
+    const host = hostOf(editor, 'g');
+    const after = [...host.childNodes].find((node) => node.nodeType === 3)!;
+    const reach = document.createRange();
+
+    reach.setStart(host, 0);
+    reach.setEnd(after, 1);
+
+    const event = new InputEvent('beforeinput', {
+      inputType: 'deleteContentForward',
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(event, 'getTargetRanges', { value: () => [reach] });
+    host.dispatchEvent(event);
+    return event;
+  }
+
+  test('a key released in a field of the page, focus having moved there while it was held', () => {
+    const editor = mount([block({ id: 'g', content: [m('c'), { text: 'yz' }] })]);
+    const field = document.createElement('input');
+
+    document.body.append(field);
+    editor.focus('g', 0);
+    // Taken by nobody: no `beforeinput` spends it.
+    keydown(hostOf(editor, 'g'), 'Delete');
+    field.focus();
+    field.dispatchEvent(new KeyboardEvent('keyup', { key: 'Delete', bubbles: true }));
+
+    editor.focus('g', 0);
+    expect(keylessDelete(editor).defaultPrevented).toBe(false);
+    expect(contentOf(editor, 'g')).toEqual([m('c'), { text: 'yz' }]);
+  });
+
+  test('a key released in another window: the block lost focus and no keyup came', () => {
+    const editor = mount([block({ id: 'g', content: [m('c'), { text: 'yz' }] })]);
+
+    editor.focus('g', 0);
+    keydown(hostOf(editor, 'g'), 'Delete');
+    hostOf(editor, 'g').blur();
+
+    editor.focus('g', 0);
+    expect(keylessDelete(editor).defaultPrevented).toBe(false);
+    expect(contentOf(editor, 'g')).toEqual([m('c'), { text: 'yz' }]);
+  });
+
+  test('pressed and answered with focus where it was, the deletion is the key’s', () => {
+    const editor = mount([block({ id: 'g', content: [m('c'), { text: 'yz' }] })]);
+
+    editor.focus('g', 0);
+    keydown(hostOf(editor, 'g'), 'Delete');
+    expect(keylessDelete(editor).defaultPrevented).toBe(true);
+    expect(contentOf(editor, 'g')).toEqual([{ text: 'yz' }]);
+  });
+});

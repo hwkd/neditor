@@ -458,7 +458,8 @@ the reader's selection, and draws nothing (in Chromium, a field inside the
 editor's own shadow root still does) -- and
 formatting armed at
 the caret (`⌘B` with nothing selected) stays armed while that block keeps its
-id and its text.
+id and its text. Armed formatting ends when the editor is made read-only, and
+it is never applied in a block that has become a code block or an equation.
 
 The editor never guesses where the reader was: block ids decide, and nothing
 else. A block selection keeps the blocks the new document still has under
@@ -662,10 +663,11 @@ and comes back as its Markdown text with no link. Each stretch of a label that
 shares its formatting is written on its own (a bold word in the middle makes
 three), so one that fits beside the URL is still a link. A marked
 run with no space or line break round-trips whatever its length: past about
-2,000 characters it is written as adjacent HTML-tagged pieces of about 1,500,
+2,000 characters it is written as adjacent pieces of about 1,500,
 cut between characters a reader sees as one (never inside a flag, a skin-tone
-emoji or a ZWJ sequence), which the reader merges back into one run
-(`<strong>…</strong><strong>…</strong>`).
+emoji or a ZWJ sequence), which the reader merges back into one run. Each
+piece that ends at such a cut is written in HTML tags, and the last one as any
+run is (`<strong>…</strong><strong>…</strong>**…**`).
 
 A link written inside another link's destination -- `[x](…)` inside a URL,
 which only foreign Markdown can hold, since the writer escapes every `](` in a
@@ -1171,6 +1173,13 @@ editor, toggling a mark (so ⌘B there types bold text after the link), any othe
 edit, undo or redo. A word composed through an IME over the selection, or at that
 caret, gets the same formatting.
 
+The first character typed after a line break (`Shift`+`Enter`, or `Enter` in a
+table cell or a code block) is written by the editor too, with the formatting
+the caret had before the break: left to the browsers, it was plain in Chromium
+and Safari and bold in Firefox. For that character the editor cancels the
+browser's `beforeinput` and no `input` event follows; `change` fires as for any
+other edit. A composition is never taken over.
+
 ## Block types
 
 `paragraph`, `heading1`, `heading2`, `heading3`, `bulleted_list`,
@@ -1191,7 +1200,8 @@ without control characters, so `⚠️` survives
 intact rather than losing its variation selector. That holds for every way an
 icon comes in: `setCalloutIcon`, a stored document, pasted HTML, and pasted
 Markdown, where the label of `> [!NOTE] x` is read as the icon `N`. When
-nothing is left (a control character, whitespace), a stored or pasted callout
+nothing is left (a control character, whitespace, a combining mark with no
+letter under it, half a surrogate pair), a stored or pasted callout
 takes `DEFAULT_CALLOUT_ICON`, and `setCalloutIcon` leaves the current icon and
 records nothing.
 
@@ -1523,10 +1533,13 @@ onto block types; `<b>`, `<i>`, `<u>`, `<s>`, `<code>` and inline
 `font-weight` / `font-style` / `text-decoration` map onto marks, so content from
 Word, Google Docs and other editors keeps both its structure and its formatting.
 An `<li role="checkbox">` is a to-do too, checked when `aria-checked="true"`
-(Google Docs checklists): the item's own checkbox picture -- its leading
-picture, when it is bullet-sized or an `aria-roledescription` names a checkbox --
-is no image block and is never loaded, and a strike-through covering all of a
-checked item's text is dropped.
+(Google Docs checklists): the item's own checkbox picture is no image block
+and is never loaded, wherever the item is read (in a table cell too), and a
+strike-through covering all of a checked item's text is dropped. The checkbox
+picture is the item's leading picture when it is bullet-sized or an
+`aria-roledescription` names a checkbox, whatever its alt text says (an
+application writes that in its reader's language); any other leading picture
+is the item's image.
 Word's list paragraphs (`mso-list:… levelN`) become list items at their level --
 numbered when the marker Word wrote is a number, with or without its full stop
 (`1`, `1.1`, a legal `1.01`, a multilevel `1.1.`), or a letter or a roman
@@ -1803,7 +1816,9 @@ differs by engine: an equation cut down to its picture pastes as the picture's
 text, and an empty text, code or equation block that is the first or last of
 the view's blocks in the copy can be dropped, because a browser writes the
 block a drag ended at the start of the same way, emptied (a divider, table or
-image never is). Three things do not survive even a whole copy: a collapsed
+image never is). Markup that carries the view's class and type but holds
+other content beside the block's own parts is read as ordinary HTML. Three
+things do not survive even a whole copy: a collapsed
 toggle's children are not in the view, an image with no source has no alt text,
 and a numbered list copied from its middle renumbers from 1.
 

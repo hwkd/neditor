@@ -166,13 +166,16 @@ export class SlashMenu {
     this.#anchor = anchor;
 
     // In a short window the menu is cut to the room beside the caret, and
-    // that room changes as the caret moves: a list that got shorter left the
-    // highlighted option under the cut. Only then, so a list the reader has
-    // scrolled by hand is not pulled back by every scroll of the page.
+    // that room changes with every scroll of the page: a list that got
+    // shorter left the highlighted option under the cut. The option is
+    // brought back only where it was in view before this placement. A list
+    // the reader has scrolled away from it, by wheel or finger, stays where
+    // they put it; the keyboard brings its option into view when it moves.
     const shown = this.#list.clientHeight;
+    const inView = this.#activeInView();
     positionPortal(this.#element, anchor, { prefer: 'below', shrinks: true });
 
-    if (this.#list.clientHeight !== shown) {
+    if (inView && this.#list.clientHeight !== shown) {
       this.#scrollActiveIntoView();
     }
   }
@@ -385,5 +388,19 @@ export class SlashMenu {
     } else if (itemBottom > viewBottom) {
       this.#list.scrollTop = itemBottom - this.#list.clientHeight;
     }
+  }
+
+  /** Whether the whole active item is inside what the list shows. */
+  #activeInView(): boolean {
+    const active = this.#list.querySelector<HTMLElement>('[data-active="true"]');
+
+    if (!active) {
+      return false;
+    }
+
+    const viewTop = this.#list.scrollTop;
+    const viewBottom = viewTop + this.#list.clientHeight;
+
+    return active.offsetTop >= viewTop && active.offsetTop + active.offsetHeight <= viewBottom;
   }
 }

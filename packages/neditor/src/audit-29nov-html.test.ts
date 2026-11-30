@@ -460,6 +460,26 @@ describe('HTML-3: a pasted table with merged cells keeps each value in its colum
     expect(blocks.every((block) => block.type === 'image')).toBe(true);
   });
 
+  test('a colspan past the 1,000 HTML allows is 1,000: the cell after it stands where a browser draws it', () => {
+    expect(
+      shapes(
+        read(
+          '<table><tr><td colspan="2000">a</td><td>b</td></tr>' +
+            '<tr><td colspan="1000">c</td><td>d</td></tr></table>',
+        ),
+      ),
+    ).toEqual([
+      {
+        type: 'table',
+        depth: 0,
+        rows: [
+          ['a', 'b'],
+          ['c', 'd'],
+        ],
+      },
+    ]);
+  });
+
   test('more rows than a table holds, each spanning far: read in linear time', () => {
     const table = (count: number): string =>
       `<table>${'<tr><td colspan="1000000000" rowspan="1000000000">a</td><td>b</td></tr>'.repeat(count)}</table>`;
@@ -541,6 +561,137 @@ describe('HTML-2: an ARIA checkbox list item is a to-do', () => {
     expect(lines(read('<ul><li aria-checked="true">plain</li></ul>'))).toEqual([
       'bulleted_list@0:"plain"',
     ]);
+  });
+
+  /** A checkbox item as Google Docs writes one, its box a picture described as a checkbox. */
+  const docsItem = (checked: boolean, text: string): string =>
+    `<li dir="ltr" role="checkbox" aria-checked="${checked}" style="list-style-type:none;">` +
+    `<img src="https://e.test/box-${checked ? 'checked' : 'unchecked'}.png" width="17.6px" height="17.6px" ` +
+    `alt="${checked ? 'checked' : 'unchecked'}" aria-roledescription="checkbox" style="margin-right:3px;" />` +
+    `<p dir="ltr" role="presentation" style="display:inline"><span style="white-space:pre-wrap;">${text}</span></p></li>`;
+
+  test("a checklist in a table cell: the cell's text, and no picture handed on after the table", () => {
+    expect(
+      shapes(
+        read(
+          '<b id="docs-internal-guid-9"><div dir="ltr"><table><tbody><tr><td><p><span>Task</span></p></td>' +
+            `<td><ul>${docsItem(true, 'in a cell')}${docsItem(false, 'second')}</ul></td>` +
+            '</tr></tbody></table></div></b>',
+        ),
+      ),
+    ).toEqual([{ type: 'table', depth: 0, rows: [['Task', 'in a cell\nsecond']] }]);
+  });
+
+  test("the box is no picture wherever its item is read: a figure's caption, a table's, past the nesting bound", () => {
+    const list = `<ul>${docsItem(true, 'done')}</ul>`;
+    const images = (html: string): Block[] => read(html).filter((block) => block.type === 'image');
+
+    expect(
+      images(
+        `<figure><img src="https://a.test/shot.png" alt="shot"><figcaption>${list}</figcaption></figure>`,
+      ).map((block) => block.src),
+    ).toEqual(['https://a.test/shot.png']);
+    expect(images(`<table><caption>${list}</caption><tr><td>x</td></tr></table>`)).toEqual([]);
+    // Deeper than lists are walked, the rest is one block and its pictures.
+    expect(images(`${'<ul><li>'.repeat(200)}${list}${'</li></ul>'.repeat(200)}`)).toEqual([]);
+  });
+
+  test('which picture is the box: a bullet-sized one, or one described as a checkbox', () => {
+    const item = (image: string): string[] =>
+      lines(read(`<ul><li role="checkbox" aria-checked="false">${image} party</li></ul>`));
+    const box = ['todo[ ]@0:"party"'];
+    const content = ['todo[ ]@0:"party"', 'image@1:""'];
+
+    // Bullet-sized, whatever its alt text says and in whatever language.
+    expect(item('<img src="https://a.test/b.png" width="16" height="16">')).toEqual(box);
+    expect(
+      item('<img src="https://a.test/b.png" style="width:16px;height:16px" alt="unchecked">'),
+    ).toEqual(box);
+    expect(
+      item(
+        '<img src="https://a.test/b.png" width="17.6px" height="17.6px" alt="aktiviert" aria-roledescription="Kästchen aktiviert">',
+      ),
+    ).toEqual(box);
+    // Described as a checkbox, whatever its size.
+    expect(item('<img src="https://a.test/b.png" aria-roledescription="checkbox">')).toEqual(box);
+    expect(
+      item(
+        '<img src="https://a.test/b.png" width="600" height="400" aria-roledescription="Unchecked Checkbox">',
+      ),
+    ).toEqual(box);
+    // A leading photo is the item's picture: neither the size nor the name.
+    expect(item('<img src="https://a.test/shot.png" width="640" height="480" alt="shot">')).toEqual(
+      content,
+    );
+    expect(item('<img src="https://a.test/shot.png">')).toEqual(content);
+    expect(
+      item(
+        '<img src="https://a.test/shot.png" width="640" height="480" aria-roledescription="slide">',
+      ),
+    ).toEqual(content);
+  });
+
+  test('only the leading picture of the item itself: not one after text, in a nested list or item, or outside an item', () => {
+    const small = '<img src="https://a.test/b.png" width="16" height="16">';
+
+    expect(lines(read(`<ul><li role="checkbox">text ${small}</li></ul>`))).toEqual([
+      'todo[ ]@0:"text"',
+      'image@1:""',
+    ]);
+    expect(
+      lines(read(`<ul><li role="checkbox"><ul><li>${small} inner</li></ul></li></ul>`)),
+    ).toEqual(['todo[ ]@0:""', 'bulleted_list@1:"inner"', 'image@2:""']);
+    expect(lines(read(`<div role="checkbox">${small} loose</div>`))).toEqual([
+      'image@0:""',
+      'paragraph@0:"loose"',
+    ]);
+  });
+
+  test("a list this writer wrote is read by its own marks: an item's role decides nothing there", () => {
+    const own = blocksToHtml(document, [
+      { id: 'a', type: 'bulleted_list', depth: 0, content: [{ text: 'bullet' }] },
+    ]);
+
+    expect(own).toContain('<li');
+    expect(lines(read(own.replace('<li', '<li role="checkbox" aria-checked="true"')))).toEqual([
+      'bulleted_list@0:"bullet"',
+    ]);
+    // Nor is a small picture it starts with a box there.
+    expect(
+      lines(
+        read(
+          own
+            .replace('<li', '<li role="checkbox"')
+            .replace('bullet', '<img src="https://a.test/b.png" width="16" height="16">bullet'),
+        ),
+      ),
+    ).toEqual(['bulleted_list@0:"bullet"', 'image@1:""']);
+  });
+
+  test('many boxes, in one cell or one inside the other, are each asked about once', () => {
+    const cell = (count: number): string =>
+      `<table><tr><td><ul>${docsItem(true, 'x').repeat(count)}</ul></td></tr></table>`;
+    const chain = (count: number): string =>
+      `<table><tr><td><li role="checkbox">${'<span><img src="https://a.test/b.png" width="16" height="16">'.repeat(count)}${'</span>'.repeat(count)}</li></td></tr></table>`;
+
+    // Items straight inside items, each with a picture after the one it holds.
+    const items = (count: number): string =>
+      `<table><tr><td>${'<li role="checkbox"><blockquote>'.repeat(count)}${'</blockquote><img src="https://a.test/b.png" width="16" height="16"></li>'.repeat(count)}</td></tr></table>`;
+
+    // The chain is deep enough for a climb from every picture to outweigh the read.
+    for (const [html, size] of [
+      [cell, 200],
+      [chain, 2000],
+      [items, 200],
+    ] as const) {
+      expect(
+        growthOf((count) => {
+          const made = html(count);
+
+          return () => void read(made);
+        }, size),
+      ).toBeLessThan(LINEAR);
+    }
   });
 });
 
@@ -626,6 +777,12 @@ describe('V2H-4: the lone no-break space rule holds wherever a text is finalised
     ];
 
     expect(shapes(read(blocksToHtml(document, blocks)))).toEqual(shapes(blocks));
+  });
+
+  test('beside a picture the space is not all its container holds: it stays the text it is', () => {
+    expect(
+      lines(read('<p>above</p><div><img src="https://a.test/a.png">&nbsp;</div><p>below</p>')),
+    ).toEqual(['paragraph@0:"above"', 'image@0:""', 'paragraph@0:"\u00a0"', 'paragraph@0:"below"']);
   });
 });
 
@@ -1114,9 +1271,22 @@ describe('HTML-4: a copy of the live view reads back as the blocks it draws', ()
     ]);
   });
 
+  test('a paste of nothing but such breaks costs its length once', () => {
+    const breaks = (count: number): string =>
+      `<p>text</p>${'<br class="Apple-interchange-newline">\n'.repeat(count)}`;
+
+    expect(
+      growthOf((count) => {
+        const html = breaks(count);
+
+        return () => void read(html);
+      }, 500),
+    ).toBeLessThan(LINEAR);
+  });
+
   test("nor at the start of a drag up from the page's text below", () => {
     const callout = (text: string): string =>
-      '<div class="neditor-block" data-block-id="co" data-block-type="callout" data-depth="0" data-icon="🔥">' +
+      '<div class="neditor-block" data-block-id="co" data-block-type="callout" data-depth="0" data-callout-icon="🔥">' +
       `<div class="neditor-callout"><div class="neditor-block__content" contenteditable="false">${text}</div></div></div>`;
     const last = viewBlock('data-block-type="bulleted_list" data-depth="0"', 'Last');
 
@@ -1215,7 +1385,10 @@ describe('HTML-4: a copy of the live view reads back as the blocks it draws', ()
       '<div class="neditor-callout"><div class="neditor-block__content">Note</div></div></div>';
 
     expect(read(callout(''))[0]).toMatchObject({ type: 'callout', icon: '💡' });
-    expect(read(callout(' data-icon="🔥"'))[0]).toMatchObject({ type: 'callout', icon: '🔥' });
+    expect(read(callout(' data-callout-icon="🔥"'))[0]).toMatchObject({
+      type: 'callout',
+      icon: '🔥',
+    });
   });
 
   test('the view stamps the icon on the block, so a copy with no icon button carries it', () => {
@@ -1238,7 +1411,7 @@ describe('HTML-4: a copy of the live view reads back as the blocks it draws', ()
     // MODEL-5/6: `normalizeCalloutIcon`, as a stored document and
     // `setCalloutIcon` apply it. The writer's own mark kept the whole value.
     const view = (icon: string): string =>
-      `<div class="neditor-block" data-block-type="callout" data-icon="${icon}">` +
+      `<div class="neditor-block" data-block-type="callout" data-callout-icon="${icon}">` +
       '<div class="neditor-block__content">x</div></div>';
     const written = (icon: string): string =>
       `<blockquote data-neditor-callout="${icon}" style="white-space: pre-wrap;">x</blockquote>`;
@@ -1274,7 +1447,7 @@ describe('HTML-4: a copy of the live view reads back as the blocks it draws', ()
     expect(
       read(
         block(
-          `data-block-type="callout" data-icon="${'🔥<img src=x onerror=alert(1)>'.repeat(999)}"`,
+          `data-block-type="callout" data-callout-icon="${'🔥<img src=x onerror=alert(1)>'.repeat(999)}"`,
         ),
       )[0]?.icon,
     ).toBe('🔥');
@@ -1303,6 +1476,122 @@ describe('HTML-4: a copy of the live view reads back as the blocks it draws', ()
         read(block('data-block-type="quote"', block('data-block-type="todo" data-checked="true"'))),
       ),
     ).toEqual(['todo[x]@0:"x"']);
+  });
+
+  test("a wrapper that carries the view's names around other content is read as the markup it is", () => {
+    const wrapper = (type: string, inner: string): string =>
+      `<div class="neditor-block" data-block-type="${type}">${inner}</div>`;
+    const host = (text: string): string => `<p class="neditor-block__content">${text}</p>`;
+
+    // Content beside the host, which the renderer never draws there.
+    expect(
+      lines(
+        read(
+          wrapper(
+            'paragraph',
+            `${host('shown')}<p>outside the host</p><ul><li>and a list</li></ul>`,
+          ),
+        ),
+      ),
+    ).toEqual([
+      'paragraph@0:"shown"',
+      'paragraph@0:"outside the host"',
+      'bulleted_list@0:"and a list"',
+    ]);
+    expect(lines(read(wrapper('todo', `loose text${host('x')}`)))).toEqual([
+      'paragraph@0:"loose text"',
+      'paragraph@0:"x"',
+    ]);
+    // More than one host, side by side or each in a part of its own.
+    expect(lines(read(wrapper('quote', host('one') + host('two'))))).toEqual([
+      'paragraph@0:"one"',
+      'paragraph@0:"two"',
+    ]);
+    expect(
+      lines(
+        read(
+          wrapper(
+            'callout',
+            `<div class="neditor-callout">${host('one')}</div><div class="neditor-callout">${host('two')}</div>`,
+          ),
+        ),
+      ),
+    ).toEqual(['paragraph@0:"one"', 'paragraph@0:"two"']);
+    // Beside a part between the wrapper and its host.
+    expect(
+      lines(
+        read(wrapper('callout', `<div class="neditor-callout">${host('one')}<h2>two</h2></div>`)),
+      ),
+    ).toEqual(['paragraph@0:"one"', 'heading2@0:"two"']);
+    // Nor is a block's own class one of the parts drawn inside a block.
+    expect(
+      lines(read(wrapper('quote', `${host('one')}<div class="neditor-block">two</div>`))),
+    ).toEqual(['paragraph@0:"one"', 'paragraph@0:"two"']);
+    // A rule, a table and a picture hold nothing else either.
+    expect(lines(read(wrapper('divider', '<p>kept</p>')))).toEqual(['paragraph@0:"kept"']);
+    expect(
+      lines(
+        read(
+          wrapper(
+            'table',
+            '<p>beside</p><div class="neditor-table"><table><tr><td>a</td></tr></table></div>',
+          ),
+        ),
+      ),
+    ).toEqual(['paragraph@0:"beside"', 'table@0:""']);
+    expect(
+      lines(
+        read(
+          wrapper(
+            'image',
+            '<figure class="neditor-image"><img src="https://a.test/a.png"></figure><p>beside</p>',
+          ),
+        ),
+      ),
+    ).toEqual(['image@0:""', 'paragraph@0:"beside"']);
+    // At a copy's edge, one whose first host is empty is not taken out whole.
+    expect(
+      lines(read(`<p>above</p>${wrapper('paragraph', `${host('')}<div>${host('deep')}</div>`)}`)),
+    ).toEqual(['paragraph@0:"above"', 'paragraph@0:""', 'paragraph@0:"deep"']);
+    // An equation's picture beside its host is the renderer's; beside any
+    // other block's it is an equation of its own.
+    expect(
+      lines(
+        read(wrapper('paragraph', `${host('text')}<div data-neditor-math-block="x^2">x^2</div>`)),
+      ),
+    ).toEqual(['paragraph@0:"text"', 'math@0:"x^2"']);
+  });
+
+  test('an element in a line that carries the names and no host does not end the line', () => {
+    expect(
+      lines(read('a <span class="neditor-block" data-block-type="paragraph">b</span> c')),
+    ).toEqual(['paragraph@0:"a b c"']);
+  });
+
+  test('a view image whose own picture is refused is read as the markup it is: a later picture is kept', () => {
+    expect(
+      shapes(
+        read(
+          '<div class="neditor-block" data-block-type="image"><figure class="neditor-image">' +
+            '<img src="javascript:alert(1)"><img src="https://a.test/ok.png" alt="ok">' +
+            '<figcaption class="neditor-block__content">caption</figcaption></figure></div>',
+        ),
+      ).filter((block) => block.type === 'image'),
+    ).toEqual([{ type: 'image', depth: 0, content: [], src: 'https://a.test/ok.png', alt: 'ok' }]);
+  });
+
+  test('a read-only view that starts or ends with a picture not chosen yet keeps that block', () => {
+    const text: Block = { id: 't', type: 'paragraph', depth: 0, content: [{ text: 'text' }] };
+    const image: Block = { id: 'i', type: 'image', depth: 0, content: [], src: '', alt: '' };
+
+    for (const blocks of [
+      [text, image],
+      [image, text],
+    ]) {
+      const editor = mounted(blocks, { editable: false });
+
+      expect(shapes(read(viewHtml(editor)))).toEqual(shapes(blocks));
+    }
   });
 
   test('view blocks nested without end cost their length once', () => {

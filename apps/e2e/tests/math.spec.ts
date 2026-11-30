@@ -1217,3 +1217,46 @@ test.describe('30 · math: Backspace at the separator text was typed in front of
     });
   }
 });
+
+/*
+ * The README's Math limit, in a shadow root: between a line break and an
+ * inline formula directly after it Chromium and Safari hold no caret. The
+ * editor writes the letters typed straight after the break itself, so they
+ * land after it -- except in Chromium inside a shadow root, where the caret
+ * reads as in front of the break: the letters land there, and Backspace
+ * behind the break takes the character before it. The Chromium branch pins
+ * that known limit as the README states it. Failing there means the limit is
+ * gone: update the README's sentence, then this test.
+ */
+test.describe('30 · math: a line break directly before a formula, in a shadow root', () => {
+  const f = (tex: string) => ({ text: ATOM, math: tex });
+
+  test('letters typed straight after Shift+Enter, and Backspace behind the break', async ({
+    editor,
+    browserName,
+  }) => {
+    const limit = browserName === 'chromium';
+    const load = (content: Block['content']) =>
+      editor.setDocument({ blocks: [{ id: 'g', type: 'paragraph', depth: 0, content }] });
+    const content = async () => (await editor.blockData('g'))?.content;
+
+    await editor.load({ doc: 'paragraphs', mount: 'shadow' });
+    await load([{ text: 'Ends with ' }, f('y')]);
+    await editor.placeCaret('g', 10);
+    await editor.press('Shift+Enter');
+    await editor.type('ZQ');
+    expect(await content(), 'letters').toEqual([
+      { text: limit ? 'Ends with ZQ\n' : 'Ends with \nZQ' },
+      f('y'),
+    ]);
+
+    await load([{ text: 'plain\n' }, f('y'), { text: 'zz' }]);
+    await editor.placeCaret('g', 6);
+    await editor.press('Backspace');
+    expect(await content(), 'Backspace').toEqual([
+      { text: limit ? 'plai\n' : 'plain' },
+      f('y'),
+      { text: 'zz' },
+    ]);
+  });
+});

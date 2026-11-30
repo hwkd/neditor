@@ -141,7 +141,7 @@ that changes what you store or what other applications receive is listed first.
   (so `setDocument` and `createEditor({ doc })`), pasted HTML and pasted
   Markdown keep the first grapheme of the icon's first line, taken after any
   leading whitespace and invisible characters (a direction mark, a word joiner,
-  a byte-order mark) and without control characters, as `setCalloutIcon` did; the default icon where nothing is left.
+  a byte-order mark) and without control characters, as `setCalloutIcon` did; the default icon where nothing is left (a combining mark with no letter under it and half a surrogate pair are nothing).
   A stored or pasted multi-character icon is now its first character: GitHub's
   `> [!NOTE]` pastes as a callout with the icon `N`. Before, only
   `setCalloutIcon` cut it.
@@ -180,6 +180,7 @@ that changes what you store or what other applications receive is listed first.
 
 - **A second editor on one element throws.** `new NEditor(element)` on an element another live editor is mounted on now throws `An editor is already mounted on this element: destroy it first.`; before, both drew into the same root.
 - **Exported operations hold to what their types allow.** `richSetLink` with an `href` that the rule for a destination read out of content refuses (`example.com`, `javascript:…`, `''`) changes nothing, where it cleared the link already on the range; pass `sanitizeUrl`'s answer for typed input, as `editor.setLink` does. `tableDeleteRow` and `tableDeleteColumn` with an index that names nothing change nothing, where one emptied a one-row table. `tableInsertRow` and `tableInsertColumn` at the cap, and `createTableRows` past it, stay within it. An offset that is `NaN` or missing is read as 0 in every `rich*` operation, a fractional one is truncated, and `richSetMark`, `richToggleMark` and `richSetLink` over an empty or reversed range change nothing. `createBlock(type, content)` builds the block as its type holds it: no content for a divider or a table, plain text for `code` and `math`, `\r\n` as `\n`, control characters dropped.
+- **The first character typed after a line break is written by the editor**, not the browser (`Shift`+`Enter`, or `Enter` in a table cell or a code block). It has the formatting the caret had before the break in every browser. A page listening on the editor's root sees that character's `beforeinput` cancelled and no `input` event for it; `change` fires as before, and a composition is never taken over.
 - **Code blocks are literal, like equations.** The selection toolbar is not
   offered in one, `toggleMark` and `openLinkEditor` do nothing there and
   `setLink` returns `false`: marks and links in a code block were dropped
@@ -270,7 +271,7 @@ that changes what you store or what other applications receive is listed first.
 - Popover field placeholders (link, image URL, alt text, icon, equation) use `--neditor-placeholder` instead of the browser's default grey, which was 2.35:1 in WebKit and 3.11:1 in Firefox on the light popover and 3.33:1 in Chromium on the dark one.
 - A read-only to-do's checkbox is a tab stop (`tabindex="0"`), as the README said; in an editable view it stays `-1`.
 - Format-toolbar tooltips write shortcuts in the platform's convention: `Strikethrough (⇧⌘X)` and `Inline equation (⇧⌘E)` on Apple platforms (they read `⌘ShiftX`), `Ctrl+Shift+X` elsewhere.
-- A marked run of any length with no space or line break round-trips through Markdown: past about 2,000 characters it is written as adjacent HTML-tagged pieces (`<strong>…</strong><strong>…</strong>`), where its mark was lost.
+- A marked run of any length with no space or line break round-trips through Markdown: past about 2,000 characters it is written as adjacent pieces, each one that ends at a cut in HTML tags (`<strong>…</strong><strong>…</strong>**…**`), where its mark was lost.
 - A character typed straight after an input rule fired -- the `***` of typed `***bold italic***`, a code or formula span typed inside emphasis, `Mod+B` then `/` -- now runs the input rules, so it matches the same text pasted.
 - `Backspace` over a reader's block selection in a read-only view, aimed at the editor, is cancelled, so WebKit does not go back in history.
 - Letters typed straight after `Shift`+`Enter` (or `Enter` in a table cell) directly before an inline formula land after the break, except in Chromium inside a shadow root (a caret brought back there later still types in front of it in Chromium and Safari: see the README's Math limit).
@@ -279,6 +280,7 @@ that changes what you store or what other applications receive is listed first.
 - `Delete` at the end of a line before an inline formula deletes the line break alone; it took the formula too.
 - `Backspace` after text typed behind a formula that ends a block deletes that text on the first press.
 - A line break typed over a selected line break is no edit: no `change`, no undo step.
+- Formatting armed at the caret (`Cmd`/`Ctrl`+`B` with nothing selected, or carried over a line break) is not written into a block that has since become a code block or an equation, and ends when the editor is made read-only (after an unlock the next letter was bold in Chromium and Firefox and plain in Safari).
 - Formatting continues across `Shift`+`Enter` in every browser (the letter after the break has the marks the caret had before it), and marks that were only armed never leave a formatted line break behind.
 - Firefox: `Delete` at a line start in front of formatted text deletes the character (it did nothing); and no `change` event fires for an input that changed nothing.
 - Redo after a formula is taken back by a digit (`x $a$5`) restores the caret after the digit.

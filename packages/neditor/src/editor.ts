@@ -2575,6 +2575,7 @@ export class NEditor {
     }
     this.#root.addEventListener('keyup', this.#flushAfterKey);
     this.#root.addEventListener('keyup', this.#forgetDeleteKey);
+    this.#root.addEventListener('focusout', this.#forgetDeleteKey);
     // Capture, so a scroll inside any container on the way down is heard: a
     // scroll event from an element does not bubble.
     this.#document.addEventListener('scroll', this.#handleViewportChange, true);
@@ -2922,6 +2923,10 @@ export class NEditor {
     // resume one. Nor a run of ↑/↓.
     this.#typingOver = null;
     this.#goal = null;
+    // Nor formatting armed at the caret (`#pending`): WebKit's lock drops the
+    // selection, whose `selectionchange` ended it, while Chromium and Firefox
+    // kept the caret and typed the next letter bold after the unlock.
+    this.#pending = null;
 
     // Only when editing is turned on. A reader's view-only expansions
     // describe a document nobody could edit, and kept across that they went on
@@ -3234,8 +3239,10 @@ export class NEditor {
     // `selectionchange` that does so after a deletion differs: Chromium kept
     // the armed marks after a Backspace, Firefox and WebKit dropped them. The
     // answer is read from the model instead: armed only where it was armed.
+    // And never in literal text, which holds no marks (`#armedMarks`).
     const armed =
       this.#pending &&
+      !isLiteralType(block.type) &&
       this.#pending.blockId === block.id &&
       sameCell(this.#pending.cell, target.cell) &&
       this.#pending.offset === range.start
@@ -3862,6 +3869,7 @@ export class NEditor {
     }
     this.#root.removeEventListener('keyup', this.#flushAfterKey);
     this.#root.removeEventListener('keyup', this.#forgetDeleteKey);
+    this.#root.removeEventListener('focusout', this.#forgetDeleteKey);
     this.#removeExitStop();
     this.#cancelAfterKey();
 
@@ -9896,7 +9904,7 @@ export class NEditor {
     let next = parsed;
 
     if (armed) {
-      for (const mark of pending.marks) {
+      for (const mark of this.#armedMarks(resolved.block, pending.marks)) {
         next = richSetMark(next, offset, end, mark, true);
       }
 
@@ -10035,7 +10043,7 @@ export class NEditor {
     const next = richInsert(
       withoutSelection,
       range.start,
-      richFromPlainText(inserted, pending.marks),
+      richFromPlainText(inserted, this.#armedMarks(resolved.block, pending.marks)),
     );
     const caret = range.start + inserted.length;
 
@@ -10211,7 +10219,9 @@ export class NEditor {
    * not. Set by every keydown the editor hears and spent by the next
    * `beforeinput` or the key's release (a key the editor took itself has no
    * `beforeinput`), so input that comes with no such keydown -- an IME
-   * taking text back -- is never read as the key's.
+   * taking text back -- is never read as the key's. Focus leaving where the
+   * key was pressed spends it too: the release is then heard elsewhere (a
+   * field of the page) or nowhere (another window).
    */
   #deleteKey: 'Backspace' | 'Delete' | null = null;
 
@@ -10238,7 +10248,7 @@ export class NEditor {
    * mid-text, names the formula and the word past it as its target, and
    * Alt+Backspace after "Area ⟨π r²⟩" took "Area " with it.
    */
-  #deleteFormula(event: InputEvent, key: 'Backspace' | 'Delete' | null = null): boolean {
+  #deleteFormula(event: InputEvent, key: 'Backspace' | 'Delete' | null): boolean {
     const word =
       event.inputType === 'deleteWordForward' || event.inputType === 'deleteWordBackward';
     const forward =
@@ -12929,6 +12939,20 @@ export class NEditor {
       own: armed ? inText.filter((mark) => armed.includes(mark)) : inText,
       after: armed ?? inText,
     };
+  }
+
+  /**
+   * The armed `marks` as they are written into `block`: none into literal
+   * text, which holds no marks. They are armed in a paragraph and outlive
+   * whatever makes its block a code block or an equation with the caret where
+   * it was -- a host's `setBlockType`, a peer's `setDocument` with the same
+   * text, either one in the middle of a composition -- and the next letter
+   * was written bold into the code block, to be dropped by the next load.
+   * Asked where the marks are written, so no way of becoming literal is left
+   * out.
+   */
+  #armedMarks(block: Block, marks: readonly Mark[]): Mark[] {
+    return isLiteralType(block.type) ? [] : [...marks];
   }
 
   /**
