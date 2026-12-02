@@ -40,6 +40,7 @@ parallel, rebuilds `@neditor/core` on change.
 | `vp run -r build`             | Build the package, then the site, in dependency order. |
 | `vp -C apps/web dev`          | Run only the Astro dev server.                         |
 | `vp -C packages/neditor pack` | Build only the library.                                |
+| `vp run e2e`                  | Build the library, then run the Playwright suite.      |
 
 The Playwright suite in `apps/e2e` serves its harness on port 4390 and the demo
 on 4391. Set `E2E_PORT` and `DEMO_PORT` to move them -- with
@@ -73,7 +74,9 @@ live in each package's own `vite.config.ts`.
 ├── pnpm-workspace.yaml     Workspace globs, dependency catalog, overrides
 ├── tsconfig.json           Base TypeScript config
 ├── apps/
-│   └── web/                Astro 7 site (the demo and dev harness)
+│   ├── web/                Astro 7 site (the demo and dev harness)
+│   └── e2e/                Playwright suite and its fixture pages
+├── docs/                   The end-to-end test plan and its progress log
 └── packages/
     └── neditor/            @neditor/core — the editor package
 ```
@@ -101,10 +104,9 @@ The package is a working foundation, not a finished product. Rich text
 toolbar, inline and block Markdown input rules, the slash menu, nesting,
 undo/redo, block selection with drag handles, callouts, collapsible toggles,
 images, tables, math (TeX, drawn by a renderer such as KaTeX that the host
-passes in), and a sanitized multi-block clipboard all work. See the
-package README for the known gaps (list semantics, IME input rules, Markdown
-round-tripping of empty paragraphs). See [`packages/neditor/README.md`](packages/neditor/README.md#roadmap)
-for the full list.
+passes in), and a sanitized multi-block clipboard all work. The known gaps
+(list semantics, IME input rules, Markdown round-tripping of empty paragraphs)
+are listed in [`packages/neditor/README.md`](packages/neditor/README.md#roadmap).
 
 ## License
 

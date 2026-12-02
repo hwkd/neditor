@@ -424,7 +424,10 @@ export function richSetLink(
   end: number,
   href: string | null,
 ): RichText {
-  if (typeof href === 'string' && sanitizeReadUrl(href) === null) {
+  // Only `null` clears a link. A refused string changes nothing, and neither
+  // does anything that is no string at all: a caller that left the argument
+  // out took the link away.
+  if (href !== null && (typeof href !== 'string' || sanitizeReadUrl(href) === null)) {
     return normalizeRuns(content);
   }
 

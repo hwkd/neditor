@@ -4847,4 +4847,51 @@ test.describe('10 · pointer selection across blocks', () => {
       await page.mouse.up();
     }
   });
+
+  test('P22 a Shift press beside another block starts no drag; beside the reader\u2019s own it draws one', async ({
+    editor,
+    page,
+  }) => {
+    // The Shift press beside another block's text was cancelled, but the drag
+    // armed at its `pointerdown` lived on: carried over a third block it
+    // selected blocks from the pressed one and dropped the reader's range.
+    await editor.load({ doc: 'lists', toolbar: 0 });
+    await editor.placeCaret('b1', 0, 6);
+    const marker = async (id: string) => {
+      const box = (await editor.block(id).locator('.neditor-block__marker').boundingBox())!;
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    };
+    const other = await marker('n1');
+    const beyond = await editor.pointAt(editor.content('n2'), 4);
+
+    await page.keyboard.down('Shift');
+    await page.mouse.move(other.x, other.y);
+    await page.mouse.down();
+    await page.mouse.move(beyond.x, beyond.y, { steps: 6 });
+    await page.mouse.up();
+    await page.keyboard.up('Shift');
+
+    expect(await editor.selected()).toEqual([]);
+    expect(await editor.selection()).toMatchObject({ blockId: 'b1', range: { start: 0, end: 6 } });
+
+    // Beside its own block the press extends the range, and out to the next
+    // block and back is text again, not the block selected whole.
+    await editor.placeCaret('b1', 3, 6);
+    const own = await marker('b1');
+    const inB1 = await editor.pointAt(editor.content('b1'), 4);
+    const b2 = await editor.pointAt(editor.content('b2'), 4);
+
+    await page.keyboard.down('Shift');
+    await page.mouse.move(own.x, own.y);
+    await page.mouse.down();
+    expect(await editor.selection()).toMatchObject({ blockId: 'b1', range: { start: 0, end: 6 } });
+    await page.mouse.move(b2.x, b2.y, { steps: 6 });
+    expect(await editor.selected()).toEqual(['b1', 'b2']);
+    await page.mouse.move(inB1.x, inB1.y, { steps: 6 });
+    await page.mouse.up();
+    await page.keyboard.up('Shift');
+
+    expect(await editor.selected()).toEqual([]);
+    expect(await editor.selection()).toMatchObject({ blockId: 'b1' });
+  });
 });

@@ -1,8 +1,9 @@
 /**
  * Floating UI that lives outside the editor element.
  *
- * The slash menu, format toolbar and link editor all render into `document.body`
- * so they are never clipped by the editor's `overflow`. That also puts them
+ * The slash menu, the toolbars and the popovers all render into the mount's own
+ * root node (`document.body` for an ordinary mount, the shadow root otherwise),
+ * or `portalContainer`, so they are never clipped by the editor's `overflow`. That also puts them
  * outside `.neditor`, where the theme custom properties are defined, so every
  * portal carries the `neditor-portal` class and its own theme attribute.
  */

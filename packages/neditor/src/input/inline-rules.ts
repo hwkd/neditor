@@ -547,7 +547,10 @@ function matchMath(window: string, offset: number): InlineRuleMatch | null {
 
   const last = window.charCodeAt(close - 1);
 
-  if (last === DOLLAR || isSpace(last)) {
+  // A `$` before the closer makes `$$`, which is never an inline delimiter --
+  // unless it is the escaped one, TeX's literal dollar: `$5\$$` is the
+  // formula `5\$`, as the reader takes it and as the writer spells it.
+  if ((last === DOLLAR && !escapedAt(window, close - 1)) || isSpace(last)) {
     return null;
   }
 
@@ -566,7 +569,7 @@ function matchMath(window: string, offset: number): InlineRuleMatch | null {
     // opening there is not trusted -- as for every other rule.
     if (
       (at === 0 && offset > 0) ||
-      window.charCodeAt(at - 1) === DOLLAR ||
+      (window.charCodeAt(at - 1) === DOLLAR && !escapedAt(window, at - 1)) ||
       isSpace(window.charCodeAt(at + 1)) ||
       openCodeRun(window.slice(0, at)) !== 0
     ) {

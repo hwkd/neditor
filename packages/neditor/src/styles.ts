@@ -111,7 +111,7 @@ export const NEDITOR_STYLES: string = `
     --neditor-code-text: rgb(255 185 181);
     /* Re-tuned as a pair, because the accent is a *foreground* here — the
        active toolbar glyph — as well as the primary button's background. The
-       light-mode blue reads 3.3:1 on the raised dark surface, so it is
+       light-mode blue reads 2.9:1 on the raised dark surface, so it is
        lightened to 6.4:1 and the ink on top of it inverted: white on a blue
        this light would be 2.4:1 under the checkmark and the button label. */
     --neditor-accent: rgb(110 170 250);

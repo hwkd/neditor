@@ -59,6 +59,7 @@ import { History } from './model/history.ts';
 import type { Mark, RichText, TextRun } from './model/rich-text.ts';
 import {
   isMathRun,
+  normalizeInlineTex,
   normalizeRuns,
   richActiveLink,
   richActiveMarks,
@@ -142,7 +143,7 @@ import {
   isNode,
   isShadowRoot,
 } from './util/dom.ts';
-import { farUnit, graphemeEnd, graphemeStart } from './util/grapheme.ts';
+import { codePointStart, farUnit, graphemeEnd, graphemeStart } from './util/grapheme.ts';
 import { sanitizeImageUrl, sanitizeUrl } from './util/url.ts';
 
 export interface NEditorOptions {
@@ -3422,9 +3423,12 @@ export class NEditor {
     const selected = richSlice(content, start, end);
     // A selection becomes TeX the way an equation takes text: a formula in it
     // is its bare TeX, never `$…$` -- a bare `$` inside a formula ends it.
+    // Made one line here, as inline TeX is: the popover's field is an
+    // `<input>`, which strips a line break from its value, so `\alpha`, a
+    // break and `b` reached `richMath` as the control word `\alphab`.
     const tex = existing
       ? (selected[0]?.math ?? '')
-      : richToPlainText(contentForType('math', selected));
+      : normalizeInlineTex(richToPlainText(contentForType('math', selected)));
     const cell = target.cell ? { cell: target.cell } : {};
 
     this.#mathContext = {
@@ -3609,7 +3613,13 @@ export class NEditor {
     return true;
   }
 
-  /** Converts a block to another type, the same edit the slash menu performs. */
+  /**
+   * Converts a block to another type and puts the caret at its end.
+   *
+   * The slash menu's edit, but for three things: no image popover opens, the
+   * change is announced, and a block with no text made a divider gets no
+   * paragraph after it -- the divider is selected instead.
+   */
   setBlockType(id: string, type: BlockType): void {
     // Every other public mutator asks this; this one did not, so a host that
     // kept a block-type control wired across an edit/preview toggle rewrote a
@@ -3679,7 +3689,14 @@ export class NEditor {
       this.focus(paragraph.id, 0);
     } else {
       this.#commit(blocks);
-      this.focus(id, CARET_END);
+
+      // A divider with no text to carry holds no caret, and a focus that
+      // cannot land changes nothing: the block selection the call was made
+      // over stood, or, with the caret in the block, no mode at all. The
+      // divider is selected instead, as a press on one selects it.
+      if (!this.focus(id, CARET_END) && isVoidType(type)) {
+        this.#setBlockSelection([id], id);
+      }
     }
 
     this.#announce(formatLabel(this.#labels.changedTo, { type: this.#typeName(type) }));
@@ -5462,7 +5479,10 @@ export class NEditor {
             : block.type === 'table'
               ? (block.rows ?? []).map((row) => row.map(richToSourceText).join('\t')).join('\n')
               : richToSourceText(block.content);
-        const text = own.trim().slice(0, NEditor.#SELECTION_TEXT_LIMIT);
+        // Cut between code points: by UTF-16 unit, 59 letters and an emoji
+        // left half a surrogate pair in the live region.
+        const trimmed = own.trim();
+        const text = trimmed.slice(0, codePointStart(trimmed, NEditor.#SELECTION_TEXT_LIMIT));
         // A name for the block, not the menu entry: the menu's "Text" read as
         // "Text selected", which sounds like a text selection.
         const type = this.#labels.blockTypeNames[block.type] ?? this.#typeName(block.type);
@@ -5638,14 +5658,35 @@ export class NEditor {
 
     if (event.metaKey || event.ctrlKey) {
       const next = new Set(this.#selected);
+      // The block added is where the selection grows from next. One taken
+      // out cannot be: the anchor is part of the selection, and left on the
+      // block removed, Shift+↓ after taking `b` out of a, b, c selected `b`
+      // alone. The anchor stays where it was, or passes to the block
+      // nearest the one taken out when that was the anchor itself.
+      let anchor: string | undefined = blockId;
 
       if (next.has(blockId)) {
         next.delete(blockId);
+
+        const held = this.#selectionAnchor;
+        const order = this.#visible().map((candidate) => candidate.id);
+        const from = order.indexOf(blockId);
+
+        anchor =
+          held !== null && next.has(held)
+            ? held
+            : order
+                .filter((candidate) => next.has(candidate))
+                .sort(
+                  (a, b) =>
+                    Math.abs(order.indexOf(a) - from) - Math.abs(order.indexOf(b) - from) ||
+                    order.indexOf(a) - order.indexOf(b),
+                )[0];
       } else {
         next.add(blockId);
       }
 
-      this.#setBlockSelection([...next], blockId, { reveal });
+      this.#setBlockSelection([...next], anchor, { reveal });
       return;
     }
 
@@ -8712,7 +8753,13 @@ export class NEditor {
       const kept = ids.slice(0, -1);
 
       if (kept.length > 1) {
-        this.#setBlockSelection(kept, from, { reveal: false });
+        // The anchor is part of the selection. A range drawn backward begins
+        // in the block left out, and anchored there, Shift+arrow after an
+        // unlock grew the selection from a block that was never in it. The
+        // last block kept is the end the range was drawn from.
+        this.#setBlockSelection(kept, kept.includes(from) ? from : kept.at(-1), {
+          reveal: false,
+        });
         return true;
       }
 
@@ -10114,6 +10161,16 @@ export class NEditor {
 
     event.preventDefault();
 
+    // Replacing a range is a correction, not more of the typing before it.
+    // Nothing between the two need have ended the run -- select-all moves no
+    // caret key -- and folded into it, "hello", select all, "x" undid to an
+    // empty block with "hello" in neither stack. The letters typed after the
+    // replacement still fold into it, and a link's continuation at a caret
+    // is typing like any other.
+    if (range.start !== range.end) {
+      this.#history.breakRun();
+    }
+
     const caret = range.start + event.data.length;
     const next = richInsert(
       richDelete(current, range.start, range.end),
@@ -11187,7 +11244,13 @@ export class NEditor {
   /** Clicking a link edits it; ⌘/Ctrl-click and read-only mode follow it. */
   #handleClick = (event: MouseEvent): void => {
     const shiftPress = this.#shiftPress && event.detail > 0;
-    this.#shiftPress = false;
+
+    // Spent by a pointer's own click alone: a page's `click()` between the
+    // press and its click cleared it, and that click then opened the link
+    // editor over the range the press had extended. The next press resets it.
+    if (event.detail > 0) {
+      this.#shiftPress = false;
+    }
     const node = asElement(event.target);
 
     // A formula is edited in its popover: nothing can be typed inside it.
@@ -13393,8 +13456,8 @@ export class NEditor {
   };
 
   /**
-   * Focus arriving anywhere outside one of the dialogs -- the link, image and
-   * icon popovers -- while it is open.
+   * Focus arriving anywhere outside one of the dialogs -- the link, equation,
+   * image and icon popovers -- while it is open.
    *
    * They are portals, so Tab and Shift+Tab walk straight out of them into the
    * page or back into the document, and nothing was listening: the dialog
@@ -13414,6 +13477,9 @@ export class NEditor {
 
     for (const [dialog, close] of [
       [this.#linkEditor, () => this.#closeLinkEditor(false)],
+      // Left out of this list, the equation popover stayed open when Tab
+      // walked out of it, holding the range it was opened for.
+      [this.#mathEditor, () => this.#closeMathEditor(false)],
       [this.#imageEditor, () => this.#closeImageEditor(false)],
       [this.#iconPicker, () => this.#closeIconPicker(false)],
     ] as const) {
@@ -13574,8 +13640,8 @@ export class NEditor {
 
     // A read-only view's Shift press on a host extends the reader's range
     // natively, and the release promotes it across blocks (above) -- only a
-    // range in a block: in its text, or the caret a click on a divider or a
-    // picture leaves in it, outside every host (taken out, the Shift+click
+    // range in a block: in its text, or the caret a click on a divider, or
+    // beside a picture, leaves in it, outside every host (taken out, the Shift+click
     // after it selected nothing, R14-RV8-2). With none, it is a plain press: a
     // block selection let go of the DOM selection and focused the root, and
     // WebKit keeps a caret of its own there, in no block; its Shift+click
@@ -13628,9 +13694,16 @@ export class NEditor {
     // key went nowhere (R13-RV11-PTR-3).
     if (held && this.#typingIn(held.content)) {
       event.preventDefault();
+      // The drag `pointerdown` armed for this press has no host to come back
+      // to. Left standing beside another block, it selected blocks from the
+      // pressed one as the pointer went on, and dropped the reader's range;
+      // beside the reader's own block, out and back selected the block
+      // whole. Where the press extended the range, the editor draws the drag
+      // from it, as for a Shift+click on a link; anywhere else there is none.
+      this.#textDrag = null;
 
-      if (aim) {
-        this.#extendSelectionNear(aim, event.clientX, event.clientY, node);
+      if (aim && this.#extendSelectionNear(aim, event.clientX, event.clientY, node)) {
+        this.#armPlacedTextDrag(aim, event.clientX, event.clientY);
       }
 
       return;
@@ -13889,12 +13962,12 @@ export class NEditor {
    * stays as it was -- collapsing it to a caret threw away the selection the
    * press was meant to extend.
    */
-  #extendSelectionNear(blockId: string, x: number, y: number, pressed: Node | null): void {
+  #extendSelectionNear(blockId: string, x: number, y: number, pressed: Node | null): boolean {
     const current = this.#selectionTarget();
     const aim = this.#caretNear(blockId, x, y, pressed);
 
     if (!current || !aim || aim.target.content !== current.content) {
-      return;
+      return false;
     }
 
     // From the end of the reader's range farther from the press, without
@@ -13918,6 +13991,7 @@ export class NEditor {
       false,
     );
     this.#revealPlacedCaret(current.content);
+    return true;
   }
 
   /**
