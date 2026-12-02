@@ -19,19 +19,19 @@ than a recommendation. Two things set it:
 - **RegExp lookbehind** in the Markdown table splitter, the italic input
   rules and the autolink input rule — Safari 16.4. This one is a parse-time
   `SyntaxError`, so on an older Safari the whole bundle fails to load, not just
-  those code paths. If you need to go back further, transpile the package or
-  rewrite those four patterns with capture groups.
+  those code paths. To go back further, transpile the package or rewrite those
+  four patterns with capture groups.
 
 These floors are derived from the language features the build uses; they are
 not tested. The end-to-end suite (`apps/e2e`) runs in current Chromium,
 Firefox and WebKit only, so an older engine above the floor is supported in
 principle but unverified.
 
-`Intl.Segmenter` is feature-detected. It takes the first grapheme of a callout
-icon, keeps a caret or range the editor writes off the middle of a character
-(carrying one over a peer's `setDocument`, for one), and finds the word a
-double-click drag reaches. Without it (Firefox below 125), an icon keeps its
-whole first line instead of cutting an emoji in half, those carets are kept
+**`Intl.Segmenter` is feature-detected.** It takes the first grapheme of a
+callout icon, keeps a caret or range the editor writes off the middle of a
+character (carrying one over a peer's `setDocument`, for one), and finds the
+word a double-click drag reaches. Without it (Firefox below 125): an icon keeps
+its whole first line instead of cutting an emoji in half, those carets are kept
 only off the middle of a surrogate pair, and a drag that began on a word goes
 on by character.
 
@@ -43,8 +43,10 @@ an editor mounted in a shadow root cannot see its own caret: input rules never
 fire and `Enter` splits at the start of the block. Mounts in the light DOM or in
 an iframe are unaffected, and Chrome and Firefox need nothing extra.
 
-**Page setups.** Pointer, keyboard and selection behaviour is built and tested
-with real input for pages where:
+### Page setups
+
+Pointer, keyboard and selection behaviour is built and tested with real input
+for pages where:
 
 - the editor's own pointer, key, focus and selection events reach it: a page
   that cancels them or stops their propagation before the editor hears them
@@ -57,27 +59,31 @@ with real input for pages where:
   is not measured at all;
 - `setDocument` and `setEditable` arrive between the reader's gestures, or
   during a text drag, which goes on (see
-  [Block selection and drag handles](#block-selection-and-drag-handles)). A
-  lock, reorder or page overlay that arrives while a press is still held ends
-  or holds the gesture, and how beyond that is not specified.
+  [A drag while the document updates](#a-drag-while-the-document-updates)). A lock, reorder
+  or page overlay that arrives while a press is still held ends or holds the
+  gesture, and how beyond that is not specified.
 
 Outside these, behaviour that cannot lose or change the reader's content is a
 known limit rather than a bug.
+
+### TypeScript
 
 **TypeScript 4.7+** if you consume the types. The package ships `.d.mts` and
 `.d.cts` and points at them through `exports`; a compiler older than that
 understands neither the extensions nor the map, so it reports the package as
 untyped rather than as mistyped. This is the same kind of floor as the one
-above — there is no compatibility copy of the declarations, and no
+above: there is no compatibility copy of the declarations, and no
 `typesVersions` fallback for the `./model` subpath either.
 
-If you run [`arethetypeswrong`](https://arethetypeswrong.github.io) over this
-package you will see two expected failures rather than none. `./model` does not
-resolve under `node10`, which is the floor above stated as a matrix cell — the
-main entry only resolves there because its `main` and `types` fields happen to
-predate the map. And `./styles.css` does not resolve as types under any setting,
-because it is a stylesheet: import it through a bundler that understands CSS, or
-read the file.
+[`arethetypeswrong`](https://arethetypeswrong.github.io) reports two expected
+failures for this package:
+
+- `./model` does not resolve under `node10`, which is the floor above stated
+  as a matrix cell. The main entry only resolves there because its `main` and
+  `types` fields happen to predate the map.
+- `./styles.css` does not resolve as types under any setting, because it is a
+  stylesheet: import it through a bundler that understands CSS, or read the
+  file.
 
 The main entry's declarations open with `/// <reference lib="dom" />`, because
 its public types name `HTMLElement`, `ShadowRoot`, `Document`, `Node` and
@@ -85,14 +91,14 @@ its public types name `HTMLElement`, `ShadowRoot`, `Document`, `Node` and
 the package without having to add it.
 
 That directive is infectious, and deliberately so: it pulls `lib.dom` into the
-importing program, and nothing on the consumer's side can suppress it —
-`skipLibCheck` hides errors inside the declarations but does not stop the lib
-from being injected. On a runtime whose own globals conflict with the DOM's,
+importing program, and nothing on the consumer's side can suppress it
+(`skipLibCheck` hides errors inside the declarations but does not stop the lib
+from being injected). On a runtime whose own globals conflict with the DOM's,
 a Cloudflare Worker being the clear case, importing the main entry breaks the
 build, and the errors are reported against your own lines while naming nothing
 from this package.
 
-So the DOM-free half is a separate entry:
+### The DOM-free entry
 
 ```ts
 import { blocksFromMarkdown, normalizeDocument, toMarkdown } from '@neditor/core/model';
@@ -103,12 +109,14 @@ const markdown = toMarkdown(doc);
 
 `@neditor/core/model` is the document without the editor: the block model, rich
 text, tables, history types, the Markdown reader and writer, the input rules and
-the URL sanitisers. Its declarations name no DOM type and reach no declaration
-that asks for one — `scripts/check-dts.mjs` compiles a consumer against the
-packed tarball with `lib: ["es2022"]`, no `dom`, and `skipLibCheck` off, and
-then walks everything those declarations import to prove none of them requests
-it. Use it from a worker, an edge function, a server rendering stored documents,
-or a build step; use the main entry wherever there is a DOM to mount into.
+the URL sanitisers. Use it from a worker, an edge function, a server rendering
+stored documents, or a build step; use the main entry wherever there is a DOM
+to mount into.
+
+Its declarations name no DOM type and reach no declaration that asks for one.
+`scripts/check-dts.mjs` compiles a consumer against the packed tarball with
+`lib: ["es2022"]`, no `dom`, and `skipLibCheck` off, and then walks everything
+those declarations import to prove none of them requests it.
 
 It does not export `NEDITOR_STYLES`. That constant lives beside `injectStyles`,
 whose signature names `Document | ShadowRoot | Element`, and re-exporting its
@@ -136,7 +144,11 @@ const editor = createEditor({
 That is the whole setup. Styles are injected on mount, so there is no stylesheet
 to import and no CSS loader to configure.
 
-Because it is plain DOM, it drops into anything — React (`useEffect` + a ref),
+Mount into an empty element. The editor does not clear it: anything already
+inside stays there, drawn between the blocks, and is what `destroy()` leaves
+behind.
+
+Because it is plain DOM, it drops into anything: React (`useEffect` + a ref),
 Vue (`onMounted`), Svelte (`onMount`), Astro (a `<script>` tag), or a bare HTML
 page over a CDN. Call `destroy()` when the host component unmounts.
 
@@ -152,36 +164,59 @@ Use a full, versioned path to `dist/index.mjs`:
 ```
 
 Not the bare `https://cdn.jsdelivr.net/npm/@neditor/core`. The ESM build is code
-split — `index.mjs` imports a sibling `./markdown-*.mjs` — and jsDelivr serves a
+split (`index.mjs` imports a sibling `./markdown-*.mjs`), and jsDelivr serves a
 bare package URL with a 200 rather than a redirect, so the response URL stays at
 `/npm/@neditor/`, the relative specifier resolves against that, and the chunk
-404s. unpkg redirects into `dist/` and so happens to work either way; the
-versioned path above works on both. Dropping the `@0.1.3` works too if you would
-rather track latest — any path ending in `/dist/index.mjs` puts the base URL
-inside `dist/`, which is the only thing that matters.
-`https://cdn.jsdelivr.net/npm/@neditor/core/+esm` also works, because jsDelivr
-inlines the chunk for that path.
+404s. What works:
+
+- any path ending in `/dist/index.mjs`, with or without the `@0.1.3`: it puts
+  the base URL inside `dist/`, which is the only thing that matters;
+- `https://cdn.jsdelivr.net/npm/@neditor/core/+esm`, because jsDelivr inlines
+  the chunk for that path;
+- unpkg either way, since it redirects into `dist/`.
 
 ## Options
 
-| Option            | Type                                       | Default              | Description                                                       |
-| ----------------- | ------------------------------------------ | -------------------- | ----------------------------------------------------------------- |
-| `element`         | `HTMLElement \| string`                    | —                    | Mount point, or a selector. Required.                             |
-| `doc`             | `NEditorDocument`                          | one empty paragraph  | Initial content.                                                  |
-| `editable`        | `boolean`                                  | `true`               | Set `false` for a read-only view.                                 |
-| `autofocus`       | `boolean`                                  | `false`              | Focus the first block on mount.                                   |
-| `injectStyles`    | `boolean`                                  | `true`               | Set `false` to supply your own CSS.                               |
-| `theme`           | `'light' \| 'dark' \| 'auto'`              | `'auto'`             | `auto` follows `prefers-color-scheme`.                            |
-| `toolbar`         | `boolean`                                  | `true`               | Set `false` to suppress the selection toolbar.                    |
-| `historyLimit`    | `number`                                   | `200`                | Undo steps retained; at least 1, so `0` keeps one.                |
-| `dragHandles`     | `boolean`                                  | `true`               | Set `false` to suppress the hover gutter.                         |
-| `onChange`        | `(doc) => void`                            | —                    | Shorthand for `editor.on('change', …)`.                           |
-| `onError`         | `(error) => void`                          | `console.error`      | Called when one of your listeners throws.                         |
-| `label`           | `string`                                   | `'Rich text editor'` | Accessible name. Ignored if the element already has one.          |
-| `labels`          | `Partial<NEditorLabels>`                   | English              | Accessible names, placeholders, menu entries, announcements.      |
-| `portalContainer` | `HTMLElement \| ShadowRoot`                | the mount's root     | Where the floating UI goes; in the top layer, pass it.            |
-| `styleNonce`      | `string`                                   | —                    | `nonce` for the injected `<style>`, for a strict `style-src`.     |
-| `renderMath`      | `(tex, { displayMode }) => string \| Node` | —                    | Draws TeX. See [Math](#math). Without it, TeX is shown as source. |
+| Option            | Type                                       | Default              | Description                                                          |
+| ----------------- | ------------------------------------------ | -------------------- | -------------------------------------------------------------------- |
+| `element`         | `HTMLElement \| string`                    | —                    | Mount point, or a selector. Required.                                |
+| `doc`             | `NEditorDocument`                          | one empty paragraph  | Initial content.                                                     |
+| `editable`        | `boolean`                                  | `true`               | Set `false` for a read-only view.                                    |
+| `autofocus`       | `boolean`                                  | `false`              | Focus the first block that can hold a caret, on mount.               |
+| `injectStyles`    | `boolean`                                  | `true`               | Set `false` to supply your own CSS.                                  |
+| `theme`           | `'light' \| 'dark' \| 'auto'`              | `'auto'`             | `auto` follows `prefers-color-scheme`.                               |
+| `toolbar`         | `boolean`                                  | `true`               | Set `false` to suppress the selection toolbar.²                      |
+| `historyLimit`    | `number`                                   | `200`                | Undo steps retained; at least 1, so `0` keeps one.¹                  |
+| `dragHandles`     | `boolean`                                  | `true`               | Set `false` to suppress the hover gutter.²                           |
+| `onChange`        | `(doc) => void`                            | —                    | Shorthand for `editor.on('change', …)`.                              |
+| `onError`         | `(error) => void`                          | `console.error`      | Called when one of your listeners throws.                            |
+| `label`           | `string`                                   | `'Rich text editor'` | Accessible name. Ignored if the element already has one.³            |
+| `labels`          | `Partial<NEditorLabels>`                   | English              | Accessible names, placeholders, menu entries, announcements.         |
+| `portalContainer` | `HTMLElement \| ShadowRoot`                | the mount's root     | Where the floating UI goes. See [Floating panels](#floating-panels). |
+| `styleNonce`      | `string`                                   | —                    | `nonce` for the injected `<style>`, for a strict `style-src`.        |
+| `renderMath`      | `(tex, { displayMode }) => string \| Node` | —                    | Draws TeX. See [Math](#math). Without it, TeX is shown as source.    |
+
+¹ A fraction is truncated, `Infinity` keeps every step, and `NaN` or a
+non-number takes the default.
+
+² `toolbar: false` hides the format toolbar only: the table toolbar, the
+formatting shortcuts, the link editor and the equation popover stay.
+`dragHandles: false` removes the gutter (**+**, the handle, block dragging) on
+touch too; its space is still reserved unless you also set
+`--neditor-gutter-width: 0`.
+
+³ `label` falls back to `labels.editor`. "Already has one" means an
+`aria-label` or `aria-labelledby` of its own; a `title` does not count.
+
+- **`element`.** `createEditor` throws when `element` is missing or its
+  selector matches nothing. A selector is looked up in the page's `document`;
+  to mount in a shadow root or an iframe, pass the element itself.
+- **`doc`** is passed through `normalizeDocument`, like every document handed
+  to `setDocument`: an empty or malformed one becomes a single empty paragraph
+  (see [Document format](#document-format)). Neither ever throws.
+- **`onError`.** A listener that throws does not stop the edit or the other
+  listeners; its error goes to `onError`. Registering the same function twice
+  for one event calls it once.
 
 ## API
 
@@ -189,7 +224,7 @@ inlines the chunk for that path.
 editor.getDocument(): NEditorDocument   // deep copy of the current document
 editor.setDocument(doc, { silent }?): void // replace the content; silent: no `change`
 editor.element: HTMLElement             // the mount point
-editor.editable: boolean                // current read-only state
+editor.editable: boolean                // true while it can be edited; false when read-only or destroyed
 editor.getMarkdown(): string            // serialize to Markdown
 
 editor.toggleMark(mark): void           // 'bold' | 'italic' | 'underline' | …
@@ -198,7 +233,7 @@ editor.openLinkEditor(): void
 editor.openMathEditor(): void           // edit or insert an inline formula (Mod+Shift+E)
 editor.getSelectionState(): SelectionState | null
 
-editor.undo(): boolean                  // false when there is nothing to undo; takes focus
+editor.undo(): boolean                  // false when there is nothing to undo, or read-only; takes focus
 editor.redo(): boolean                  // likewise
 editor.canUndo: boolean                 // getters, for driving your own buttons
 editor.canRedo: boolean
@@ -206,10 +241,12 @@ editor.clearHistory(): void
 
 editor.getSelectedBlocks(): string[]     // block-level selection, in document order
 editor.selectBlocks(ids): void          // pass [] to return to text editing
-editor.clearBlockSelection(): void      // same thing: the caret comes back
+editor.clearBlockSelection(): void      // same thing: the caret comes back, to the first of them that holds one
 
 editor.setBlockType(id, type): void
 editor.toggleTodo(id): void
+editor.toggleCollapsed(id): void        // see Callouts and toggles
+editor.setCalloutIcon(id, icon): void
 editor.focus(id?, offset?): boolean      // false when nothing there took the caret
 editor.focusRange(id, start, end, cell?): boolean
 editor.setEditable(editable): void
@@ -223,319 +260,6 @@ editor.on('history', ({ canUndo, canRedo }) => {})
 editor.on('blockselection', ({ ids }) => {}) // ids in document order
 ```
 
-`setDocument(doc, { silent: true })` replaces the content without emitting
-`change`. That is the call for loading a document your own `change` handler
-produced -- a collaboration update, a reload -- which would otherwise echo back
-into the same handler without end.
-
-`setDocument` closes the editor's popovers and toolbars, since they describe the
-document being replaced, and it never takes focus from where the reader is: focus
-outside the editor stays there, and the one move it makes is out of the editor,
-when what the reader was in is gone (below). When one of them held focus
-(the link editor, the image and icon popovers, the table toolbar after `F10`),
-focus leaves the editor -- to `<body>`, or wherever the browser puts it -- and
-that is deliberate: the reader was typing into that panel, and the rest of what
-they type was meant for it. Handed back to the block, the rest of a URL replaced
-the text the link was for, and `change` carried the edit out. Typing that lands
-nowhere loses nothing; the reader clicks or tabs back in. A `setEditable` call
-that switches nothing -- `false` on a read-only editor, `true` on an editable
-one, as a host re-asserting its state on every render makes -- changes nothing
-at all: no selection, drag, panel, focus or event. `setEditable(false)`
-takes focus out of the editor the same way -- off a focused panel, off a
-block that can no longer be typed in, off a control it disables (the image
-and callout buttons), and off the editor's root, ending a block selection --
-with `Backspace` held off as below. So it does for a selection Safari keeps in
-a block after a click on a page button, which Safari gives no focus while it
-goes on typing into the block. `setEditable(true)` gives a caret it took back
-to its block -- an image's caption included -- by id and at its offsets (carried as
-below if a `setDocument` changed the text meanwhile), as long as the reader has
-not clicked or put focus anywhere since -- in an iframe mount, anywhere in the
-page around the frame either -- and without scrolling to it: a host that locks
-the editor round a save does not cost the reader their place. It draws again
-only the toolbar that was showing at the lock, and the format toolbar only while
-its range is on screen, as `setDocument` does below. Inside a page of
-another origin, whose focus the editor cannot read, it also needs the window
-to have focus, so there -- and only there -- an unlock that lands while the tab
-is in the background gives nothing back. A block selection is not given
-back. In a modal `<dialog>`
-the next `Escape` then reaches the dialog. The
-selection one of those panels left in a block goes with it, because Safari
-types into such a selection with focus on `<body>`, and focus is taken off the
-hidden panel (Safari otherwise leaves it on an invisible button, where the next
-`Backspace` goes back in history). Focus anywhere else is left alone, and so is
-the reader's selection: a button of your own toolbar that takes focus still
-acts on the range the reader made when what arrives during the press is an
-update to another block. An update to the block the range is in, or one that
-renames the blocks, takes the range with it, and the button acts on nothing:
-the text the range was made in has been redrawn (Safari's own reading of a
-selection in a redrawn block no longer agrees with itself, and the next key
-went into the middle of the block).
-
-An update that reorders the blocks -- the reader's own moved up or down,
-others moved across it -- moves the other blocks around the one the reader
-is in, so the caret, a range, a composition, and focus on a control in it
-(the to-do checkbox, the callout icon) all stay where they were; with focus
-on a button of your own, the block the reader's range is in stays put the
-same way.
-
-A caret or range in the block the reader is typing in, when a peer rewrites
-that very block (or table cell) under the same id, is carried by the text
-around it: each end keeps its offset while the text before it is unchanged,
-else its distance from the end while the text after it is (text inserted
-exactly at the edge of a range stays outside it), else -- text deleted around
-it, nothing put in its place -- it goes where the deleted text was. In
-repeated text a deletion or an insertion can be read in more than one place
-("ha ha ha!" less a "ha " lost the first, the second or the third), and a
-range is carried to what every reading agrees on. A reading must keep every
-code point whole: "ok 👍😀!" less its 👍 is not read as losing the 👍's second
-half and the 😀's first, which share a code unit. A reading that cuts a
-character a reader sees as one still counts, because a peer's own edit can
-cut one -- a Backspace takes one code point of a conjunct, of a Hangul
-syllable or of a letter and its accent -- so a selected character can be
-left partly behind ("कु" selected, "कि" before it deleted, and typing over
-the range replaces only the vowel sign). The range never takes in text the
-peer typed at its edge -- except a mark a peer adds to the range's last
-character in every reading, which stays with that character ("cafe" selected
-in "cafe!" and a combining acute added to its "e": the range is "café") --
-and it is never longer than it should be. The cost is that where the edit is
-ambiguous some of the selected text can be left out of the range -- or all of
-it, leaving a caret: for a deletion where the selection began, for an
-insertion before every place the inserted text could have gone, so never
-inside the peer's text, and never inside a character: where that place falls
-in one, at the character's start. Where two readings only just meet, the caret goes
-before every place too if some reading puts the meeting point inside the
-inserted text ("ha" selected and made "haha"), and otherwise stays where
-they meet (one "0" of "1000000" selected and a "0" typed: the caret stays
-between the same two "0"s). In text holding a lone surrogate every reading
-counts, since a peer's edit can complete one into a pair. Counted by
-offsets, an end can fall inside a character a reader sees as one (an emoji,
-a flag, a letter and its accent), and then it never moves over the reader's own text: a caret whose character
-a peer extends (an accent or a vowel sign added to it) goes past the peer's
-addition only; a whole character of the reader's that the counting cut is
-kept whole; and where the peer's edit joins the
-reader's text on both sides of the caret into one character (a deletion
-between them, a virama or ZWJ inserted there), the caret stays exactly
-between that text, and a range neither grows nor shrinks. A caret the
-reader's own typing left inside a character (a virama typed before a
-consonant, in Firefox) is left there too -- unless a peer's insertion leaves
-nothing of a range that starts there, and the caret it becomes goes to that
-character's start ("क्" typed before "म", the "म" selected, the peer making
-it "क्म्म": typing lands before the "क"). Where the caret is left inside a
-character, the editor cannot tell where the browser will type: Chromium and
-WebKit type at the end of that character, whatever offset they report. Where text
-was put in across an end, nothing says where the reader was, and focus leaves
-the editor as it does below. "Typing in" is read from focus, not from the
-window: a reader in another tab when the update lands keeps their caret. A
-block the peer turned into another text block (a paragraph into a heading)
-keeps its id, so its new element takes the caret the same way, and a mouse
-drag selecting in the block when the update lands goes on selecting from where
-it began -- in a shadow root too, where Safari reports a selection the mouse
-made as forward whichever way it was dragged, and the editor asks the press
-instead -- and a drag across blocks goes on selecting blocks, and scrolling
-where it is held at the window's edge, over any update that leaves the blocks
-shown in the same order, its own among them (one that reorders, adds or
-removes a shown block ends it at the blocks it held); a drag that has not
-left its own block yet when an update edits another block still becomes
-one when it does, in a read-only view too -- the browser's own drag over an
-update that leaves the blocks shown in the same order (over one that does
-not it stays the browser's drag: a text selection in its block, and in a
-read-only view, where the browser's selection runs across blocks, the blocks
-it covers at the release), and one the editor draws (begun beside the text, or
-back in its own block after crossing) over an update to other blocks whatever
-it does to their order: it goes on by the new one. A drag in a block an update
-rewrote goes on by word or by
-paragraph for a double- or triple-click drag, from
-the word or paragraph the browser selected for the press, to the word or
-paragraph at the caret nearest the pointer, as Chromium and Safari draw it in
-text of one direction, with words as `Intl.Segmenter` finds them. The known
-differences from the browser's own drag there: Firefox's runs on over a run of
-spaces at the caret to the next word; Firefox and Safari split some words
-differently at punctuation (`3.14`, `It's`); Safari's backward drag in
-right-to-left text treats spaces differently; and in mixed-direction text, at
-the visual edge of a run, the word reached can be the one on the other side --
-where the browsers' own drags lose the double-clicked word far more often. A
-Shift+double- or triple-click that leaves the reader's range and its direction
-exactly as they were -- Chromium's and Safari's Shift+double-click, which extend
-the range -- goes by character, as they draw it when that range was made by a
-click or a drag; made by a double- or triple-click, they go on by its word or
-paragraph and the editor by character. Firefox re-anchors every Shift double-
-or triple-click on the word or paragraph pressed, and the editor follows it,
-except where that word or paragraph is exactly the reader's range in the same
-direction, where the editor goes by character. These are known differences,
-and with the pointer exactly at the middle of a letter the editor's character
-can be one off Chromium's. The editor's own toolbar drawn over the text is no
-obstacle to such a drag: it reads the text under it. Carried past the edge of
-what the block can be seen in -- the window, or a pane or a dialog that
-scrolls the editor, at whatever size it is drawn (`transform: scale()`,
-`zoom`) -- through a block taller than that, it goes on selecting
-at the edge while the page or the pane scrolls, to the block's first line and
-its last. Under something the page
-draws over the text (a sticky bar) it keeps the range it had -- the browsers'
-own drags differ there: Chromium's and Safari's read the text under the bar,
-and so does Firefox's in a shadow root, while in a plain page it leaves the
-range -- and there are two halves to that at the window's edge: held there
-over text it can read, it goes on scrolling, over an update too; held there
-under such a thing (a fixed header), the page does not scroll, since it would
-scroll away from a range that cannot follow, and it scrolls again once the
-pointer is over text. A sticky header or footer inside a pane that scrolls the
-editor is the same thing: such a drag carried under it waits there, its range
-held and nothing scrolling, until the pointer is back over text. The reader's own edit in the block with the button
-still down (a `Backspace` over the range) ends such a drag. A
-Shift drag carried into another block and back is
-anchored where the browser anchored the selection for the press, as its own
-drag is -- Firefox keeps the reader's anchor, while Chromium and Safari on macOS
-take the end of the range farther from the click -- read as the end farther
-from the press, so a shadow root, where Safari reports every selection as
-forward, does not change it. A Shift press in a block other than the one
-holding the reader's caret or range, while that block is being typed in, does
-nothing -- not even follow a link: Shift extends a selection within its own
-block, on a link there too, and another table cell is another block for this. A
-Shift press with no such caret or range -- focus moved to a button on the page,
-or into the link editor, a block selection, nothing selected -- is a plain
-press, on the text or beside it: the caret where it lands (the start of a list
-item for its marker, the nearest cell for a table's border, a new paragraph
-below the last block), and a drag from it. A press scrolls only to show a
-caret it placed out of sight (the caption under a picture taller than the
-window, a cell scrolled out of its table), never the whole block. A Shift+click
-on a link in the reader's block, or a Shift press beside the text, extends the
-range from its end farther from the click, in every browser, so the text
-already selected stays selected -- Chromium and Safari on macOS do the same on
-plain text, while Firefox's own Shift+click keeps the range's anchor, so in
-Firefox the two can differ; ⌘/Ctrl+Shift+click follows the link, as
-⌘/Ctrl+click does. A click on a link opens the link editor just after the
-click -- unless the page moved focus elsewhere in its own listener for a
-pointer's click, or something newer happened first (a press, a key, a new
-document, a switch to read-only) -- and a selection can still be dragged away by
-a link inside it. Like a press, it never brings the whole block into view: it
-scrolls only as far as shows the end of the link, where that is out of sight
-(a script's `click()` on a link scrolled away) or cut by the window's edge (a
-few pixels), and closing the link editor -- `Escape` or Apply -- puts the
-selection back the same way. A read-only view keeps the browser's own Shift,
-whose selection across blocks becomes a block selection to copy -- from a
-range in a block's text, or from the caret a click on a divider, or beside a
-picture, leaves (a press on the picture itself places no caret in any browser,
-so a Shift+click from or onto it selects nothing: a known limit); after a block selection there is none, and a Shift+click is a plain
-click. Shift+arrow selects every block its range
-reaches, the next one as soon as the range reaches the start of its text. A
-pointer's selection is read when the button comes up: a triple-click selects
-its paragraph, not the next block, whose start some browsers end the paragraph
-at -- in a table's cell, that cell's text; on a collapsed toggle, its text, not
-the blocks it hides; on the last block, Safari (and Chrome right after a block
-selection) runs the selection on past the editor, and a copy takes the empty
-lines after the paragraph too, a known limit -- and an empty paragraph, a divider or a picture with no
-caption after it is selected only when the press was on it, as a Shift+click on
-it is, or when the selection began on it. A Shift+click beside the next block from the end of a block's text, which
-selects no character of either, selects both. A selection from a table's cell
-over the cells after it with text, to the next block, selects the table. A
-range the reader begins outside the editor is never
-made a block selection. A selection the reader begins in the page's own text,
-outside the editor, ends a block selection, wherever it is drawn to -- into
-the blocks too, where it stays the page's to copy -- in a shadow root as in the
-page (not around an iframe mount, whose frame does not hear the page's
-selection: there the block selection stays beside the page's range, and Mod+C
-copies the page's range), and so does one begun in another editor on the same page: the page has one
-selection, and it is no longer the blocks. The other editor's own drag across its
-blocks ends it too once it has selected text in the block it began in; a drag
-that leaves that block before selecting anything may leave the page no
-selection to read, and then does not (Chromium and Firefox; WebKit makes one
-when that editor is editable). Nor does a click on a page button. A composition
-in progress (an IME) is never let go of: it is carried from where it began,
-against the text before it -- the composing text is in no peer's document --
-and the browser commits it there. A table whose shape a peer changes (a row or
-column added or removed) is the exception: its cells have no ids, the editor
-does not look for the reader's cell by its coordinates or its text, and focus
-leaves the editor. A caret or
-range that survives in the block holding focus keeps its toolbar -- the one
-that was showing, while its range is still on screen: a toolbar `Escape`
-dismissed stays dismissed, so a collaborator's updates between presses -- to
-another block or to the very one the reader is in -- never hold `Escape` back
-from the block and the way out, and no toolbar is drawn at the window's edge
-for a range scrolled or pushed out of sight. The reader's own next change of
-the selection draws it as usual, also when a collaborator's update lands
-before the browser has reported that change, and so do undo and redo; a field
-on the page whose value the page sets (a title the same update changed) is not
-the reader's selection, and draws nothing (in Chromium, a field inside the
-editor's own shadow root still does) -- and
-formatting armed at
-the caret (`⌘B` with nothing selected) stays armed while that block keeps its
-id and its text. Armed formatting ends when the editor is made read-only, and
-it is never applied in a block that has become a code block or an equation.
-
-The editor never guesses where the reader was: block ids decide, and nothing
-else. A block selection keeps the blocks the new document still has under
-their ids, and `Shift`+arrow keeps growing from the end it was made from. When
-none of them is left and the editor held focus, the selection ends and focus
-leaves the editor, as it does after a panel that held focus -- whether every id
-is new (a reload from Markdown, a document made with ids of its own) or a peer
-deleted just the selected blocks: the blocks beside them are still there by
-id, but they are blocks the reader did not choose, and the key pressed for the
-selection (`Backspace`, `Delete`, a letter) edited them. The reader clicks or
-tabs back in, and a key pressed meanwhile lands nowhere. That includes
-`Backspace`, held or pressed again after other keys: a browser can read
-`Backspace` on the page as Back, so the editor cancels every one aimed at the
-page -- its `<body>`, or a `<dialog>` that `Tab` focused -- until the reader
-clicks, taps or puts focus on something else, as it does whenever a
-`setDocument`, now or after a debounce, takes away the block or the panel that
-held focus (in the page around an iframe mount too, where a `portalContainer`
-puts the panels), takes away the block a selection Safari kept for a page
-button was in, or `setEditable(false)` takes focus out of the editor or such a
-selection's block out of editing (an unlock that finds that selection still in
-one of the editor's blocks -- where it was, or moved by Safari's `Shift`+arrow
-during the lock -- gives `Backspace` back to it). With
-focus anywhere else the selection just ends, and nothing is announced.
-
-Because ids decide, a different document must not reuse the ids of the one
-it replaces. Two notes cloned from one template with the template's block ids
-are, to the editor, the same blocks: switching from one to the other keeps a
-block selection on the block with the same id -- the other note's "Notes"
-heading -- and `Backspace` deletes it. Give each document its own ids (a
-fresh `createBlock` per block, or `blocksFromMarkdown`), or call
-`clearBlockSelection()` (or move focus out of the editor) before switching.
-
-Guessing was tried and each guess cost something: found again by
-its position, a selection below blank paragraphs Markdown dropped put the
-caret blocks further down (seventy blank lines, sixty-nine blocks), and the
-next key was typed into a block nobody chose; found again by its content, a
-switch to another note made from the same template selected that note's own
-"Notes" heading, and `Backspace` deleted it. The same holds for the edits made
-on a block selection: when a `change` listener answers a delete, cut,
-duplicate, indent or move by loading a document with new ids, the caret or the
-selection that would follow is placed by id or not at all, and the
-announcement still says what the edit did ("Block deleted", "2 blocks
-duplicated"). A printable key typed over a block selection under such a
-listener is typed into the document, and focus then leaves the editor too:
-the paragraph it made has a new id, and looking for it by its content once
-typed the next key into an identical paragraph forty-nine blocks away. So a host that renames blocks on
-each update loses the block selection and focus on every one of them, and a
-text caret the same way (a caret is kept only in a block whose id survives,
-and in a table only while its shape does: a row or a column a peer adds or
-removes redraws the table, and the cell the caret was in is no longer known
-by its coordinates; within a surviving block -- whatever text type it now
-has -- or a cell of a table that kept its shape, it is carried by the text
-around it, above).
-Keep block ids stable across your own round trips -- `blocksFromMarkdown`
-makes new ones, so reuse the ids you already had where the content matches.
-
-`undo()` and `redo()` put the caret (or the block selection) back where the edit
-was made, so they move focus into the editor. A toolbar button that should keep
-focus for repeated presses has to take it back itself.
-
-`editable: false` is a hard contract: the document does not change. The controls
-the renderer draws stay reachable — a keyboard reader has to be able to move
-through them — but a read-only to-do checkbox, toggle chevron or image button
-does nothing rather than firing a `change` your persistence layer would write
-back as the author's revision. The image trigger and the callout icon say so,
-too: they are `disabled`, not silently inert — and an empty image draws no "Add
-an image" button at all, since a disabled prompt is still an authoring prompt.
-
-`destroy()` is final and idempotent. It unhooks every listener and takes the
-views out of the page, and afterwards `setDocument`, `setEditable` and the edit
-methods do nothing — the instance often outlives the mount point by a callback
-or two, and rendering into a root that has no listeners left produces content
-nothing can edit, style, or remove. One editor mounts on an element at a time:
-constructing a second on an element another editor holds throws until that one
-is destroyed, since both would draw into the same root.
-
 Every getter returns a copy, so callers cannot mutate editor state by reference.
 `getSelectionState()` gives you what you need to drive your own toolbar:
 
@@ -544,6 +268,356 @@ editor.on('selection', (state) => {
   boldButton.classList.toggle('is-active', state?.marks.includes('bold') ?? false);
 });
 ```
+
+```ts
+interface SelectionState {
+  blockId: string;
+  range: { start: number; end: number }; // OffsetRange; start <= end, direction is not reported
+  marks: readonly Mark[]; // at a caret: the armed marks, else those of the character before it
+  link: string | null;
+  cell?: { row: number; column: number }; // CellCoords, zero-based; only in a table (row 0 is the header)
+}
+interface HistoryState {
+  canUndo: boolean;
+  canRedo: boolean;
+}
+```
+
+Pass `state.cell` back to `focusRange` to restore a selection inside a table.
+
+### Methods
+
+None of the methods throws for an id the document does not have, a block of the
+wrong type, or a bad argument: each does nothing.
+
+- **`focus(id?, offset?)`, `focusRange(id, start, end, cell?)`.** Offsets are
+  clamped to the block's text. `focusRange` takes its ends in either order; a
+  `start` after `end` selects the same text with the focus at its start.
+  Without an id, `focus()` takes the first block that can hold a caret. Without
+  `cell`, a table means its first cell, and `focus(table, end)` is the end of
+  that cell. A divider, a block hidden in a collapsed toggle, or a `cell` given
+  for a block that is not a table answers `false`. Both emit `focus`, also for
+  the block that already has it.
+- **`setBlockType(id, type)`** converts the block and puts the caret at its end,
+  taking focus; one undo reverses it. What each conversion keeps is under
+  [Block types](#block-types). The type the block already has changes nothing
+  but still places the caret.
+- **`selectBlocks(ids)`** selects the listed blocks the reader can see (unknown,
+  repeated or hidden ids are ignored), moves focus to the editor and scrolls
+  the first one into view. A list with nothing selectable is `[]`.
+- **`toggleMark(mark)`** with nothing selected arms the mark for the next text
+  typed, and emits `selection`.
+- **`setLink(href)`** stores the URL as `sanitizeUrl` returns it
+  (`example.com` as `https://example.com/`). `null` removes the link, and
+  answers `true` even when there was none; an empty string is refused.
+- **`openLinkEditor()`** opens for the selected range, or for the whole link the
+  caret is in or beside. With neither, and in a code block or an equation,
+  nothing opens.
+- **`openMathEditor()`**: see [Math](#math).
+- **`undo()`, `redo()`** put the caret (or the block selection) back where the
+  edit was made, so they move focus into the editor. A toolbar button that
+  should keep focus for repeated presses has to take it back itself.
+
+### Events
+
+| Event            | Payload                  | Fires                                                                                                                                                                                                               |
+| ---------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `change`         | the document, a copy     | After every edit that changed the document, and after `setDocument` unless `silent`. One copy is shared by the listeners of an emit.                                                                                |
+| `history`        | `{ canUndo, canRedo }`   | After every commit (each keystroke of a typing run too), undo and redo, every `setDocument`, a `setEditable` that switches, and a `clearHistory` that cleared something. Not de-duplicated.                         |
+| `focus`          | `{ blockId }`            | When focus lands in a block's text or a table cell, and for every caret `focus()` or `focusRange()` places.                                                                                                         |
+| `selection`      | `SelectionState \| null` | On every change of the page's selection: `null` whenever it is not a caret or range inside one block or cell of this editor, a block selection included. Not while the link editor or the equation popover is open. |
+| `blockselection` | `{ ids }`                | When the set of selected blocks changes; ids in document order, `[]` on leaving.                                                                                                                                    |
+
+`canUndo` and `canRedo` are `false` while the editor is read-only.
+
+### Read-only and `destroy()`
+
+`editable: false` is a hard contract: the document does not change. The controls
+the renderer draws stay reachable, since a keyboard reader has to be able to
+move through them, but none of them fires a `change` your persistence layer
+would write back as the author's revision.
+
+- A read-only to-do checkbox and image button do nothing. The image trigger and
+  the callout icon are `disabled`, not silently inert, and an empty image draws
+  no "Add an image" button at all, since a disabled prompt is still an
+  authoring prompt.
+- A toggle's chevron still opens and closes the toggle for the reader, as view
+  state: the document keeps its `collapsed` and no `change` fires. What the
+  reader opened or closed is forgotten at the next `setDocument` and when
+  editing is turned on.
+- Read-only stops edits, not the host. `setDocument` still replaces the content
+  (and emits `change`), `selectBlocks` still selects for copying,
+  `clearHistory` still clears, and `focus` still answers (`false`, since
+  read-only text takes no caret).
+- A cut copies and deletes nothing; a paste is not handled; a drop is cancelled
+  and ignored.
+
+`destroy()` is final and idempotent. It unhooks every listener and takes the
+views out of the page, and afterwards `setDocument`, `setEditable` and the edit
+methods do nothing. (The instance often outlives the mount point by a callback
+or two, and rendering into a root that has no listeners left produces content
+nothing can edit, style, or remove.)
+
+- The instance can still be read: `getDocument()` and `getMarkdown()` return the
+  last document; `editable`, `canUndo` and `canRedo` are `false`.
+- Your listeners are dropped, so `off` is not needed.
+- Mounting adds the `neditor` class, `data-neditor-theme`, `tabindex="-1"` and,
+  when the element has no name of its own, an `aria-label`, plus `role="group"`
+  on an element with no role (a `div`, a `span`, a custom element). `destroy()`
+  takes away exactly what mounting added and puts back what it replaced.
+- The injected stylesheet stays in the page: it is shared by every editor in
+  that document or shadow root.
+
+One editor mounts on an element at a time: constructing a second on an element
+another editor holds throws until that one is destroyed, since both would draw
+into the same root.
+
+### `setDocument`
+
+`setDocument(doc, { silent: true })` replaces the content without emitting
+`change`. That is the call for loading a document your own `change` handler
+produced (a collaboration update, a reload), which would otherwise echo back
+into the same handler without end.
+
+`setDocument` is a reset, not an edit: it clears the undo history and emits
+`history`, and `change` unless `silent`, also when the document is the one
+already shown. In a read-only view it puts every toggle back as the document
+has it.
+
+It closes the editor's popovers and toolbars, since they describe the document
+being replaced. It never takes focus from where the reader is: focus outside
+the editor stays there. The only moves it makes are into the new element of the
+block the reader is in, when a peer changed that block's type, and out of the
+editor, when nothing says where the reader was.
+
+**When a panel held focus** (the link editor, the image and icon popovers, the
+table toolbar after `F10`), focus leaves the editor, to `<body>` or wherever
+the browser puts it. That is deliberate: the reader was typing into that panel,
+and the rest of what they type was meant for it. (Handed back to the block, the
+rest of a URL replaced the text the link was for, and `change` carried the edit
+out.) Typing that lands nowhere loses nothing; the reader clicks or tabs back
+in.
+
+- In a modal `<dialog>` the next `Escape` then reaches the dialog.
+- The selection one of those panels left in a block goes with it, because
+  Safari types into such a selection with focus on `<body>`.
+- Focus is taken off the hidden panel. Safari otherwise leaves it on an
+  invisible button, where the next `Backspace` goes back in history.
+
+**Focus anywhere else is left alone, and so is the reader's selection.** A
+button of your own toolbar that takes focus still acts on the range the reader
+made, when what arrives during the press is an update to another block. An
+update to the block the range is in, or one that renames the blocks, takes the
+range with it, and the button acts on nothing: the text the range was made in
+has been redrawn. (Safari's own reading of a selection in a redrawn block no
+longer agrees with itself, and the next key went into the middle of the block.)
+
+**An update that reorders the blocks** (the reader's own moved up or down,
+others moved across it) moves the other blocks around the one the reader is in.
+The caret, a range, a composition, and focus on a control in it (the to-do
+checkbox, the callout icon) all stay where they were. With focus on a button of
+your own, the block the reader's range is in stays put the same way.
+
+**Toolbars.** A caret or range that survives in the block holding focus keeps
+its toolbar: the one that was showing, while its range is still on screen.
+
+- A toolbar `Escape` dismissed stays dismissed, so a collaborator's updates
+  between presses, to another block or to the very one the reader is in, never
+  hold `Escape` back from the block and the way out.
+- No toolbar is drawn at the window's edge for a range scrolled or pushed out
+  of sight.
+- The reader's own next change of the selection draws it as usual, also when a
+  collaborator's update lands before the browser has reported that change. So
+  do undo and redo.
+- A field on the page whose value the page sets (a title the same update
+  changed) is not the reader's selection, and draws nothing. (In Chromium, a
+  field inside the editor's own shadow root still does.)
+
+**Armed formatting** (`⌘B` with nothing selected) stays armed while its block
+keeps its id and its content: its text and that text's formatting. It ends when
+the editor is made read-only, and it is never applied in a block that has
+become a code block or an equation.
+
+### `setEditable`
+
+A call that switches nothing (`false` on a read-only editor, `true` on an
+editable one, as a host re-asserting its state on every render makes) changes
+nothing at all: no selection, drag, panel, focus or event.
+
+**`setEditable(false)`** takes focus out of the editor the way `setDocument`
+does for a panel: off a focused panel, off a block that can no longer be typed
+in, off a control it disables (the image and callout buttons), and off the
+editor's root, ending a block selection. `Backspace` is held off as described
+[below](#when-focus-leaves-the-editor). It does the same for a selection Safari
+keeps in a block after a click on a page button, which Safari gives no focus
+while it goes on typing into the block.
+
+**`setEditable(true)`** gives a caret the lock took back to its block (an
+image's caption included), by id and at its offsets, carried as
+[below](#a-caret-through-a-peers-rewrite) if a `setDocument` changed the text
+meanwhile. A host that locks the editor round a save does not cost the reader
+their place.
+
+- Only as long as the reader has not clicked or put focus anywhere since; in an
+  iframe mount, anywhere in the page around the frame either.
+- Without scrolling to it.
+- It draws again only the toolbar that was showing at the lock, and the format
+  toolbar only while its range is on screen, as `setDocument` does.
+- Inside a page of another origin, whose focus the editor cannot read, it also
+  needs the window to have focus. So there, and only there, an unlock that
+  lands while the tab is in the background gives nothing back.
+- A block selection is not given back, and neither is a caret behind a panel
+  that held focus at the lock (the link editor, the table toolbar after `F10`):
+  the reader was in the panel.
+
+### Block ids decide
+
+The editor never guesses where the reader was: block ids decide, and nothing
+else.
+
+**A block selection** keeps the blocks the new document still has under their
+ids, and `Shift`+arrow keeps growing from the end it was made from. When none
+of them is left and the editor held focus, the selection ends and focus leaves
+the editor, as it does after a panel that held focus. That holds whether every
+id is new (a reload from Markdown, a document made with ids of its own) or a
+peer deleted just the selected blocks: the blocks beside them are still there
+by id, but they are blocks the reader did not choose, and the key pressed for
+the selection (`Backspace`, `Delete`, a letter) would edit them. "No blocks
+selected" is announced. With focus anywhere else the selection just ends, and
+nothing is announced.
+
+**A text caret** is kept only in a block whose id survives, and in a table only
+while its shape does. Within a surviving block (whatever text type it now has)
+or a cell of a table that kept its shape, it is carried by the text around it.
+A table whose shape a peer changes (a row or column added or removed) is
+redrawn: its cells have no ids, the editor does not look for the reader's cell
+by its coordinates or its text, and focus leaves the editor. So it does for an
+image a peer gives its first picture, or takes the picture from: the figure is
+redrawn, and a caret in its caption goes with it. A changed picture keeps it.
+
+**Edits made on a block selection** follow the same rule when a `change`
+listener answers a delete, cut, duplicate, indent or move by loading a document
+with new ids: the caret or the selection that would follow is placed by id or
+not at all, and the announcement still says what the edit did ("Block deleted",
+"2 blocks duplicated"). A printable key typed over a block selection under such
+a listener is typed into the document, and focus then leaves the editor too:
+the paragraph it made has a new id.
+
+So for a host:
+
+- **Keep block ids stable across your own round trips.** `blocksFromMarkdown`
+  makes new ones, so reuse the ids you already had where the content matches. A
+  host that renames blocks on each update loses the block selection, the caret
+  and focus on every one of them.
+- **A different document must not reuse the ids of the one it replaces.** Two
+  notes cloned from one template with the template's block ids are, to the
+  editor, the same blocks: switching from one to the other keeps a block
+  selection on the block with the same id (the other note's "Notes" heading)
+  and `Backspace` deletes it. Give each document its own ids (a fresh
+  `createBlock` per block, or `blocksFromMarkdown`), or call
+  `clearBlockSelection()` (or move focus out of the editor) before switching.
+
+Guessing was tried, and each guess edited a block nobody chose. By position, a
+selection below blank paragraphs Markdown dropped put the caret blocks further
+down (seventy blank lines, sixty-nine blocks). By content, a switch to another
+note made from the same template selected that note's own "Notes" heading, and
+the paragraph a key typed over a block selection was once found in an identical
+paragraph forty-nine blocks away.
+
+### When focus leaves the editor
+
+Where the rules above say focus leaves the editor, the reader clicks or tabs
+back in, and a key pressed meanwhile lands nowhere. That includes `Backspace`,
+held or pressed again after other keys. A browser can read `Backspace` on the
+page as Back, so the editor cancels every one aimed at the page (its `<body>`,
+or a `<dialog>` element that holds focus itself, as one `Tab` focused does)
+until the reader clicks, taps or puts focus on something else. It does so
+whenever:
+
+- a `setDocument`, now or after a debounce, takes away the block or the panel
+  that held focus (in the page around an iframe mount too, where a
+  `portalContainer` puts the panels);
+- a `setDocument` takes away the block a selection Safari kept for a page
+  button was in;
+- `setEditable(false)` takes focus out of the editor, or such a selection's
+  block out of editing. An unlock that finds that selection still in one of the
+  editor's blocks (where it was, or moved by Safari's `Shift`+arrow during the
+  lock) gives `Backspace` back to it.
+
+### A caret through a peer's rewrite
+
+When a peer rewrites the very block (or table cell) the reader is typing in,
+under the same id, the caret or range is carried by the text around it.
+
+- "Typing in" is read from focus, not from the window: a reader in another tab
+  when the update lands keeps their caret.
+- A block the peer turned into another text block (a paragraph into a heading)
+  keeps its id, so its new element takes the caret the same way.
+- A composition in progress (an IME) is never let go of. It is carried from
+  where it began, against the text before it (the composing text is in no
+  peer's document), and the browser commits it there.
+- Where text was put in across an end, nothing says where the reader was, and
+  focus leaves the editor.
+
+**Each end** keeps its offset while the text before it is unchanged; else its
+distance from the end while the text after it is; else (text deleted around it,
+nothing put in its place) it goes where the deleted text was. Text inserted
+exactly at the edge of a range stays outside it.
+
+**Replaced text** is read once. An end strictly inside it lets go, as above. An
+end at its edge keeps its side, so a range that was exactly the text a peer
+replaced is now exactly the text they put there ("cd" selected and made "XYZ"
+leaves "XYZ" selected), and a range around it still surrounds it. The rules
+below, which keep a peer's text out of the range, are about a pure insertion or
+deletion.
+
+**In repeated text** a deletion or an insertion can be read in more than one
+place ("ha ha ha!" less a "ha " lost the first, the second or the third), and a
+range is carried to what every reading agrees on.
+
+- A reading must keep every code point whole: "ok 👍😀!" less its 👍 is not
+  read as losing the 👍's second half and the 😀's first, which share a code
+  unit. In text holding a lone surrogate every reading counts, since a peer's
+  edit can complete one into a pair.
+- A reading that cuts a character a reader sees as one still counts, because a
+  peer's own edit can cut one: a Backspace takes one code point of a conjunct,
+  of a Hangul syllable or of a letter and its accent. So a selected character
+  can be left partly behind ("कु" selected, "कि" before it deleted, and typing
+  over the range replaces only the vowel sign).
+- The range never takes in text the peer typed at its edge, and it is never
+  longer than it should be. The exception is a mark a peer adds to the range's
+  last character in every reading, which stays with that character ("cafe"
+  selected in "cafe!" and a combining acute added to its "e": the range is
+  "café").
+- The cost: where the edit is ambiguous some of the selected text can be left
+  out of the range, or all of it, leaving a caret. For a deletion the caret is
+  where the selection began. For an insertion it is before every place the
+  inserted text could have gone, so never inside the peer's text, and never
+  inside a character: where that place falls in one, at the character's start.
+- Where two readings only just meet, the caret goes before every place too if
+  some reading puts the meeting point inside the inserted text ("ha" selected
+  and made "haha"), and otherwise stays where they meet (one "0" of "1000000"
+  selected and a "0" typed: the caret stays between the same two "0"s).
+
+**Inside a character.** Counted by offsets, an end can fall inside a character a
+reader sees as one (an emoji, a flag, a letter and its accent). Then it never
+moves over the reader's own text:
+
+- a caret whose character a peer extends (an accent or a vowel sign added to
+  it) goes past the peer's addition only;
+- a whole character of the reader's that the counting cut is kept whole;
+- where the peer's edit joins the reader's text on both sides of the caret into
+  one character (a deletion between them, a virama or ZWJ inserted there), the
+  caret stays exactly between that text, and a range neither grows nor shrinks;
+- a caret the reader's own typing left inside a character (a virama typed
+  before a consonant, in Firefox) is left there too. The exception is a peer's
+  insertion that leaves nothing of a range that starts there: the caret it
+  becomes goes to that character's start ("क्" typed before "म", the "म"
+  selected, the peer making it "क्म्म": typing lands before the "क").
+
+Where the caret is left inside a character, the editor cannot tell where the
+browser will type: Chromium and WebKit type at the end of that character,
+whatever offset they report.
 
 ## Rich text
 
@@ -566,28 +640,70 @@ you type picks it up — the same as any word processor. A partially bold
 selection reports Bold as inactive, so pressing it bolds the remainder rather
 than clearing what is already bold.
 
+- `⌘`/`Ctrl` means `⌘` on Apple platforms, where `Ctrl`+`B`/`E`/`K`/`A` stay the
+  system's caret keys, and `Ctrl` (or `Meta`) everywhere else. With `Alt` also
+  held no shortcut is taken.
+- In a code block or an equation the mark shortcuts do nothing; the key is
+  still taken, so the browser's own bold never runs. `⌘`/`Ctrl`+`K` with the
+  caret in plain text, where there is no link to edit, is left to the browser.
+- **The format toolbar** holds Bold, Italic, Underline, Strikethrough, Code,
+  Link and Inline equation. Each is named from `labels` and titled with its
+  shortcut, and the marks and Link carry `aria-pressed`. Its buttons are not
+  tab stops: it is a pointer's toolbar, and the shortcuts are the keyboard's.
+  It is not drawn in a code block or a display equation, over a selection of
+  formulas alone, while blocks are selected, in a read-only view, or while the
+  link or equation popover is open.
+
+### Links
+
 Clicking a link opens the link editor; `⌘`/`Ctrl`-click opens it in a new tab
-with `noopener,noreferrer`. In read-only mode every link click does the same —
+with `noopener,noreferrer`. In read-only mode every link click does the same:
 the handler always cancels the native navigation, so an unsafe `href` can never
 reach the browser by falling through.
 
-The link editor, the callout icon picker and the image popover all take focus,
-and all three close on a pointer that lands anywhere outside them, or when focus
-arrives anywhere outside them (`Tab` or `Shift`+`Tab` out, a click into another
-field) — leaving focus wherever it was put, rather than dragging the caret
-back. In an editor mounted in an iframe, the page around the frame counts as
-outside too, as long as the frame may reach it (same origin). The format and
-table toolbars go the same way when focus or a press leaves for the page (or
-the page around the frame) -- from the text, or from the table toolbar `F10`
-moved focus into -- and come back with focus. A range put in the text from
-outside, such as the match Firefox's Quick Find selects while focus stays in
-its find bar, draws neither. Switching to
-another window is not leaving: the popover is still there when you come back.
-Closing
-one from the inside does restore the range it was opened for, which is why
-`Escape` only dismisses the popover the current block (or table cell) opened:
-pressed anywhere else it does its usual job of stepping up from text to the
-block.
+- The link editor opens just after the click, unless the page moved focus
+  elsewhere in its own listener for a pointer's click, or something newer
+  happened first (a press, a key, a new document, a switch to read-only).
+- A selection can still be dragged away by a link inside it.
+- Like a press, a link click never brings the whole block into view. It scrolls
+  only as far as shows the end of the link, where that is out of sight (a
+  script's `click()` on a link scrolled away) or cut by the window's edge (a
+  few pixels). Closing the link editor, with `Escape` or Apply, puts the
+  selection back the same way.
+
+### Popovers and toolbars
+
+The link editor, the equation popover, the callout icon picker and the image
+popover all take focus, and all four close on a pointer that lands anywhere
+outside them, or when focus arrives anywhere outside them (`Tab` or
+`Shift`+`Tab` out, a click into another field), leaving focus wherever it was
+put rather than dragging the caret back.
+
+- **The link editor** is one field with Apply and, for an existing link,
+  Remove. `Enter` applies, an empty field removes the link, `Escape` cancels. A
+  URL the editor will not store keeps the dialog open with `labels.invalidUrl`
+  under the field, which is marked `aria-invalid` and described by the message
+  until it is edited.
+- A dialog that holds focus follows its anchor on a scroll or a resize; one the
+  reader has left is closed by it, and focus stays where they took it.
+- Known limit: the press is heard as it bubbles to the editor's document. A
+  page that stops `pointerdown` on the element pressed leaves a popover open
+  until focus moves.
+
+- In an editor mounted in an iframe, the page around the frame counts as
+  outside too, as long as the frame may reach it (same origin).
+- Switching to another window is not leaving: the popover is still there when
+  you come back.
+- Closing one from the inside does restore the range it was opened for, which
+  is why `Escape` only dismisses the popover the current block (or table cell)
+  opened: pressed anywhere else it does its usual job of stepping up from text
+  to the block.
+
+The format and table toolbars go the same way when focus or a press leaves for
+the page (or the page around the frame), from the text or from the table
+toolbar `F10` moved focus into, and come back with focus. A range put in the
+text from outside, such as the match Firefox's Quick Find selects while focus
+stays in its find bar, draws neither.
 
 ### Inline Markdown
 
@@ -595,6 +711,16 @@ These convert the moment you type the closing delimiter:
 
 `**bold**` `__bold__` `*italic*` `_italic_` `` `code` `` `~~strike~~` `<u>underline</u>` `$TeX$`
 `[text](url)` `[text](<url with spaces>)`
+
+An emphasis body cannot start or end with whitespace, so `3 * 4 * 5` stays as
+typed. `*` and `__` convert inside a word. `_x_` does not open straight after
+an ASCII letter, digit or underscore (`snake_case_name`), though it does after
+any other letter (`café_au_`). A single `~x~` is literal.
+
+Rules see the text as it stands once earlier spans have converted: `**a**_b_`
+leaves `_b_` literal, because the `_` then follows a letter. The character
+typed after a converted span does not inherit its formatting, and a span typed
+around marked text sets the mark, never toggles it: `**__a__**` is bold once.
 
 A delimiter typed _into_ an inline code run is code, and closes nothing: a `*`
 or a backtick typed at the end of `` `a*b` `` stays in it. (A span typed in plain
@@ -622,7 +748,9 @@ Code spans pair backtick runs by length, but a span typed with a single
 backtick closes on the first backtick of a longer run inside it, which has not
 arrived yet when it does: `` `a `` b` `` comes back as one code run holding
 the text a, two spaces and b (the backticks gone), where CommonMark keeps the two backticks, and a paste reads it the same way. Open
-such a span with a run longer than any inside it.
+such a span with a run longer than any inside it. A span opened with two or
+more backticks drops one space from each end when both ends have one, as
+CommonMark does; a single-backtick span keeps its spaces.
 
 The HTML spellings the Markdown writer uses for formatting that starts or ends
 with a space convert too: `<u>underline</u>`, `<strong>`, `<em>`, `<s>` and
@@ -644,6 +772,11 @@ code span that opened before its `<`, and it does not close inside a code span l
 before it. A
 plain link destination may hold balanced parentheses, as CommonMark allows
 (`[wiki](https://en.wikipedia.org/wiki/Foo_(bar))`).
+
+Some link syntax is not read, typed or pasted, and stays text: a title
+(`[a](url "title")`, on an image too), an empty label (`[](url)`), an empty
+destination, and an autolink of any scheme but `http` or `https`
+(`<mailto:a@b.test>`).
 
 Every inline rule reaches back about 2,000 characters for its opener, typed or
 pasted, and no further (pasted Markdown counts an escape such as `\_` as one
@@ -689,11 +822,19 @@ Typing these at the start of a paragraph converts the block:
 
 `# ` `## ` `### ` `- ` `* ` `+ ` `1. ` `1) ` `> ` `[] ` `[ ] ` `[x] ` ` ``` ` `$$` `---` `*** `
 
-`[x] ` makes a to-do that starts checked. `---` becomes a divider the moment the
-third dash is typed; `***` waits for the space after it, because `***` is also
-how `***bold italic***` begins. None of these fire in a code block or a display
-equation, and the slash menu does not open in either, or in an image caption,
-where `/` is ordinary text and a command would retype the block.
+`[x] ` (or `[X] `) makes a to-do that starts checked. `---` becomes a divider
+the moment the third dash is typed; `***` waits for the space after it, because
+`***` is also how `***bold italic***` begins.
+
+- **A block rule fires only in a paragraph**, never in a heading, a list item,
+  a quote or a table cell. So a to-do is typed `[] `, `[ ] ` or `[x] `, not
+  `- [ ] `: the `- ` has already made a bullet.
+- `1. ` stands for any number: typing `1986. ` makes a numbered item too, and
+  it is drawn `1.`, unlike a paste, which keeps `1986. A great year` as a
+  paragraph.
+- A prefix typed in front of existing text converts the block and keeps the
+  text. `---` makes the divider and moves the text into a paragraph after it;
+  `$$` and ` ``` ` take it as the block's literal text.
 
 ` ``` ` opens a code block only when nothing after it on its line holds a
 backtick, as a fence's info string may not in CommonMark: ` ``` ` typed in
@@ -710,134 +851,397 @@ otherwise convert the block and swallow the prefix you were clearing. The slash
 menu is the exception once it is open — it tracks the text either way, so
 backspacing narrows the query and deleting the `/` closes the menu.
 
+### The command menu
+
+`/` opens the command menu at the start of a block or after a space, so a URL
+or a fraction never opens it. It does not open in a code block, an equation, an
+image caption or a table cell, where `/` is ordinary text and a command would
+retype the block.
+
+- It lists, in order: Text, Heading 1 to 3, Bulleted list, Numbered list, To-do
+  list, Quote, Code, Equation, Callout, Toggle list, Image, Table, Divider.
+- What follows the `/` filters the list, case-insensitively: an entry stays
+  while its `label` contains the query or one of its `keywords` starts with it.
+  A query that matches nothing closes the menu and leaves the text as typed; so
+  does moving the caret back past the `/`.
+- `↑`/`↓` move the highlight and wrap; `Enter` or `Tab` applies the highlighted
+  command; `Escape` closes the menu and leaves the text. `Shift`+`Enter` and
+  `Shift`+`Tab` close it and then do what they do without it. A press outside
+  it closes it.
+- Applying a command removes the `/` and the query from the block. Divider
+  keeps the block's text in a new paragraph after the rule; Image opens the
+  image popover at once.
+
 ## Block selection and drag handles
 
-Hovering a block reveals a gutter to its left: **+** inserts a paragraph below
-the block and everything nested under it (a collapsed toggle keeps its children),
-and the **⠿** handle selects on click and reorders on drag. The two controls
-are centred on the first line of the block's text, whatever its size (a
-heading, a callout, a table's first row); a divider has them centred on the
-rule, and a picture or a display equation at its top. A first line that
-inline content makes taller than the block's line height (a tall inline
-formula) has its text a few pixels lower than the controls. No press that
-selects a block scrolls to it -- a click on the handle, a press on a divider or
-a picture, a long press, a read-only view's `Shift`+click: the block is under
-the pointer, and one the window's edge cuts stays where it is. The keyboard
-does bring a block it selects into view, `Enter` on the handle included;
-`Shift`+`↑`/`↓` brings the end of the selection it moves, growing or
-shrinking, not the block the selection grows from -- from its first step out
-of the text, which takes in the next block and shows it. A `setDocument` keeps the
-gutter beside the block it was showing for, wherever that block now is (gone,
-the gutter hides), and draws none where none was showing.
-Dragging shows a drop
-indicator, and `Escape` mid-drag abandons it and does nothing else: the dragged
-blocks stay selected and focus stays in the editor. Dragging a handle that
-belongs to an existing selection moves the whole selection, and a selection with
-gaps in it moves as one contiguous group — the blocks land together at the drop,
-in document order, and whatever sat between them stays where it was. Dropped
-among a parent's children, the blocks join them at their depth, and a block
-that was not moved keeps its parent -- the nearest shallower block above it --
-unless that parent was moved; one whose parent was moved goes with the block
-before it. A drop never makes a block shallower, except where it would
-otherwise sit more than one level below the block above it (at the top of the
-document, below nothing): a toggle's child dropped below the next top-level block
-becomes that block's child. To take a block out of its parent use `Shift`+`Tab`
-or `Backspace` at the start of its text. Holding
-the pointer near the top or bottom edge of the visible part of a scroll
-container scrolls it, faster the closer the pointer is, so a block can be moved
-further than one screen. The nearest scrolling ancestor goes first (a `<body>`
-that scrolls itself counts); once it can go no further, or while its own edge
-is off-screen -- a pane taller than the window -- the next one out scrolls
-instead, ending at the page; for an editor in a same-origin iframe, at the page
-around the frame, read at the scale the frame is drawn at (a frame under a
-`transform: scale()` or `zoom` whose window cannot be read exactly ends the
-walk there). A press that lands in an edge band does not scroll until the
-pointer moves past it towards that edge. An undo, a redo or any other
-change to the document mid-drag ends the drag, since the gap it was aiming at
-belonged to the document before the change.
+The two selection modes are mutually exclusive, in both directions. Entering
+block selection takes the caret out of the document, so the format toolbar
+hides and keystrokes address blocks rather than characters. Placing a caret
+leaves block selection, so `focus()`, `focusRange()` and `setBlockType()` end it
+rather than leaving an invisible selection to swallow the next key.
+
+- `focus()` and `focusRange()` return `false` when there is nowhere to put the
+  caret, and whenever the block did not take focus (in a read-only editor, or
+  one made inert by a modal `<dialog>` elsewhere on the page), and then change
+  nothing, block selection included.
+- An empty selection is not a mode: deselecting the last block returns to the
+  text rather than holding the root focused with nothing selected.
+
+```js
+editor.on('blockselection', ({ ids }) => {
+  deleteButton.disabled = ids.length === 0;
+});
+```
+
+### The gutter
+
+Hovering a block reveals a gutter on its reading-start side (the left; the right
+under `dir="rtl"`): **+** inserts a paragraph below the block and everything
+nested under it (a collapsed toggle keeps its children), at the block's depth,
+and puts the caret in it; the **⠿** handle selects on click and reorders on
+drag.
+
+- The two controls are centred on the first line of the block's text, whatever
+  its size (a heading, a callout, a table's first row); a divider has them
+  centred on the rule, and a picture or a display equation at its top. A first
+  line that inline content makes taller than the block's line height (a tall
+  inline formula) has its text a few pixels lower than the controls.
+- `Shift`+click on a handle extends the block selection from the block it grows
+  from to that one. `⌘`/`Ctrl`+click adds the block to the selection or takes
+  it out; taking the last one out puts the caret back in its text.
+- The gutter is drawn only in an editable editor with `dragHandles` on.
+  `setEditable(false)` hides it, and ends a handle drag in flight without
+  moving anything.
+- The gutter reserves `--neditor-gutter-width` on that side of each block. Set
+  it to `0` to reclaim that space; the handles will then overlap the text.
+- A `setDocument` keeps the gutter beside the block it was showing for, wherever
+  that block now is (gone, the gutter hides), and draws none where none was
+  showing.
+
+**What scrolls a selected block into view.** No press that selects a block
+scrolls to it: a click on the handle, a press on a divider, a long press, a
+read-only view's `Shift`+click. The block is under the pointer, and one the
+window's edge cuts stays where it is. (The one exception: `⌘`/`Ctrl`+click on
+the handle of the only selected block, which puts the caret back in that block
+and shows it.) The keyboard does bring a block it selects into view, and so
+does a script's `click()` on the handle. `Shift`+`↑`/`↓` brings the end of the
+selection it moves, growing or shrinking, not the block the selection grows
+from, from its first step out of the text, which takes in the next block and
+shows it.
+
+A press on a picture opens the image popover, and one beside it puts the caret
+in its caption; neither selects the block.
+
+### Dragging a handle
+
+A handle press becomes a drag once the pointer has moved 4px up or down
+(sideways travel never starts one); before that it is a click. Dragging shows a
+drop indicator at the gap nearest the pointer: above a block while the pointer
+is over its upper half, below it over its lower.
+
+Dragging a handle selects what it drags. Dragging one that belongs to an
+existing selection moves the whole selection, and a selection with gaps in it
+moves as one contiguous group: the blocks land together at the drop, in
+document order, and whatever sat between them stays where it was. After the
+drop the moved blocks are the block selection and focus is on the editor; one
+undo takes the move back.
+
+- **Depth.** Dropped among a parent's children, the blocks join them at their
+  depth. A drop never makes a block shallower, except where it would otherwise
+  sit more than one level below the block above it (at the top of the
+  document, below nothing): a toggle's child dropped below the next top-level
+  block becomes that block's child. To take a block out of its parent use
+  `Shift`+`Tab` or `Backspace` at the start of its text.
+- **Parents.** A block that was not moved keeps its parent (the nearest
+  shallower block above it) unless that parent was moved; one whose parent was
+  moved goes with the block before it.
+- Depth is re-clamped after every structural change, so a block can never end
+  up indented under nothing: dragging a nested item to the top pulls it to the
+  root.
+- **`Escape` mid-drag** abandons it and does nothing else: the dragged blocks
+  stay selected and focus stays in the editor.
+- **An undo, a redo or any other change to the document mid-drag** ends the
+  drag, since the gap it was aiming at belonged to the document before the
+  change.
+
+**Edge autoscroll.** Holding the pointer near the top or bottom edge of the
+visible part of a scroll container scrolls it, faster the closer the pointer
+is, so a block can be moved further than one screen. The band at each edge is
+48px deep, and the scroll reaches 24px a frame at the edge and past it; a
+scroller showing 96px or less of itself has no bands. Nothing scrolls sideways.
+
+- The nearest scrolling ancestor goes first (a `<body>` that scrolls itself
+  counts). Once it can go no further, or while its own edge is off-screen (a
+  pane taller than the window), the next one out scrolls instead, ending at the
+  page.
+- For an editor in a same-origin iframe the walk ends at the page around the
+  frame, read at the scale the frame is drawn at. A frame under a
+  `transform: scale()` or `zoom` whose window cannot be read exactly ends the
+  walk there.
+- A handle drag scrolls from the moment it is a drag. A text drag (below) that
+  began with a press inside an edge band does not scroll until the pointer
+  moves past the press towards that edge.
+
+### Touch
 
 On touch there is no hover to reveal any of this, so a tap on a block shows the
-gutter for it and a **long press** (500 ms, allowing 10 px of drift) selects the
-block — drifting further is a scroll, not a press. The gutter shown that way
-stays until the next tap moves it, because a touch pointer ends by firing the
-same `pointerleave` a mouse sends on its way out. The handle sets
-`touch-action: none` so a drag on it is not stolen for scrolling, and the drag
-takes pointer capture, so a finger that leaves the window still ends the drag
-rather than leaving it live. Pointer capture also aims the click that follows a
-drag at the handle; that click is treated as the tail of the drag, not a new
-one, so dropping a multi-block selection does not collapse it.
+gutter for it, and a **long press** (500 ms, allowing 10 px of drift) selects the
+block; drifting further is a scroll, not a press.
+
+- The gutter shown that way stays until the next tap moves it, because a touch
+  pointer ends by firing the same `pointerleave` a mouse sends on its way out.
+- The handle sets `touch-action: none` so a drag on it is not stolen for
+  scrolling, and the drag takes pointer capture, so a finger that leaves the
+  window still ends the drag rather than leaving it live.
+- Pointer capture also aims the click that follows a drag at the handle. That
+  click is treated as the tail of the drag, not a new one, so dropping a
+  multi-block selection does not collapse it.
+- A finger dragging across text is the browser's scroll, so touch never starts
+  a text drag across blocks; the long press is the touch way into block
+  selection.
+- The long press, like the gutter, is offered only while the editor is
+  editable: in a read-only view a finger held on a block is the browser's own
+  long-press text selection.
 
 The long press was verified with synthetic pointer events, not on hardware; on a
 real device it shares the gesture with the browser's own long-press text
 selection, so check it on your target platforms before relying on it.
 
-Dragging from one block's text into another with a mouse or pen selects whole
-blocks as you go; dragging back into the block it started in turns it back into
-a text selection, from where the press landed to the pointer -- or, where that
-block has no text to come back to (a divider, a picture; a block whose text a
-`setDocument` replaced whole mid-drag), selects that block alone. A press beside
-the text -- on a list marker, a table's border, a block's margin or the editor's
-padding -- puts the caret in the nearest text and starts the same gesture from
-there once the pointer has moved a few pixels (before that it is a click). The
-same edge autoscroll applies, and `Escape` ends the gesture while
-keeping what it has selected; so does a change to the document mid-gesture,
-an undo included. A `setEditable(false)` that takes editing away mid-gesture
-ends it and the block selection with it -- or finds it ended already, by
-`Escape` or an update, with the button still down -- and it stays ended until
-the next press: what the browser goes on selecting with the button still down is not
-taken up at the release, and no selection across blocks is left there, in a
-shadow root or out of one (a
-range inside one block is the browser's own, and stays). A `setEditable` call
-that switches nothing is no lock: a read-only view's drag across blocks goes
-on through it, and through a `setDocument`, and selects the blocks it covers
-(one that reorders the blocks after the drag has begun selecting them ends it
-at the blocks it held, as in an editable view, and the release leaves no
-selection of the browser's beside them). A
-known limit in Safari: while a drag across blocks is held, Safari keeps a
-caret of its own (a range, after an update rebuilt the block the drag began
-in) in the block under the pointer; nothing is drawn for it and keys act on
-the block selection, and the release takes it out. Beside the text, a right or middle press leaves the caret
-and any range where they were, `Shift` and a press extends a range to the
-nearest point of its own block, and a press on a scrollbar only scrolls. A
-finger doing the same is the browser's scroll, so touch
-never starts one; a long press is the touch way into block selection.
-Every block is its own `contenteditable`, and browsers confine a selection to a
-single editing host, so the gesture is tracked directly rather than read back
-from a DOM range that never spans blocks.
+### Selecting with the pointer
 
-Blocks can also be selected as units from the keyboard. `Escape` in text steps up
-to the block containing the caret; `Shift`+`↑`/`↓` once the selection's moving end
-is at a block edge extends into whole blocks — so from the middle of a line the
-first press selects to the edge and the second takes the blocks; `⌘A` takes the
-block's text, and a second `⌘A` takes every block.
+Every block is its own `contenteditable`, and browsers confine a selection to a
+single editing host, so a drag across blocks is tracked directly rather than
+read back from a DOM range that never spans blocks.
+
+**Across blocks.** Dragging from one block's text into another with a mouse or
+pen selects whole blocks as you go. Dragging back into the block it started in
+turns it back into a text selection, from where the press landed to the
+pointer. Where that block has no text to come back to (a divider, a picture; a
+block whose text a `setDocument` replaced whole mid-drag), it selects that
+block alone. The edge autoscroll above applies. The block the drag is over is
+the one at the pointer's height, wherever the pointer is sideways, outside the
+editor too.
+
+**A press beside the text** (on a list marker, a table's border, a block's
+margin or the editor's padding) puts the caret in the nearest text: the start
+of a list item for its marker, the nearest cell for a table's border. It starts
+the same drag from there once the pointer has moved 4px in any direction;
+before that it is a click. Such a press is always a single press: a
+double-click beside the text selects no word.
+
+A press below the last block puts the caret in that block when it is an empty
+text block, and in a new paragraph after it otherwise; no drag starts from it.
+In a read-only view a press beside the text ends a block selection and does
+nothing else.
+
+- A right or middle press leaves the caret and any range where they were.
+- A press on a scrollbar only scrolls.
+- A press scrolls only to show a caret it placed out of sight (the caption
+  under a picture taller than the window, a cell scrolled out of its table),
+  never the whole block.
+
+**`Shift`.** Shift extends a selection within its own block, on a link there
+too, and another table cell is another block for this.
+
+- A Shift press in a block other than the one holding the reader's caret or
+  range, while that block is being typed in, does nothing, not even follow a
+  link.
+- A Shift+click on a link in the reader's block, or a Shift press beside the
+  text, extends the range to the nearest point of its own block, from its end
+  farther from the click, in every browser, so the text already selected stays
+  selected. Chromium and Safari on
+  macOS do the same on plain text, while Firefox's own Shift+click keeps the
+  range's anchor, so in Firefox the two can differ.
+- A Shift+click on a formula in the reader's block extends the range over the
+  whole formula, and opens no equation popover.
+- A Shift press with no such caret or range (focus moved to a button on the
+  page, or into the link editor; a block selection; nothing selected) is a
+  plain press, on the text or beside it: the caret where it lands, and a drag
+  from it.
+- `⌘`/`Ctrl`+`Shift`+click follows a link, as `⌘`/`Ctrl`+click does.
+
+**How a drag ends.**
+
+- `Escape` ends the gesture while keeping what it has selected.
+- An edit or an undo mid-gesture ends it. A `setDocument` does not where the
+  drag can go on through it (below).
+- The reader's own edit in the block with the button still down (a `Backspace`
+  over the range) ends a drag the editor is drawing.
+- A `setEditable(false)` that takes editing away mid-gesture ends it and the
+  block selection with it, or finds it ended already, by `Escape` or an update,
+  with the button still down. It stays ended until the next press: what the
+  browser goes on selecting with the button still down is not taken up at the
+  release, and no selection across blocks is left there, in a shadow root or
+  out of one. (A range inside one block is the browser's own, and stays.)
+- A `setEditable` call that switches nothing is no lock: a read-only view's
+  drag across blocks goes on through it.
+
+**Known limit, Safari.** While a drag across blocks is held, Safari keeps a
+caret of its own (a range, after an update rebuilt the block the drag began in)
+in the block under the pointer. Nothing is drawn for it, keys act on the block
+selection, and the release takes it out.
+
+### A drag while the document updates
+
+A `setDocument` that lands during a drag does not end it where the editor can
+still tell what the reader is selecting.
+
+- **A drag across blocks** goes on selecting blocks, and scrolling where it is
+  held at the window's edge, over any update that leaves the blocks shown in
+  the same order, its own among them. One that reorders, adds or removes a
+  shown block ends it at the blocks it held (in a read-only view too, where the
+  release then leaves no selection of the browser's beside them).
+- **A drag that has not left its own block** when an update edits another block
+  still becomes a block selection when it does leave, in a read-only view too.
+  That is the browser's own drag, over an update that leaves the blocks shown
+  in the same order. Over one that does not, it stays the browser's drag: a
+  text selection in its block, and in a read-only view, where the browser's
+  selection runs across blocks, the blocks it covers at the release.
+- **A drag the editor draws** (begun beside the text, or back in its own block
+  after crossing) goes on over an update to other blocks whatever it does to
+  their order: it goes on by the new one.
+- **A drag in a block the update rewrote** goes on selecting from where it
+  began, drawn by the editor. In a shadow root too, where Safari reports a
+  selection the mouse made as forward whichever way it was dragged, and the
+  editor asks the press instead.
+
+**By word or paragraph.** A double- or triple-click drag in a rewritten block
+goes on by word or by paragraph: from the word or paragraph the browser
+selected for the press, to the word or paragraph at the caret nearest the
+pointer, as Chromium and Safari draw it in text of one direction, with words as
+`Intl.Segmenter` finds them. Known differences from the browser's own drag:
+
+- Firefox's runs on over a run of spaces at the caret to the next word.
+- Firefox and Safari split some words differently at punctuation (`3.14`,
+  `It's`).
+- Safari's backward drag in right-to-left text treats spaces differently.
+- In mixed-direction text, at the visual edge of a run, the word reached can be
+  the one on the other side (where the browsers' own drags lose the
+  double-clicked word far more often).
+- With the pointer exactly at the middle of a letter, the editor's character
+  can be one off Chromium's.
+
+**Shift multi-clicks.** A Shift+double- or triple-click that leaves the reader's
+range and its direction exactly as they were (Chromium's and Safari's
+Shift+double-click, which extend the range) goes by character, as they draw it
+when that range was made by a click or a drag. Known differences:
+
+- Where that range was made by a double- or triple-click, they go on by its
+  word or paragraph and the editor by character.
+- Firefox re-anchors every Shift double- or triple-click on the word or
+  paragraph pressed, and the editor follows it, except where that word or
+  paragraph is exactly the reader's range in the same direction, where the
+  editor goes by character.
+
+**A Shift drag carried into another block and back** is anchored where the
+browser anchored the selection for the press, as its own drag is. Firefox keeps
+the reader's anchor, while Chromium and Safari on macOS take the end of the
+range farther from the click. It is read as the end farther from the press, so
+a shadow root, where Safari reports every selection as forward, does not change
+it.
+
+**What is drawn over the text.**
+
+- The editor's own toolbar is no obstacle to such a drag: it reads the text
+  under it.
+- Under something the page draws over the text (a sticky bar) the drag keeps
+  the range it had. The browsers' own drags differ there: Chromium's and
+  Safari's read the text under the bar, and so does Firefox's in a shadow root,
+  while in a plain page it leaves the range.
+- Held at the window's edge over text it can read, it goes on scrolling, over
+  an update too. Held there under such a thing (a fixed header), the page does
+  not scroll, since it would scroll away from a range that cannot follow; it
+  scrolls again once the pointer is over text. A sticky header or footer inside
+  a pane that scrolls the editor is the same: the drag waits there, its range
+  held and nothing scrolling, until the pointer is back over text.
+- Carried past the edge of what the block can be seen in (the window, or a
+  pane or a dialog that scrolls the editor, at whatever size it is drawn:
+  `transform: scale()`, `zoom`) through a block taller than that, it goes on
+  selecting at the edge while the page or the pane scrolls, to the block's
+  first line and its last.
+
+### Selecting in a read-only view
+
+A read-only view keeps the browser's own selection, which runs across blocks,
+and the editor makes it a block selection to copy.
+
+- **`Shift`+click** selects blocks from a range in a block's text, or from the
+  caret a click on a divider, or beside a picture, leaves. After a block
+  selection there is no such range or caret, and a Shift+click is a plain
+  click. Known limit: a press on the picture itself places no caret in any
+  browser, so a Shift+click from or onto it selects nothing.
+- **`Shift`+arrow** selects every block its range reaches, the next one as soon
+  as the range reaches the start of its text.
+- **A pointer's selection is read when the button comes up.**
+  - A triple-click selects its paragraph, not the next block, whose start some
+    browsers end the paragraph at. In a table's cell, that cell's text; on a
+    collapsed toggle, its text, not the blocks it hides.
+  - An empty paragraph, a divider or a picture with no caption after the
+    selection is selected only when the press was on it, as a Shift+click on it
+    is, or when the selection began on it.
+  - A Shift+click beside the next block from the end of a block's text, which
+    selects no character of either, selects both.
+  - A selection from a table's cell over the cells after it with text, to the
+    next block, selects the table.
+  - Known limit: on the last block, Safari (and Chrome right after a block
+    selection) runs a triple-click's selection on past the editor, and a copy
+    takes the empty lines after the paragraph too.
+- **A range the reader begins outside the editor is never made a block
+  selection.**
+- **A selection the reader begins in the page's own text ends a block
+  selection**, wherever it is drawn to. Into the blocks too, where it stays the
+  page's to copy; in a shadow root as in the page. The page has one selection,
+  and it is no longer the blocks.
+  - Not around an iframe mount, whose frame does not hear the page's selection:
+    there the block selection stays beside the page's range, and Mod+C copies
+    the page's range.
+  - So does one begun in another editor on the same page. The other editor's
+    own drag across its blocks ends it too once it has selected text in the
+    block it began in. A drag that leaves that block before selecting anything
+    may leave the page no selection to read, and then does not (Chromium and
+    Firefox; WebKit makes one when that editor is editable).
+  - A click on a page button does not.
+- A `setDocument` mid-drag does not end a read-only drag across blocks, which
+  selects the blocks it covers, except as under
+  [A drag while the document updates](#a-drag-while-the-document-updates).
+
+### From the keyboard
+
+`Escape` in text steps up to the block containing the caret. `Shift`+`↑`/`↓`
+once the selection's moving end is at a block edge extends into whole blocks,
+so from the middle of a line the first press selects to the edge and the second
+takes the blocks. `⌘`/`Ctrl`+`A` takes the block's text, and a second one takes
+every block; in an empty block the first press takes every block.
 
 With blocks selected:
 
-| Key                            | Action                                                                            |
-| ------------------------------ | --------------------------------------------------------------------------------- |
-| `↑` / `↓`                      | Move the selection.³                                                              |
-| `Shift` + `↑`/`↓`              | Extend it.                                                                        |
-| `⌘`/`Ctrl` + `Shift` + `↑`/`↓` | Move the blocks, as one contiguous group.⁴                                        |
-| `Tab` / `Shift` + `Tab`        | Indent / outdent each one.²                                                       |
-| `Backspace` / `Delete`         | Delete them.                                                                      |
-| `⌘`/`Ctrl` + `D`               | Duplicate them, after what they hold.                                             |
-| `⌘`/`Ctrl` + `C` / `X`         | Copy or cut, as Markdown and HTML.                                                |
-| Any character                  | Replace them with a paragraph holding it (an IME or a dead key composes into it). |
-| `Enter`                        | Drop back into the text of the last one.¹                                         |
-| `Escape`                       | Leave the editor.                                                                 |
+| Key                            | Action                                                                             |
+| ------------------------------ | ---------------------------------------------------------------------------------- |
+| `↑` / `↓`                      | Move the selection.³                                                               |
+| `Shift` + `↑`/`↓`              | Extend it.                                                                         |
+| `⌘`/`Ctrl` + `Shift` + `↑`/`↓` | Move the blocks, as one contiguous group.⁴                                         |
+| `⌘`/`Ctrl` + `A`               | Select every block.                                                                |
+| `Tab` / `Shift` + `Tab`        | Indent / outdent each one.²                                                        |
+| `Backspace` / `Delete`         | Delete them.                                                                       |
+| `⌘`/`Ctrl` + `D`               | Duplicate them, after what they hold.                                              |
+| `⌘`/`Ctrl` + `C` / `X`         | Copy or cut, as Markdown and HTML.                                                 |
+| Any character                  | Replace them with a paragraph holding it (an IME or a dead key composes into it).⁵ |
+| `Enter`                        | Drop back into the text of the last one.¹                                          |
+| `Escape`                       | Leave the editor.                                                                  |
 
 ¹ The last one that has text: a divider has no caret to take, so `Enter` walks
-back through the selection and, if none of it can hold one, keeps the selection
-— unless that is a divider ending the document, when `Enter` opens a paragraph
+back through the selection and, if none of it can hold one, keeps the selection.
+The exception is a divider ending the document, when `Enter` opens a paragraph
 after it.
 
 ² Each block moves one level on its own, as far as it can: never more than one
 level below the block above it as that block now stands, nor past the depth
 limit. So the selection's shape is not preserved: a block already at the root
 stays there while its selected children come out to meet it, and when the
-first block cannot indent, the rest indent under it. When nothing can move, `Tab` is not swallowed: the caret goes back into the
-last selected block (the first, for `Shift`+`Tab`) and focus moves on from
-there, exactly as it would from the text of that block.
+first block cannot indent, the rest indent under it. When nothing can move,
+`Tab` is not swallowed: the caret goes back into the last selected block (the
+first, for `Shift`+`Tab`) and focus moves on from there, exactly as it would
+from the text of that block.
 
 ³ `↓` on a divider that ends the document opens a paragraph after it: it is the
 keyboard's only way below one.
@@ -846,34 +1250,21 @@ keyboard's only way below one.
 unless that block is shallower than the selection: then it is one step, which
 is how a block moves out of a list.
 
+⁵ The space bar included, with no modifier but `Shift` (`⌥` on Apple platforms
+and AltGr elsewhere type their character). The paragraph takes the depth of the
+first selected block.
+
+The undo and redo keys work with blocks selected. `⌘`/`Ctrl`+`D` duplicates only
+there; in text it is the browser's. In a read-only view only `Escape`,
+`⌘`/`Ctrl`+`A` and copy act on a block selection: the arrows and `Enter` are
+left to the browser.
+
 Undoing an edit made on a block selection brings the selection back with the
-blocks; deleting one lands the caret on the nearest block that can hold it (the
-end of a table before it is its last cell), or selects that neighbour when none
-can -- found by id: when a `change` listener has renamed them all, focus leaves
-the editor instead (see `setDocument` above).
-
-The two modes are mutually exclusive, in both directions: entering block selection
-takes the caret out of the document, so the format toolbar hides and keystrokes
-address blocks rather than characters — and placing a caret leaves block
-selection, so `focus()`, `focusRange()` and `setBlockType()` end it rather than
-leaving an invisible selection to swallow the next key. Both return `false` when
-there is nowhere to put the caret, and whenever the block did not take focus --
-in a read-only editor, or one made inert by a modal `<dialog>` elsewhere on the
-page -- and then change nothing, block selection included. An empty selection is not a mode: deselecting
-the last block returns to the text rather than holding the root focused with
-nothing selected.
-
-Depth is re-clamped after every structural change, so a block can never end up
-indented under nothing — dragging a nested item to the top pulls it to the root.
-
-The gutter reserves `--neditor-gutter-width` on the left of each block. Set it to
-`0` to reclaim that space; the handles will then overlap the text.
-
-```js
-editor.on('blockselection', ({ ids }) => {
-  deleteButton.disabled = ids.length === 0;
-});
-```
+blocks. Deleting one lands the caret at the start of the first block after them
+that can hold it, else at the end of the nearest before (the end of a table is
+its last cell), or selects that neighbour when none can. Deleting every block
+leaves one empty paragraph. It is found by id: when a `change` listener has renamed them all, focus
+leaves the editor instead (see [Block ids decide](#block-ids-decide)).
 
 ## Accessibility
 
@@ -881,12 +1272,17 @@ Blocks keep their semantic element — a heading is an `<h1>`, a quote a
 `<blockquote>` — so heading navigation and document structure work. Nothing
 overrides those with `role="textbox"`.
 
-**Keyboard.** Every control is reachable: the toggle chevron, the callout icon
-and the image are real tab stops in every engine, WebKit included (the last two
-only while the editor is editable — read-only, they are `disabled` rather than
-stops that do nothing), and `F10` inside a table moves focus into the
-row/column toolbar, where arrows move between commands and `Escape` returns to
-the cell, with the caret or range it had there (backward ranges included). The
+**Keyboard.** Every control is reachable, as a tab stop or by a key. The toggle
+chevron, the callout icon and the image are real tab stops in every engine,
+WebKit included (the last two only while the editor is editable — read-only,
+they are `disabled` rather than stops that do nothing). The gutter's **+** and
+handle and an editable to-do's checkbox are not stops: `Enter`, `Escape`,
+`⌘`/`Ctrl`+`Shift`+`↑`/`↓` and `⌘`/`Ctrl`+`Enter` do their jobs. `F10` inside a
+table moves focus into the row/column toolbar, where `←`/`→` move between
+commands and wrap, `Home` and `End` go to the first and last, and `Escape`
+returns to the cell, with the caret or range it had there (backward ranges
+included). Running a command returns focus to the cell being edited, the caret
+at its end, so `F10` is pressed again for the next. The
 toolbar follows its table while the page scrolls -- holding focus, even once the
 table is out of sight, since a scroll does not move focus. Only `F10` itself: with
 `Shift` (the keyboard's context menu), `Ctrl`, `Alt` or `⌘` the key is left to
@@ -902,7 +1298,9 @@ on into its grid of icons, where the arrows, `Home` and `End` move.
 over at least 24 by 24 CSS pixels (WCAG 2.2, 2.5.8): the gutter's `+` and handle
 grow, and `--neditor-gutter-width` with them (to `3.375em`); the to-do box, the
 toggle chevron and the callout icon keep the size they are drawn at and take the
-press over a band around it. A mouse keeps the compact layout.
+press over a band around it. A mouse keeps the compact layout. The bands are
+sized in `rem`, so they are 24px at the usual 16px root font size and smaller
+on a page that shrinks it.
 
 A known limit of read-only mode: its text cannot take a caret, so a click into
 it focuses the nearest focusable thing, which is the editor as a whole (it
@@ -918,7 +1316,8 @@ editor itself it is cancelled, so the reader is not taken off the page.
 that would change nothing moves focus onward instead, so the editor is never a
 keyboard trap. In a table, `Tab` past the last cell adds a row only when the last
 row has something in it; from an empty last row it moves focus onward too.
-`Shift`+`Tab` at the outermost level always leaves. `Escape` twice — once to
+`Shift`+`Tab` at the outermost level always leaves (from a table, once it is
+at the first cell). `Escape` twice — once to
 select the block, once more — also releases focus, and the `Tab` (or
 `Shift`+`Tab`) that follows goes to the next (or previous) focusable element on
 the page outside the editor, rather than back into it — past the frame or the
@@ -937,14 +1336,21 @@ by way of the dialog itself. Give such a dialog a button of its own (a Close or
 Save) and that is where the way out lands. It is spent by that `Tab`: scrolling first with the arrow keys,
 `Space` or `Page Down` keeps it, while a click or anything else that moves focus
 hands `Tab` back to the browser.
-With text selected and the format toolbar showing, the first `Escape` dismisses
-the toolbar, so it takes three.
+`Escape` closes one transient thing per press before it steps up: an open
+command menu, then a popover the caret's own block opened, then the format
+toolbar. So with text selected and the format toolbar showing it takes three.
+The element after the editor is found in document order: a page that orders
+focus with positive `tabindex` values is not followed.
 
-**Announcements.** A polite live region reports block selection, deletion,
-cutting, moving, indenting, outdenting and duplicating selected blocks,
-block-type changes, toggle state, table row and column edits, and undo/redo. A
-selected block is announced by its type and the start of its text —
-"Paragraph selected, Block B". The region is visually hidden and cannot be
+**Announcements.** A polite live region (`role="status"`) reports block
+selection, deletion, cutting, moving, indenting, outdenting and duplicating
+selected blocks, a block-type change made through `setBlockType`, toggle state,
+a to-do being ticked or unticked, table row and column edits (the row `Tab`
+adds included), undo/redo, and leaving the editor with the second `Escape`. A
+conversion the reader makes from the command menu or a Markdown shortcut is not
+announced. A selected block is announced by its type and the start of its text
+(its first 60 characters; a table cell by cell, a formula as its TeX) —
+"Paragraph selected, Block B". More than one block is announced by count. The region is visually hidden and cannot be
 selected, so a range the reader draws in the page across the editor, and a copy
 of it, holds none of its sentences. The
 command menu is a combobox on the block being typed in, and its
@@ -956,13 +1362,21 @@ alone. They deliberately do not carry `aria-selected`: it is prohibited on the
 `generic` role a bare block `<div>` maps to, so browsers drop it, and a role
 that would carry it would displace the heading and list semantics the content
 element exists to provide. Selection is announced through the live region
-instead. The stylesheet has a `forced-colors` block for Windows High Contrast.
+instead. The stylesheet has a `forced-colors` block for Windows High Contrast,
+and under `prefers-reduced-motion: reduce` every transition is off.
+
+Other roles and states: a to-do's box is `role="checkbox"` with `aria-checked`,
+named by its own text; the chevron carries `aria-expanded`; the command menu's
+list is a `role="listbox"` of `role="option"` entries; a rejected URL and
+refused TeX are each spoken once by a `role="alert"`. A block's own element
+takes a role only while the command menu is open on it (`combobox`), so for
+that long a heading is not announced as one.
 
 **Contrast.** Every text token meets WCAG 1.4.3 in both themes, on every ground
 it is drawn on — including inside a selected block, where the selection tint
 stacks under the code and callout tints. In light: muted text 6.2:1,
 placeholders 5.6:1 (5.1:1 on the code-block tint), inline code 5.6:1 (5.0:1
-inside a callout), the error text 5.2:1 on its popover, and the primary button
+inside a callout), the error text 6.6:1 on its popover, and the primary button
 5.3:1 (7.5:1 in dark); the accent as a pressed toolbar glyph holds 4.7:1 on its
 hover tint. The lowest pairing anywhere is 4.6:1, inside a selected block. Component edges
 and states clear 1.4.11: input borders, the pressed toolbar bar and the
@@ -974,7 +1388,7 @@ light popover, 7.1:1 on the dark one.
 
 The accent is a foreground as well as a fill — it colours the active toolbar
 glyph — so dark mode re-tunes `--neditor-accent` and `--neditor-on-accent`
-together instead of inheriting the light pair, which reads 3.3:1 against the
+together instead of inheriting the light pair, which reads 2.9:1 against the
 raised dark surface. Theme both tokens together for the same reason: the
 checkmark and the button label take their colour from the second, and a light
 custom accent leaves white ink on white.
@@ -990,32 +1404,40 @@ createEditor({
 });
 ```
 
-`DEFAULT_LABELS` and the `NEditorLabels` type are exported; anything you leave
-out keeps its default. `placeholders`, `slashCommands` and `blockTypeNames` merge
+`DEFAULT_LABELS` and the `NEditorLabels` type are exported, and between them
+list every key with its default; anything you leave out keeps its default. A
+label may hold placeholders: `{count}` in the plural forms, `{type}` and
+`{text}` in the named selection forms, `{type}` in `changedTo`. One it does not
+know is left as written. `placeholders`, `slashCommands` and `blockTypeNames` merge
 per entry, so translating one of them does not blank the rest, and a
 `slashCommands` entry merges field by field: one that gives only its `label`
 keeps the default `description` and `keywords`. `blockTypeNames`
 is what a selected block is called in announcements; a type without an entry is
 called by its slash-menu label, and the one default entry (`paragraph:
 'Paragraph'`, since the menu's "Text" is an instruction rather than a name) gives
-way to your own translation of the paragraph command when you supply one.
+way to your own `label` for the paragraph command when you supply one.
+`changedTo` takes the slash-menu label, not `blockTypeNames`, so a paragraph is
+"Changed to Text".
 
 The live-region announcements, and what stands in for one you leave out:
 
-| Label                                                        | Default                                          | Left out by a host that translates the others  |
-| ------------------------------------------------------------ | ------------------------------------------------ | ---------------------------------------------- |
-| `blockSelected` / `blocksSelected` / `noBlocksSelected`      | `1 block selected` / `{count} blocks selected`   | —                                              |
-| `blockSelectedNamed`                                         | `{type} selected, {text}`                        | your `blockSelected`                           |
-| `emptyBlockSelectedNamed` — nothing in it                    | `{type} selected, empty`                         | your `blockSelected`                           |
-| `textlessBlockSelectedNamed` — a divider, a picture, no text | `{type} selected`                                | your `blockSelected`                           |
-| `blockDeleted` / `blocksDeleted`                             | `Block deleted` / `{count} blocks deleted`       | —                                              |
-| `blockCut` / `blocksCut`                                     | `Block cut` / `{count} blocks cut`               | `blockDeleted` / `blocksDeleted`, yours or not |
-| `blocksMovedUp` / `blocksMovedDown`                          | `Moved up` / `Moved down`                        | nothing is announced                           |
-| `blocksIndented` / `blocksOutdented`                         | `Indented` / `Outdented`                         | nothing is announced                           |
-| `blockDuplicated` / `blocksDuplicated`                       | `Block duplicated` / `{count} blocks duplicated` | the copies' selection alone                    |
+| Label                                                        | Default                                                               | Left out by a host that translates the others  |
+| ------------------------------------------------------------ | --------------------------------------------------------------------- | ---------------------------------------------- |
+| `blockSelected` / `blocksSelected` / `noBlocksSelected`      | `1 block selected` / `{count} blocks selected` / `No blocks selected` | —                                              |
+| `blockSelectedNamed`                                         | `{type} selected, {text}`                                             | your `blockSelected`                           |
+| `emptyBlockSelectedNamed` — nothing in it                    | `{type} selected, empty`                                              | your `blockSelected`                           |
+| `textlessBlockSelectedNamed` — a divider, a picture, no text | `{type} selected`                                                     | your `blockSelected`                           |
+| `blockDeleted` / `blocksDeleted`                             | `Block deleted` / `{count} blocks deleted`                            | —                                              |
+| `blockCut` / `blocksCut`                                     | `Block cut` / `{count} blocks cut`                                    | `blockDeleted` / `blocksDeleted`, yours or not |
+| `blocksMovedUp` / `blocksMovedDown`                          | `Moved up` / `Moved down`                                             | nothing is announced                           |
+| `blocksIndented` / `blocksOutdented`                         | `Indented` / `Outdented`                                              | nothing is announced                           |
+| `blockDuplicated` / `blocksDuplicated`                       | `Block duplicated` / `{count} blocks duplicated`                      | the copies' selection alone                    |
 
 An image is named by its alt text (`Image selected, A blue gradient`), and its
-caption when it has none. "Translates the others" means supplies any
+caption when it has none. The three named forms stand in only for a host that
+supplied `blockSelected` itself (its `{count}` written as `1`); a host that
+translated other announcements and not that one keeps their English defaults.
+For the last four rows, "translates the others" means supplies any
 live-region announcement older than these — `blockSelected`, `blocksDeleted`,
 `undone`, `toggleCollapsed`, a table's `rowInsertedAbove`, `leftEditor` and the
 rest of the live region's sentences, but not the ones introduced with these
@@ -1045,16 +1467,20 @@ reader renders in its own locale rather than yours.
 
 ## Undo and redo
 
-`⌘`/`Ctrl` + `Z` undoes, `⇧⌘Z` or `Ctrl+Y` redoes. Undo from the browser's Edit
+`⌘`/`Ctrl` + `Z` undoes; `⌘`/`Ctrl` + `Shift` + `Z` or `⌘`/`Ctrl` + `Y` redoes. Undo from the browser's Edit
 menu and trackpad gestures is routed into the same history rather than letting
 the browser mutate the DOM behind the model's back.
 
 Undo works in **runs**, not keystrokes: a burst of typing in one editing host
-collapses into a single step. A run ends when you pause for longer than 600ms,
-move the caret, click, switch between inserting and deleting, or move to another
-table cell — so typing a sentence and then correcting a word stay two separate
-undos. Anything structural (Enter, a block type change, indent, paste, applying a
-mark) is always its own step.
+collapses into a single step. A run ends when you pause for longer than 600ms
+since the last keystroke, move the caret (an arrow, `Home`, `End` or a page
+key), press in the editor, type over a selection, switch between inserting and
+deleting, or move to another table cell — so typing a sentence and then
+correcting a word stay two separate undos. Anything structural (Enter, a block
+type change, indent, paste, applying a mark) is always its own step. The pause
+is not configurable. Arming a mark with nothing selected is not an edit: the
+letters typed next belong to the run already going. A host's `focus()` between
+two bursts of typing does not end a run.
 
 A keystroke that changes nothing takes no step and emits no `change`. Pressing
 `⇧⌘↑` against the top of the document, or dropping a dragged block back in its
@@ -1080,6 +1506,9 @@ editor.on('history', ({ canUndo, canRedo }) => {
 });
 ```
 
+`history` fires after every commit, each keystroke of a run included, so it can
+repeat the same answer.
+
 `setDocument()` is a reset rather than an edit, so it clears history — the user
 cannot undo into content they never saw.
 
@@ -1089,31 +1518,31 @@ one pointer per block and there is no inverse operation to get wrong.
 
 ## Keyboard
 
-| Key                                               | Action                                                                                                 |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `Enter`                                           | Split the block. Lists and to-dos continue themselves.                                                 |
-| `Enter` at the start of a block                   | Open an empty line above; the block keeps its text.                                                    |
-| `Enter` in a code block                           | A newline. Leave with `↓` on its last line, or a click.                                                |
-| `Enter` on an empty list item                     | Leave the list.                                                                                        |
-| `Shift` + `Enter`                                 | Soft line break inside the block.                                                                      |
-| `Backspace` at the start                          | Outdent, then revert to paragraph, then merge upward.                                                  |
-| `Backspace` in an image caption                   | Select the image. Reverting it would delete the picture.                                               |
-| `Backspace` after an image                        | Select it (an empty line is removed); a new press deletes it.³                                         |
-| `Delete` at the end                               | Merge the next block in; from an empty paragraph, remove it instead, so the next block keeps its type. |
-| `Backspace` after a divider / `Delete` before one | Delete the divider (it holds no text; undo brings it back).                                            |
-| `Delete` before an image                          | Select it (an empty line is removed), as `Backspace` does.³                                            |
-| `Tab` / `Shift` + `Tab`                           | Indent / outdent.                                                                                      |
-| `↑` / `↓` on a first / last line                  | Move to the previous / next block, keeping the column.¹                                                |
-| `←` / `→` at a block's edge                       | Move to the end / start of the previous / next block.²                                                 |
-| `⌘`/`⌥`/`Ctrl` + `↑`/`↓`                          | The platform's own: start or end of the block, never across.                                           |
-| `↓` at the end of the document                    | After a code block, equation, table or divider, open a paragraph.                                      |
-| `⌘`/`Ctrl` + `Shift` + `↑`/`↓`                    | Move the block itself.                                                                                 |
-| `⌘`/`Ctrl` + `Enter`                              | Toggle a to-do; in any other block, what `Enter` does there.                                           |
-| `⌘`/`Ctrl` + `Shift` + `E`                        | Insert or edit an inline equation.                                                                     |
-| `⌘`/`Ctrl` + `Z`                                  | Undo.                                                                                                  |
-| `⇧⌘Z` / `Ctrl` + `Y`                              | Redo.                                                                                                  |
-| `Escape`                                          | Step up from text to the block.                                                                        |
-| `/`                                               | Open the command menu.                                                                                 |
+| Key                                               | Action                                                                                                                            |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `Enter`                                           | Split the block. Lists and to-dos continue themselves.                                                                            |
+| `Enter` at the start of a block                   | Open an empty line above; the block keeps its text.                                                                               |
+| `Enter` in a code block                           | A newline. Leave with `↓` on its last line, or a click.                                                                           |
+| `Enter` on an empty list item                     | Leave the list.                                                                                                                   |
+| `Shift` + `Enter`                                 | Soft line break inside the block.                                                                                                 |
+| `Backspace` at the start                          | Outdent, then revert to paragraph, then merge upward.                                                                             |
+| `Backspace` at the start of an image caption      | Select the image. Reverting it would delete the picture.                                                                          |
+| `Backspace` after an image                        | Select it (an empty line is removed); a new press deletes it.³                                                                    |
+| `Delete` at the end                               | Merge the next block in; from an empty paragraph before a block of another type, remove it instead, so that block keeps its type. |
+| `Backspace` after a divider / `Delete` before one | Delete the divider (it holds no text; undo brings it back).                                                                       |
+| `Delete` before an image                          | Select it (an empty line is removed), as `Backspace` does.³                                                                       |
+| `Tab` / `Shift` + `Tab`                           | Indent / outdent.⁴                                                                                                                |
+| `↑` / `↓` on a first / last line                  | Move to the previous / next block, keeping the column.¹                                                                           |
+| `←` / `→` at a block's edge                       | Move to the end / start of the previous / next block.²                                                                            |
+| `⌘`/`⌥`/`Ctrl` + `↑`/`↓`                          | The platform's own: start or end of the block, never across.                                                                      |
+| `↓` at the end of the document                    | After a code block, equation, table or divider, open a paragraph.                                                                 |
+| `⌘`/`Ctrl` + `Shift` + `↑`/`↓`                    | Move the block itself.                                                                                                            |
+| `⌘`/`Ctrl` + `Enter`                              | Toggle a to-do; in any other block, what `Enter` does there.                                                                      |
+| `⌘`/`Ctrl` + `Shift` + `E`                        | Insert or edit an inline equation.                                                                                                |
+| `⌘`/`Ctrl` + `Z`                                  | Undo.                                                                                                                             |
+| `⌘`/`Ctrl` + `Shift` + `Z`, `⌘`/`Ctrl` + `Y`      | Redo.                                                                                                                             |
+| `Escape`                                          | Step up from text to the block.                                                                                                   |
+| `/`                                               | Open the command menu.                                                                                                            |
 
 ¹ Lines as laid out: a wrapped paragraph, a `Shift`+`Enter` break and a code
 block's lines are each walked by the browser first, and the press on the first
@@ -1158,6 +1587,36 @@ dividers are stepped over.
 the safeguard, so it holds against auto-repeat — a held key stops at the block it
 selected, and deleting it takes a fresh press.
 
+⁴ `Tab` moves the one block: an open parent indents to its children's level and
+they become its siblings. `Shift`+`Tab` takes what is nested under the block
+with it, and the siblings that followed it become its children. A collapsed
+toggle's hidden children always move with it. In a code block or an equation
+`Tab` indents the block too, and types no tab character.
+
+More on these keys:
+
+- **`Enter`.** A heading, quote or image caption splits into itself and a
+  paragraph; a list item or to-do continues itself, the new to-do unchecked. An
+  empty list item or to-do becomes a paragraph at the same depth. `Enter` on an
+  empty heading or quote keeps the block and opens a paragraph after it. In an
+  equation `Enter` is a newline, as in a code block. The line `Enter` opens
+  above a block is a paragraph, or an item of the same kind for a list or
+  to-do.
+- **`Backspace` at the start.** Outdenting keeps the block's type and check.
+  Merging into a code block or an equation drops the formatting. In the
+  document's first block, with nothing to do, the key does nothing.
+- **`Delete` at the end.** The block the caret is in keeps its type and takes
+  the next block's text, with the formatting it can hold.
+- **In a table cell** `Backspace` at the start and `Delete` at the end do
+  nothing: a cell has no neighbour to merge with.
+- **`↑` at the top.** There is no counterpart to "`↓` at the end of the
+  document": above a table, code block, equation or divider that starts the
+  document, a line is opened by moving that block down
+  (`⌘`/`Ctrl`+`Shift`+`↓`) or by a click.
+- **With `Shift`,** the platform's `⌘`/`⌥`/`Ctrl`+`↑`/`↓` extends the range until
+  its moving end is at the block's edge, and then takes whole blocks like
+  `Shift`+`↑`/`↓`. `Shift`+`←`/`→` and modified `←`/`→` never leave the block.
+
 A line break at the very end of a block renders a trailing `<br>` alongside the
 newline. Under `white-space: pre-wrap` that last newline ends the line and has
 nothing after it to fill another, so without the filler the block did not grow
@@ -1191,14 +1650,41 @@ other edit. A composition is never taken over.
 `numbered_list`, `todo`, `quote`, `code`, `math`, `callout`, `toggle`, `image`,
 `table`, `divider`
 
+Any block can have blocks nested under it: `Tab` indents under whatever is
+above, a divider or an image included. Toggles and callouts are the two that
+own their children (below).
+
+**Converting a block** (`setBlockType`, the command menu) keeps its text where
+the new type can hold it, and nothing else of the old type: `checked`, `icon`,
+`collapsed`, `src`, `alt` and `rows` are dropped unless the new type holds
+them, and are not remembered (a to-do made a paragraph and a to-do again is
+unchecked).
+
+- Into `code`, marks and links go and a formula becomes `$TeX$`; into `math`, a
+  formula becomes bare TeX.
+- Into `image`, the text is the caption and the source is empty.
+- Into `table`, the text moves into the first cell of a new 3 by 3 table.
+- Into `divider`, the text moves into a new paragraph after the rule, which
+  takes the caret and the block's children. With no text to move,
+  `setBlockType` selects the divider as a block, while the command menu and
+  `---` always open that paragraph.
+- From a table, the cells that hold text are joined by a space within a row and
+  a line break between rows.
+- A collapsed toggle converted to anything else shows its children.
+
 ### Callouts and toggles
 
 Both own the blocks nested under them, so `Enter` inside one opens a **child**
-rather than a sibling — one way to put the first block inside an empty one (Tab
-is another, and so is pasting several blocks after the start of its title).
+rather than a sibling — one way to put the first block inside an empty one
+(`Tab` in the block after it is another, and so is pasting several blocks after
+the start of its title). At the deepest level (32) `Enter` opens a sibling
+instead, and in a collapsed toggle it opens the toggle, so the child is not
+born hidden.
 
-A **callout** carries an `icon`, any single emoji. Clicking it opens a small
-picker with common choices and an input that takes anything else. Only the first
+A **callout** carries an `icon`: any single character as a reader sees one,
+usually an emoji. Clicking it opens a small picker with 24 common choices and an
+input that takes anything else; an empty input closes the picker and changes
+nothing. Only the first
 grapheme of its first line is kept, taken after any leading whitespace and
 invisible characters (a direction mark, a word joiner, a byte-order mark) and
 without control characters, so `⚠️` survives
@@ -1222,19 +1708,29 @@ editor.toggleCollapsed(id);
 editor.setCalloutIcon(id, '⚠️');
 ```
 
+Collapsing a toggle with the caret in one of its children moves the caret to
+the end of the toggle's own text.
+
 ### Images
 
 An **image** carries `src` and `alt`, and its `content` is the caption — ordinary
 rich text, so it can hold links and formatting. Clicking the image (or the
-placeholder on an empty one) opens a popover for the URL and the alt text.
+placeholder on an empty one) opens a popover for the URL and the alt text, with
+Apply and, for an image that has a source, Remove. `Enter` in either field
+applies. An empty URL, or Remove, turns the block into a paragraph holding its
+caption; a URL that is refused keeps the popover open, as in the link editor.
 
 The picture is an `<img>` in its own right, with the button that edits it laid
 over it rather than wrapped around it: a `<button>` makes its children
 presentational and its own label beats name-from-content, so an `<img>` inside
 one is announced as neither an image nor its alt text.
 
-Sources are sanitized: `http`, `https`, site-relative paths, and base64
-`data:image/*` are accepted. `data:image/svg+xml` is deliberately refused — an
+Sources are sanitized: `http`, `https`, protocol-relative (`//host/…`, stored as
+`https://`) and site-relative paths, and base64 `data:image/` in PNG, JPEG, GIF,
+WebP, AVIF, BMP or ICO are accepted. A relative path read from content
+(`logo.png`) names no host and is refused, as for a link (see
+[Copying and pasting](#copying-and-pasting)). `data:image/svg+xml` is
+deliberately refused — an
 SVG can carry script, and although it stays inert inside an `<img>`, the same
 string handed to an `<object>` or a new tab would not be.
 
@@ -1253,10 +1749,13 @@ non-empty, so deleting the last row or column empties it rather than leaving a
 table with nothing in it. A table holds at most 1,000 rows and 64 columns
 (`MAX_TABLE_ROWS` and `MAX_TABLE_COLUMNS`, exported from both entries):
 `tableInsertRow` and `tableInsertColumn` return an equal grid at the cap, and
-`createTableRows` clamps its counts to it.
+`createTableRows` clamps its counts to it. `createTableRows()` is 3 by 3.
+Deleting row 0 makes the next row the header.
 
 With the caret in a cell, a toolbar offers insert and delete for the current row
-and column. `Tab` and `Shift`+`Tab` walk the cells in reading order, and `Tab`
+and column: insert row above, insert row below, delete row, insert column left,
+insert column right, delete column. An insert refused at the table's size limit
+changes nothing. `Tab` and `Shift`+`Tab` walk the cells in reading order, and `Tab`
 past the last cell appends a row — while the last row has something in it; past
 an empty last row, `Tab` moves focus on. `Enter` breaks the line inside a cell;
 `↑`/`↓` step between rows in the column under the caret and leave the table at
@@ -1268,7 +1767,9 @@ The grid operations are exported and pure, if you would rather drive them
 yourself: `createTableRows`, `tableInsertRow`, `tableDeleteRow`,
 `tableInsertColumn`, `tableDeleteColumn`, `tableSetCell`, `tableSize`,
 `tableStep`. `tableDeleteRow` and `tableDeleteColumn` with an index that names
-no row or column return an equal grid.
+no row or column return an equal grid, as does `tableSetCell` at a cell that
+does not exist; `tableInsertRow` and `tableInsertColumn` clamp their index.
+"An equal grid" is always a new array, never the same reference.
 
 ## Math
 
@@ -1296,7 +1797,11 @@ const editor = createEditor({
 });
 ```
 
-It may return an HTML string or a node. Without one, everything still works --
+It may return an HTML string or a node. Return a new node each call: it is
+inserted, not copied. Anything that is neither counts as a throw. The hook is
+never called with empty TeX, and it is called on every keystroke in the
+equation popover, so it should be fast and free of side effects. Without one,
+everything still works --
 formulas are typed, stored, copied and exported -- and each is shown as its TeX
 source in monospace.
 
@@ -1305,7 +1810,9 @@ KaTeX `throwOnError: true`. The throw is caught: the TeX is shown as source,
 and `labels.mathError` is said in words -- under an equation, named as the
 TeX field's description, and in the equation popover beside its field, which
 is marked invalid. With `throwOnError: false` KaTeX draws the error itself, in
-red, and nothing tells a screen reader.
+red, and nothing tells a screen reader. Invalid TeX is not refused: applying it
+writes the formula, shown as its source, and the message is announced once as
+the popover closes.
 
 In a shadow root the page's stylesheets do not apply, so KaTeX's CSS has to be
 added to the shadow root as well (a `<link>` or an adopted stylesheet there);
@@ -1326,18 +1833,32 @@ without it KaTeX's MathML half is not hidden and every formula is drawn twice.
 - Type `$$` at the start of a paragraph, or pick **Equation** in the `/` menu,
   for a display equation. `Enter` inside one adds a line of TeX.
 - `⌘`/`Ctrl` + `Shift` + `E` (or `editor.openMathEditor()`) opens the
-  equation popover: it edits the formula beside the caret, turns selected text
-  into a formula, or inserts a new one. Clicking a formula opens it too, and
-  so does the **∑** button on the selection toolbar -- the way in on a touch
-  screen.
+  equation popover: it edits the formula beside the caret (between two, the
+  one before it), turns selected text into a formula, or inserts a new one.
+  Clicking a formula opens it too, and so does the **∑** button on the
+  selection toolbar -- the way in on a touch screen.
+  - Selected text becomes one formula whose TeX is that text, on one line: its
+    formatting and links are dropped, a line break becomes a space, and a
+    formula already in it gives its TeX, a space apart from its neighbours.
+  - A selection that holds nothing but formulas draws no toolbar: they take no
+    marks or links.
+  - It does nothing without a caret or range in a text block (a block
+    selection, a code block, an equation, a read-only view), and there the
+    shortcut is left to the browser.
 
 **Editing.** A formula's TeX is edited in its popover, with a live preview;
 `Enter` applies, `Escape` cancels, and **Remove** (or an empty field) deletes
-it; `Escape` gives back the caret it was opened from (after the formula, when
-it was opened by a click). A display equation is
+an existing formula; for a new one an empty field is a cancel. Applying leaves
+the caret after the formula, or before it when that is where it was; `Escape`
+gives back the caret it was opened from (after the formula, when it was opened
+by a click). A change to the document from outside (`setDocument`, undo, a
+lock) closes the popover and discards what was typed in it. A display equation is
 edited in place: its TeX is an ordinary editable host, shown above the picture
-while the caret is in it. Elsewhere only the picture shows, and clicking it --
-or arrowing into the block -- puts the caret back in the TeX. Every edit is one
+while the caret is in it. Elsewhere, once it has been drawn, only the picture
+shows, and clicking it -- or arrowing into the block -- puts the caret back in
+the TeX. While it is edited, or when nothing has drawn it, an equation looks
+like a code block labelled `labels.mathBlockLabel`; `data-rendered` on
+`.neditor-math-block` says which. Every edit is one
 undo step, like any other, and applying a formula unchanged is no edit at all.
 Formatting and links do not apply to an equation's TeX (or a code block's): the
 toolbar does not offer them there, `toggleMark` and `openLinkEditor` do
@@ -1471,6 +1992,14 @@ Runs are canonical: marks are sorted, empty runs are dropped, and adjacent runs
 with identical formatting are merged (formulas never are). Two documents that look the same are
 therefore deeply equal.
 
+A block nests at most 32 levels deep. `normalizeDocument` and `normalizeDepths`
+flatten a deeper chain onto level 32, and an indent that would take a block, or
+a block it carries, past it does not happen.
+
+A numbered list counts from 1 and goes on until a block of another type at its
+depth or shallower; blocks nested under an item do not interrupt it. No start
+number is stored.
+
 `normalizeDocument()` fills in missing fields, drops unknown marks, and migrates
 the pre-rich-text `text: string` shape, so content from a database or an older
 schema is safe to pass straight to `setDocument()`. It also cuts a stored table
@@ -1480,13 +2009,33 @@ a table's `content` (its text is in `rows`); reads a cell stored as a string as
 its text; and reads a callout's `icon` by the rule in
 [Callouts and toggles](#callouts-and-toggles).
 
+| Stored                                            | Read as                                                                 |
+| ------------------------------------------------- | ----------------------------------------------------------------------- |
+| `blocks` that is no array, or has no usable entry | one empty paragraph                                                     |
+| an unknown `type`                                 | `paragraph`, content kept                                               |
+| a missing, empty or repeated `id`                 | a fresh id (the first holder keeps a repeated one)                      |
+| a `depth` that is not a whole number from 0       | 0 for a non-number or a negative, a fraction truncated; then re-clamped |
+| `checked`, `collapsed`                            | true only for the boolean `true`                                        |
+| a refused image `src`                             | `''`: the block stays, an empty image                                   |
+| a table with no usable `rows`                     | an empty 3 by 3; ragged rows are padded to the widest                   |
+| a link the read rule refuses (`example.com`)      | no link; `//a.b` becomes `https://a.b/`                                 |
+| marks, links and formulas in `code` or `math`     | plain text, a formula as its TeX                                        |
+| a field the block's type does not hold            | dropped                                                                 |
+
+The last row means a field of your own on a block does not survive
+`setDocument`: keep such data beside the document, keyed by block id.
+
 The rich-text operations are exported if you want to build content
 programmatically: `richFromPlainText`, `richSlice`, `richSplit`, `richConcat`,
 `richInsert`, `richDelete`, `richSetMark`, `richToggleMark`, `richSetLink`,
 `richActiveMarks`, `richActiveLink`. All are pure and offset-based: an offset that
-is `NaN` or missing is read as 0 and a fractional one is truncated, and
-`richSetMark`, `richToggleMark` and `richSetLink` over an empty or reversed
-range return the content as it stands.
+is `NaN` or missing is read as 0, a fractional one is truncated and one outside
+the text is clamped into it, and `richSetMark`, `richToggleMark` and
+`richSetLink` over an empty or reversed range return the content as it stands.
+`richSlice` over a reversed range is empty, while `richDelete` orders its ends.
+A mark or a link is never put on a formula. The operations keep text as given:
+build with `createBlock`, or pass the result through `normalizeDocument`, to
+have `\r` and control characters read as the model holds them.
 
 `richSetLink(content, start, end, href)` reads `href` as a destination found
 in content, not as typed input, and stores it sanitised (`//a.b` as
@@ -1494,237 +2043,358 @@ in content, not as typed input, and stores it sanitised (`//a.b` as
 changes nothing; only `null` clears a link. For typed input pass
 `sanitizeUrl(href)`'s answer, as `editor.setLink` does.
 
-`createBlock(type, content)` builds the block as its type holds it: no content
-for a divider or a table, plain text for `code` and `math` (no marks, links or
-formulas), `\r\n` read as `\n`, and control characters other than a tab and a
-line feed dropped.
+`createBlock(type = 'paragraph', content = [], depth = 0)` builds the block as
+its type holds it: no content for a divider or a table, plain text for `code`
+and `math` (no marks, links or formulas), `\r\n` and a lone `\r` read as `\n`,
+a vertical tab or form feed too, and every other control character but the tab
+dropped. It fills the type's own fields: `checked: false`, `icon:
+DEFAULT_CALLOUT_ICON`, `collapsed: false`, an empty `src` and `alt`, an empty 3
+by 3 table. It does not validate `type` or `depth`.
+
+The structural operations (`moveBlocks`, `indentBlocks`, `duplicateBlocks`,
+`removeBlocks` and the rest) return a fresh array even when nothing changed, so
+compare with `sameBlocks`. `removeBlocks` of every block answers one new empty
+paragraph.
 
 ## Copying and pasting
 
+### What comes in is parsed
+
 Content arriving from outside the editor is **parsed, never inserted as
-markup**. `<script>`, `<style>` and `<iframe>` are dropped entirely, and only
-`http`, `https`, `mailto` and `tel` links survive — `javascript:` and `data:`
-hrefs are stripped while their text is kept. A destination with no scheme that
-looks like a host (`example.com/docs`) becomes `https://…` where it is typed --
-in the link editor, the image popover, `setLink`, or a Markdown link typed into
-a block. Read out of content -- a pasted or dropped Markdown destination, an
-HTML `href` or `src`, a stored document -- the same destination is a relative
-path (`README.md`, `logo.png`), which names no host and has no page to resolve
-against: an HTML link keeps its text and no link, and a Markdown link or image
-stays the text it was written. A destination that is only an email address
-(`me@example.com`), or an address and a query or fragment
-(`me@example.com?subject=Hello there`), becomes `mailto:…` with the query
-percent-encoded, typed or read alike. A user name or password in front of an
-`http` or `https` host is dropped, because all it still does is disguise the
-host: `https://google.com@evil.test` links to `https://evil.test/`.
+markup**. `<script>`, `<style>`, `<noscript>`, `<template>`, `<object>`,
+`<iframe>`, `<svg>` and the document-head elements are dropped with everything
+in them; any other element is read for its text. Only `http`, `https`, `mailto`
+and `tel` links survive, with site-relative (`/path`) and in-page (`#id`)
+destinations: `javascript:` and `data:` hrefs are stripped while their text is
+kept.
 
-That covers dragging as well as pasting. A native drop is cancelled and its
-payload re-entered through the same parser, because the browser's own default
-is to write the dragged fragment straight into a live editing host — and the
-editor would then read that fragment back as the block's own content, so
-nothing later would render it away. The cost is that dragging text _inside_ the
-editor copies rather than moves: the native move is one gesture, and refusing
-the drop refuses both halves of it. Use the gutter's **⠿** handle to move
-blocks.
+**Destinations.**
 
-The same holds for documents loaded with `setDocument`: `normalizeDocument`
-sanitizes every link and image source, so a document written by another user is
-safe to render. This is enforced at the point every run is constructed, not at
-the paste boundary alone.
+- A destination with no scheme that looks like a host (`example.com/docs`)
+  becomes `https://…` where it is typed: in the link editor, the image popover,
+  `setLink`, or a Markdown link typed into a block.
+- Read out of content (a pasted or dropped Markdown destination, an HTML `href`
+  or `src`, a stored document) the same destination is a relative path
+  (`README.md`, `logo.png`), which names no host and has no page to resolve
+  against: an HTML link keeps its text and no link, and a Markdown link or
+  image stays the text it was written.
+- A destination that is only an email address (`me@example.com`), or an address
+  and a query or fragment (`me@example.com?subject=Hello there`), becomes
+  `mailto:…` with the query percent-encoded, typed or read alike.
+- A user name or password in front of an `http` or `https` host is dropped,
+  because all it still does is disguise the host:
+  `https://google.com@evil.test` links to `https://evil.test/`.
+- `/path` and `#id` are kept as written, typed or read, and `//host/…` becomes
+  `https://host/…`. A `/path` copied from another site therefore links into
+  your own origin.
 
-A paste becomes real blocks. `<h1>`–`<h6>`, `<p>`, `<ul>`/`<ol>` (including
-nested lists), `<li>` with a checkbox, `<blockquote>`, `<pre>` and `<hr>` map
-onto block types; `<b>`, `<i>`, `<u>`, `<s>`, `<code>` and inline
-`font-weight` / `font-style` / `text-decoration` map onto marks, so content from
-Word, Google Docs and other editors keeps both its structure and its formatting.
-An `<li role="checkbox">` is a to-do too, checked when `aria-checked="true"`
-(Google Docs checklists): the item's own checkbox picture is no image block
-and is never loaded, wherever the item is read (in a table cell too), and a
-strike-through covering all of a checked item's text is dropped. The checkbox
-picture is the item's leading picture when it is bullet-sized or an
-`aria-roledescription` names a checkbox, whatever its alt text says (an
-application writes that in its reader's language); any other leading picture
-is the item's image.
-Word's list paragraphs (`mso-list:… levelN`) become list items at their level --
-numbered when the marker Word wrote is a number, with or without its full stop
-(`1`, `1.1`, a legal `1.01`, a multilevel `1.1.`), or a letter or a roman
-numeral (`viii.`) with its punctuation, bulleted otherwise, picture bullets
-included -- without the marker; a picture in an item's text is the item's
-child image. A `List Paragraph` without `mso-list` is Word's style with no
-numbering, and stays a paragraph. WebKit strips the `mso-` styles from a paste
-out of Word; where none are left, a `MsoListParagraph` is read as an item when
-its text starts with a marker and Word's wide gap after it, and the level is
-then read from the indent, in whichever unit Word wrote it (`pt`, `in`, `cm`,
-`mm` or `px`). A marker there is a bullet glyph (`·`, `•`) or a number with
-its punctuation (`1.`, `(2)`, `1.1.`); a bare number (`1`, `1.1`), a letter or
-roman numeral with its punctuation (`a)`, `(iv)`, `viii.`), a character that
-stands in for a Wingdings or Courier New bullet (`o`, `§`, `Ø`, `ü`, `v`, `q`,
-`n`, `*`, `-`) or a picture no larger than 24px is one only with Word's spacer
-after it, the 7pt span WebKit keeps and real Word lists always carry -- so
-`2024   Annual results`, `o  clock`, `Yes.  We agree.`, `Dr.  Smith`,
+**Drops.** A native drop is cancelled and its payload re-entered through the
+same parser, because the browser's own default is to write the dragged fragment
+straight into a live editing host, and the editor would then read that fragment
+back as the block's own content, so nothing later would render it away. The
+cost is that dragging text _inside_ the editor copies rather than moves: the
+native move is one gesture, and refusing the drop refuses both halves of it.
+Use the gutter's **⠿** handle to move blocks.
+
+A drop is inserted where the pointer let go, never over a selection left
+elsewhere; dropped on a picture or a divider it goes after that block, at its
+depth. Only the drag's HTML and plain text are read, so a file drag inserts
+nothing.
+
+**Loaded documents.** The same holds for documents loaded with `setDocument`:
+`normalizeDocument` sanitizes every link and image source, so a document
+written by another user is safe to render. This is enforced at the point every
+run is constructed, not at the paste boundary alone.
+
+**Control characters.** No control character but the tab and the line feed
+enters the document.
+
+- A `\r\n` or a lone `\r` is a line break like `\n` (spelled in Markdown as
+  `&#13;&#10;` too), and so is a vertical tab or a form feed: PowerPoint's
+  `line1\vline2` is two lines, and one that ends a pasted block adds no line.
+- Every other C0 control (a NUL, a bell, an escape), DEL and the C1 controls
+  are dropped.
+- Pasted plain text, pasted HTML, Markdown, a callout's icon and a stored
+  document through `normalizeDocument` are all cleaned the same way, so what is
+  pasted is what is saved and what is loaded again.
+
+### HTML becomes blocks
+
+`<h1>`–`<h6>`, `<p>`, `<ul>`/`<ol>` (including nested lists), `<li>` with a
+checkbox, `<blockquote>`, `<pre>` and `<hr>` map onto block types. `<b>`,
+`<i>`, `<u>`, `<s>`, `<code>` and inline `font-weight` / `font-style` /
+`text-decoration` map onto marks. So content from Word, Google Docs and other
+editors keeps both its structure and its formatting.
+
+- `<strong>`, `<em>`, `<ins>`, `<del>`, `<strike>`, `<kbd>`, `<samp>` and `<tt>`
+  map the same way, and an inline style has the last word over its tag:
+  `font-weight` of 600 or more is bold, and `<b style="font-weight: normal">`
+  (Google Docs' wrapper) is not.
+- An inline wrapper around whole blocks (`<b>`, `<a href>`, a styled `<span>`)
+  gives its marks and link to each block inside it; a `<div>`'s own style does
+  not.
+- `<dt>` and `<dd>` are paragraphs. Other block elements (`<address>`,
+  `<aside>`, `<center>`) are lines of the paragraph around them.
+- A heading, quote, code block, table, rule or picture inside a list item
+  becomes a block nested under it. A quoted list is nested under its quote, and
+  a quote of nothing but a list or a picture is that list or picture.
+- A pasted `<img>` with no usable `src` takes the largest absolute candidate of
+  its `srcset`, then of its `<picture>`'s sources; one with none (a relative
+  path, `cid:`) is skipped.
+- HTML that holds nothing (a lone `<meta>`) falls back to the plain text.
+
+**A link's own underline is how links look, not a mark.** A
+`text-decoration: underline` on or inside an `<a href>` (as Google Docs writes
+every link, and as a browser copies one) is not read as underline, though a
+`<u>` there still is.
+
+**Checklists.** An `<li role="checkbox">` is a to-do too, checked when
+`aria-checked="true"` (Google Docs checklists). So is an item whose text starts
+with `[ ]`, `[x]`, `☐`, `☑` or `✅`, without that prefix.
+
+- The item's own checkbox picture is no image block and is never loaded,
+  wherever the item is read (in a table cell too).
+- The checkbox picture is the item's leading picture when it states a size no
+  larger than a bullet (24px) or an `aria-roledescription` names a checkbox, whatever its alt text says (an
+  application writes that in its reader's language). Any other leading picture
+  is the item's image.
+- A strike-through covering all of a checked item's text is dropped.
+
+**Word lists.** Word's list paragraphs (`mso-list:… levelN`) become list items
+at their level, without the marker.
+
+- Numbered when the marker Word wrote is a number, with or without its full
+  stop (`1`, `1.1`, a legal `1.01`, a multilevel `1.1.`), or a letter or a
+  roman numeral (`viii.`) with its punctuation. Bulleted otherwise, picture
+  bullets included.
+- A picture in an item's text is the item's child image.
+- A `List Paragraph` without `mso-list` is Word's style with no numbering, and
+  stays a paragraph.
+
+WebKit strips the `mso-` styles from a paste out of Word. Where none are left,
+a `MsoListParagraph` is read as an item when its text starts with a marker and
+Word's wide gap after it, and the level is then read from the indent, in
+whichever unit Word wrote it (`pt`, `in`, `cm`, `mm` or `px`), at Word's 36pt
+(half an inch) a level. A marker there
+is:
+
+- a bullet glyph (`·`, `•`) or a number with its punctuation (`1.`, `(2)`,
+  `1.1.`);
+- only with Word's spacer after it (the 7pt span WebKit keeps and real Word
+  lists always carry): a bare number (`1`, `1.1`), a letter or roman numeral
+  with its punctuation (`a)`, `(iv)`, `viii.`), a character that stands in for
+  a Wingdings or Courier New bullet (`o`, `§`, `Ø`, `ü`, `v`, `q`, `n`, `*`,
+  `-`), or a picture no larger than 24px.
+
+So `2024   Annual results`, `o  clock`, `Yes.  We agree.`, `Dr.  Smith`,
 `(c)  2024 Acme` and an icon a note starts with stay text, and a screenshot
-first in the paragraph stays a picture. Any other first word -- `Caution:`,
-`Results.` -- is text. A link's own underline is how links
-look, not a mark: a `text-decoration: underline` on or inside an `<a href>` (as
-Google Docs writes every link, and as a browser copies one) is not read as
-underline, though a `<u>` there still is.
+first in the paragraph stays a picture. Any other first word (`Caution:`,
+`Results.`) is text.
 
-Whitespace is read as a browser draws it: in a block that does not say
-otherwise -- a paragraph, a heading, a `<div>`, a table cell -- each run of
-spaces, tabs and source line breaks is one space, and none stands at the start
-or end of a line, so a page's line-wrapped, indented `<p>` source -- which
-Firefox copies as it is -- pastes as one line. Text styled `white-space: pre`,
-`pre-wrap` or `break-spaces` keeps its whitespace exactly, and `pre-line` its
-line breaks, element by element: one such `<span>` keeps its own spaces, while
-the source indentation around it still collapses. A block itself styled
-`pre-line` is read as it stands, its spaces kept along with its line breaks,
-since keeping a space a browser would have collapsed loses nothing -- and so
-is one a stylesheet makes `pre-line`, a paragraph after a blank line in a table
-cell or a bare list item included, since Firefox writes its plain text as
-preformatted, byte for byte as its `pre-wrap` twin's, and the two cannot be
-told apart (a known limit: the source spaces `pre-line` never drew are pasted). So does text in `<pre>` and
-`<textarea>` unless the element itself says `white-space: normal`; `<code>`,
-`<kbd>` and `<samp>` are drawn `normal` by default, like the paragraph around
-them. Firefox copies a page's classes rather than its styles, so for a block
-whose HTML does not say how its whitespace is drawn -- no inline `white-space`
-on it or around it, as Chromium and WebKit always write -- the clipboard's
-`text/plain`, which Firefox writes as the text was drawn, decides: each block is matched where it stands
-in the plain text, and each run of whitespace in it is kept as written where the
-plain text holds exactly that run there, so a paragraph or a chat message a
-stylesheet made `pre-wrap`, ASCII art in a `pre`-styled one and GitHub's
-space-preserving `code` keep their lines and spaces, while the source wrapping
-beside them still collapses. A lone space a block starts with is asked about
-too, since Firefox writes none it did not draw (`<p> lead</p>` copies as
-`lead`): the indented line of a `pre-wrap` verse keeps it, and in a table cell
-it counts as the start of a line, since Firefox writes a tab between cells.
-The exception is the very start of a copy: a drag begun on the first letter
-of a block whose source starts with spaces (`<p>  Hello</p>`, `<li>  Hello</li>`)
-copies them collapsed to one, though none was drawn, and that one space is
-pasted -- a known limit, because a drag begun after `Sentence.` in
-`Sentence.  Next` copies the space it drew and selected in exactly the same
-HTML and the same plain text.
-A space that starts a line inside a block -- after a `<br>`, or at a paragraph
-within it -- is asked about the same way (`one<br> two` in a `pre-wrap`
-paragraph keeps it), and Firefox leaves it out where it was not drawn.
-Firefox's plain text indents every line by four spaces for each `<ul>`, `<ol>`,
-`<dd>` and `<blockquote>` the text is in -- counted for the element the text
-stands in, so a quote in a quote or a list in a table cell is indented further
-than its block -- so where a line starts with exactly that indentation it is
-Firefox's, not the block's: a quote's or a list item's drawn leading space is
-the one after it, a line break in a `pre-wrap` quote or item is matched with it
-after the break (an empty line has none, and two paragraphs in one item or
-quote stand a blank line apart -- as they do with no indentation at all, in a
-table cell or in the bare `<li>`s of a drag begun inside a list, where the
-second one's drawn leading spaces are kept too), and a `<li>    item`, or a `normal`
-`<li>one<br>    two`, whose spaces were never drawn pastes without them --
-even when there are exactly as many as Firefox's indentation. In a block with
-no indentation of its own -- a table cell, a bare `<li>` -- each line is
-matched past the indentation of the element it starts in, so a list, quote or
-definition inside a cell reads the same way. Spaces that end a line where a block ends
-there collapse, as any block's own end does, whatever the plain text holds,
-since Firefox writes a `<dd>`'s trailing space drawn or not -- a `pre-wrap`
-definition's drawn one included -- unless the gap to the next line matched
-whole, as it did before each line was matched on its own; within one block they stand where
-the plain text holds exactly them. Firefox starts each
-line of a `<blockquote type="cite">` (a mail client's quoted reply) with `>`
-instead, which none of its text is matched past, so the whitespace in one is
-read collapsed even where a stylesheet drew it: a known limit. A
-lone space a block ends with is asked about only in a table cell, and counts
-only at the end of its row, since before the tab Firefox writes a cell's
-trailing space whether it was drawn or not; any other block's collapses,
-because Firefox writes the one a pretty-printed `<li>first <code>x</code> </li>`
-ends with whether it was drawn or not. A block the plain text spells
-differently -- an image's alt text, a `<q>`'s quote marks -- or leaves out is
-read collapsed, and costs the blocks after it nothing: a table cell after it in
-its row is looked for once more right after the next tab on the row's line, and
-a row whose first cell is empty, holds only a picture or is spelled differently
-is placed at the start of the first line after the last block matched, since
-Firefox writes each row on a line of its own. A block's last newline -- or a vertical tab or form feed,
-read as one -- ends its last line and adds none, a code block's included. A block, list item, table cell, toggle title, figure or table caption, or a
-container (`<div>`, `<dd>`) whose whole content is one no-break space (Word's
-blank line, its empty cell, webmail's `<div>&nbsp;</div>`) reads as empty,
-unless a style preserves whitespace there; a no-break space beside any other
-character is kept. A space
-WebKit converted to a no-break space at an element boundary is
-read back as an ordinary space; a run of them, or one beside another space, is
-never collapsed away, while a lone one -- WebKit writes the undrawn space at the
-end of a line or a block that way too -- collapses like any space. A lone one
-that starts the copy is the space a drag began at (after `Sentence.` in
-`Sentence.  Next`), and stays, as the same space in Chromium's copy does.
+### Whitespace
+
+Whitespace is read as a browser draws it.
+
+- **In a block that does not say otherwise** (a paragraph, a heading, a
+  `<div>`, a table cell), each run of spaces, tabs and source line breaks is
+  one space, and none stands at the start or end of a line. So a page's
+  line-wrapped, indented `<p>` source, which Firefox copies as it is, pastes as
+  one line.
+- **Text styled `white-space: pre`, `pre-wrap` or `break-spaces` keeps its
+  whitespace exactly, and `pre-line` its line breaks**, element by element: one
+  such `<span>` keeps its own spaces, while the source indentation around it
+  still collapses.
+- **A block itself styled `pre-line` is read as it stands**, its spaces kept
+  along with its line breaks, since keeping a space a browser would have
+  collapsed loses nothing. So is one a stylesheet makes `pre-line`, a paragraph
+  after a blank line in a table cell or a bare list item included: Firefox
+  writes its plain text as preformatted, byte for byte as its `pre-wrap`
+  twin's, and the two cannot be told apart. (A known limit: the source spaces
+  `pre-line` never drew are pasted.)
+- **`<pre>` and `<textarea>` keep their whitespace** unless the element itself
+  says `white-space: normal`. (A `<pre>` read as a block of its own is a code
+  block whatever it says; the exception is for one inside another block's
+  text.) `<code>`, `<kbd>` and `<samp>` are drawn `normal`
+  by default, like the paragraph around them.
+- **A block's last newline** (or a vertical tab or form feed, read as one) ends
+  its last line and adds none, a code block's included.
+- **The first and last text of a paste land mid-line**, so one space there
+  stays: `<p>Hello </p><p>World </p>` reads `Hello` and `World `.
+
+**A lone no-break space.** A block, list item, table cell, toggle title, figure
+or table caption, or a container (`<div>`, `<dd>`) whose whole content is one
+no-break space (Word's blank line, its empty cell, webmail's
+`<div>&nbsp;</div>`) reads as empty, unless a style preserves whitespace there.
+A container's is a blank line, which is trimmed at either end of the paste. A
+no-break space beside any other character is kept.
+
+**WebKit's no-break spaces.** A space WebKit converted to a no-break space at
+an element boundary (its `Apple-converted-space` span) is read back as an
+ordinary space. A run of them, or one
+beside another space, is never collapsed away. A lone one collapses like any
+space (WebKit writes the undrawn space at the end of a line or a block that way
+too), except one that starts the copy: that is the space a drag began at (after
+`Sentence.` in `Sentence.  Next`), and stays, as the same space in Chromium's
+copy does.
+
+#### Firefox: the plain text decides
+
+Firefox copies a page's classes rather than its styles. So for a block whose
+HTML does not say how its whitespace is drawn (no inline `white-space` on it or
+around it, as Chromium and WebKit always write), the clipboard's `text/plain`,
+which Firefox writes as the text was drawn, decides. Each block is matched
+where it stands in the plain text, and each run of whitespace in it is kept as
+written where the plain text holds exactly that run there. A paragraph or a
+chat message a stylesheet made `pre-wrap`, ASCII art in a `pre`-styled one and
+GitHub's space-preserving `code` keep their lines and spaces, while the source
+wrapping beside them still collapses.
+
+**A lone space at a start.** Firefox writes no leading space it did not draw
+(`<p> lead</p>` copies as `lead`), so:
+
+- a lone space a block starts with is asked about too: the indented line of a
+  `pre-wrap` verse keeps it, and in a table cell it counts as the start of a
+  line, since Firefox writes a tab between cells;
+- a space that starts a line inside a block (after a `<br>`, or at a paragraph
+  within it) is asked about the same way: `one<br> two` in a `pre-wrap`
+  paragraph keeps it, and Firefox leaves it out where it was not drawn;
+- known limit, the very start of a copy: a drag begun on the first letter of a
+  block whose source starts with spaces (`<p>  Hello</p>`, `<li>  Hello</li>`)
+  copies them collapsed to one, though none was drawn, and that one space is
+  pasted, because the two cannot be told apart: a drag begun after `Sentence.`
+  in `Sentence.  Next` copies the space it drew and selected in exactly the
+  same HTML and the same plain text.
+
+**Firefox's indentation.** Firefox's plain text indents every line by four
+spaces for each `<ul>`, `<ol>`, `<dd>` and `<blockquote>` the text is in,
+counted for the element the text stands in, so a quote in a quote or a list in
+a table cell is indented further than its block. Where a line starts with
+exactly that indentation it is Firefox's, not the block's:
+
+- a quote's or a list item's drawn leading space is the one after it;
+- a line break in a `pre-wrap` quote or item is matched with it after the
+  break. An empty line has none, and two paragraphs in one item or quote stand
+  a blank line apart, as they do with no indentation at all (in a table cell,
+  or in the bare `<li>`s of a drag begun inside a list, where the second one's
+  drawn leading spaces are kept too);
+- a `<li>    item`, or a `normal` `<li>one<br>    two`, whose spaces were never
+  drawn pastes without them, even when there are exactly as many as Firefox's
+  indentation;
+- in a block with no indentation of its own (a table cell, a bare `<li>`) each
+  line is matched past the indentation of the element it starts in, so a list,
+  quote or definition inside a cell reads the same way;
+- known limit: Firefox starts each line of a `<blockquote type="cite">` (a mail
+  client's quoted reply) with `>` instead, which none of its text is matched
+  past, so the whitespace in one is read collapsed even where a stylesheet drew
+  it.
+
+**Spaces at an end.**
+
+- Spaces that end a line where a block ends there collapse, as any block's own
+  end does, whatever the plain text holds, since Firefox writes a `<dd>`'s
+  trailing space drawn or not (a `pre-wrap` definition's drawn one included).
+  The exception is where the gap to the next line matched whole, as it did
+  before each line was matched on its own. Within one block they stand where
+  the plain text holds exactly them.
+- A lone space a block ends with is asked about only in a table cell, and
+  counts only at the end of its row, since before the tab Firefox writes a
+  cell's trailing space whether it was drawn or not. Any other block's
+  collapses, because Firefox writes the one a pretty-printed
+  `<li>first <code>x</code> </li>` ends with whether it was drawn or not. The
+  paste's last block is the exception above: its last space stays.
+
+**A block the plain text spells differently** (an image's alt text, a `<q>`'s
+quote marks) or leaves out is read collapsed, and costs the blocks after it
+nothing. A table cell after it in its row is looked for once more right after
+the next tab on the row's line. A row whose first cell is empty, holds only a
+picture or is spelled differently is placed at the start of the first line
+after the last block matched, since Firefox writes each row on a line of its
+own.
+
+### The edges of a selection
 
 A selection begun just past the end of a line (or ended at the start of one)
 crosses a line break the reader did not select, and browsers write it into the
-copy: Chromium and WebKit as a `<br class="Apple-interchange-newline">` that is
-the fragment's first or last leaf -- at its top level, or inside the first
-block, list item or link -- and Firefox as the block it left, emptied. Such a
-break is dropped wherever it is that first or last leaf, together with every
-element that held nothing else (WebKit writes the one a drag begun in a closed
-`<details>` crossed inside the `<details>`), though never a table's cell, and a
-break of that class anywhere else is an ordinary line break. A block whose content draws
-nothing -- no text but the source's indentation, no `<br>`, no picture, player
-or control, only empty inline elements or empty blocks inside it, as Firefox
-writes the paragraph, heading, list item, `<pre>` or `<details>` a drag left
-(`<p><a href="…"></a></p>`, `<h2><span></span></h2>`,
-`<details><summary></summary></details>`) -- draws no line in the
-page it came from, so one at either edge of the copy (or first or last inside
-the list, quote or `<details>` at that edge, though not inside a table's cell) is dropped
-without asking the plain text, which on a pretty-printed page starts with the
-source's own newlines. Neither opens or closes the paste with an empty line,
-nor splits the paragraph it is pasted into. Kept: a block element holding a
-`<br>` (`<p><br></p>` is a line a reader can select) -- though a `<br>` that
-is all a loose `<div>` holds, as Gmail and Outlook write an empty line
-(`<div><br></div>`), or one standing alone between blocks, is a blank line
-between the blocks around it, and at either end of the paste, with nothing to
-stand between, it is trimmed --, a block that declares its own
-`white-space` -- this editor's writer marks every block that way, a code
-block's `<pre>` and a toggle's `<details>` included, so an empty paragraph, code
-block or toggle it wrote is pasted as the empty block it is -- whitespace a style or a
-`<pre>` keeps, a no-break space, this editor's HTML from before it marked its
-blocks, and a copy of nothing but empty blocks. ProseMirror (and so Tiptap)
-says where its copy's edges are, in the `data-pm-slice="<openStart> <openEnd>
-…"` its first element carries: an end it marks closed (`0`, as a select-all
-copy does) is whole blocks the reader selected, and its empty blocks are kept;
-an open end is a drag's, and its empty blocks go as any other's.
+copy. Neither form opens or closes the paste with an empty line, nor splits the
+paragraph it is pasted into.
 
-A drag begun in a `<details>`' body leaves its `<summary>` out of the copy, and
-WebKit writes the start tags of every closed `<details>` a drag crosses at the
-front, around everything after them. So a `<details>` on the copy's start edge
--- the first element, its first child and so on down, through the page's own
-wrapper (a `<div class="faq">`, a `<section>`), Chromium's and WebKit's content
-slot around a nested `<details>` and an editor's content `<div>` -- with no
-summary of its own (nor one in WebKit's content slot) is read as its body, in
-its place and at its depth: the answers paste as paragraphs, never as an empty
-toggle the reader's text is indented into. One with its summary, one anywhere
-after the start, one that draws nothing, and one a closed ProseMirror slice
-starts with are toggles as before; a whole summary-less `<details>` at the very
-start of a paste cannot be told from a drag's, and is read as its body too.
+- **Chromium and WebKit** write a `<br class="Apple-interchange-newline">` that
+  is the fragment's first or last leaf: at its top level, or inside the first
+  block, list item or link. Such a break is dropped wherever it is that first
+  or last leaf, together with every element that held nothing else (WebKit
+  writes the one a drag begun in a closed `<details>` crossed inside the
+  `<details>`), though never a table's cell. A break of that class anywhere
+  else is an ordinary line break.
+- **Firefox** writes the block it left, emptied. A block whose content draws
+  nothing draws no line in the page it came from, so one at either edge of the
+  copy (or first or last inside the list, quote or `<details>` at that edge,
+  though not inside a table's cell) is dropped, without asking the plain text,
+  which on a pretty-printed page starts with the source's own newlines.
+  "Draws nothing" is: no text but the source's indentation, no `<br>`, no
+  picture, player or control, only empty inline elements or empty blocks inside
+  it, as Firefox writes the paragraph, heading, list item, `<pre>` or
+  `<details>` a drag left (`<p><a href="…"></a></p>`, `<h2><span></span></h2>`,
+  `<details><summary></summary></details>`). Only one such block is dropped at
+  each edge: a second empty block beside it is a line the reader selected.
 
-A known limit, Chromium: a drag that starts before a `<details>` and ends
-anywhere inside it -- in its summary or in its open body, open or closed, in a
-wrapper or not -- can copy the rest of the page after that `<details>` as HTML
--- text the reader never selected, though the plain text is only what was
-selected -- and the paste then holds all of it. That HTML is what a copy
-running to the end of the page would write, so the reader cannot tell it from
-one; ending the drag outside the `<details>` takes only the selection.
+Kept:
 
-No control character but the tab and the line feed enters the document: a
-`\r\n` or a lone `\r` is a line break like `\n` -- spelled in Markdown as
-`&#13;&#10;` too -- and so is a vertical tab or a form feed (PowerPoint's
-`line1\vline2` is two lines, and one that ends a pasted block adds no line);
-every other C0 control
--- a NUL, a bell, an escape --, DEL and the C1 controls are dropped. Pasted
-plain text, pasted HTML, Markdown, a callout's icon and a stored document
-through `normalizeDocument` are all cleaned the same way, so what is pasted is
-what is saved and what is loaded again.
+- a block element holding a `<br>` (`<p><br></p>` is a line a reader can
+  select). But a `<br>` that is all a loose `<div>` holds, as Gmail and Outlook
+  write an empty line (`<div><br></div>`), or one standing alone between
+  blocks, is a blank line between the blocks around it, and at either end of
+  the paste, with nothing to stand between, it is trimmed;
+- a block that declares its own `white-space`. This editor's writer marks every
+  block that way, a code block's `<pre>` and a toggle's `<details>` included,
+  so an empty paragraph, code block or toggle it wrote is pasted as the empty
+  block it is;
+- whitespace a style or a `<pre>` keeps, and a no-break space;
+- this editor's HTML from before it marked its blocks;
+- a copy of nothing but empty blocks.
+
+**ProseMirror (and so Tiptap)** says where its copy's edges are, in the
+`data-pm-slice="<openStart> <openEnd> …"` its first element carries. An end it
+marks closed (`0`, as a select-all copy does) is whole blocks the reader
+selected, and its empty blocks are kept. An open end is a drag's, and its empty
+blocks go as any other's.
+
+**`<details>` on the start edge.** A drag begun in a `<details>`' body leaves
+its `<summary>` out of the copy, and WebKit writes the start tags of every
+closed `<details>` a drag crosses at the front, around everything after them.
+So a `<details>` on the copy's start edge with no summary of its own (nor one
+in WebKit's content slot) is read as its body, in its place and at its depth:
+the answers paste as paragraphs, never as an empty toggle the reader's text is
+indented into.
+
+- "On the start edge" is the first element, its first child and so on down,
+  through the page's own wrapper (a `<div class="faq">`, a `<section>`),
+  Chromium's and WebKit's content slot around a nested `<details>` and an
+  editor's content `<div>`.
+- One with its summary, one anywhere after the start, and one a closed
+  ProseMirror slice starts with are toggles as before. One that draws nothing
+  is decided by the emptied-block rule above.
+- A whole summary-less `<details>` at the very start of a paste cannot be told
+  from a drag's, and is read as its body too.
+
+**Known limit, Chromium.** A drag that starts before a `<details>` and ends
+anywhere inside it (in its summary or in its open body, open or closed, in a
+wrapper or not) can copy the rest of the page after that `<details>` as HTML:
+text the reader never selected, though the plain text is only what was
+selected. The paste then holds all of it. That HTML is what a copy running to
+the end of the page would write, so the reader cannot tell it from one; ending
+the drag outside the `<details>` takes only the selection.
+
+### Plain text is Markdown
 
 When the clipboard carries no HTML, the plain text is parsed as **Markdown** —
 `# `, `- `, `1. `, `> `, `- [x] `, `---`, fenced code and `$$` equations, plus the
 inline rules. `####` to `######` are read as a third-level heading, as `<h4>` to
 `<h6>` are from HTML, though typing converts only `# `, `## ` and `### `. An ATX
 closing sequence is dropped (`## Title ##` is the heading "Title"), while
-`Title#` and `Title \#` keep their hashes.
-So do setext headings (a line of `===` or `---` directly under a paragraph's
-line), `~~~` fences, and an image inside a line, which cuts a paragraph into
+`Title#` and `Title \#` keep their hashes; seven `#`, or `#a` with no space, is
+a paragraph.
+So do setext headings (a line of one or more `=`, or two or more `-`, directly
+under a paragraph's line), `~~~` fences, and an image inside a line, which cuts a paragraph into
 text, picture and text as an inline `<img>` does (a linked badge is its
 picture; inside another link's label it is the inner link, so the outer
 brackets stay text), and goes inside any other block, after its text -- on
@@ -1733,13 +2403,27 @@ paste only: typing makes no picture, so a typed
 destination the link rule refuses, such as a bare `b`, it stays text). Indented code,
 reference links and footnotes are read as text. Indentation is nesting: a line
 indented under another becomes its child, so a pasted line's leading spaces
-become its depth. A numbered list the model would draw with numbers other than
-the ones written -- `5. five`, `<ol start="5">`, a lone `1986. A great year` --
-is read as paragraphs that keep their numbers as text, because the model
-numbers a list from 1.
+become its depth: two columns make a level (a tab counts as two), for every
+kind of block. A numbered list whose first item is not written `1.` or `1)` --
+`5. five`, `<ol start="5">`, a lone `1986. A great year` -- is read as
+paragraphs that keep their numbers as text, because the model numbers a list
+from 1.
 One line becomes one block, so soft-wrapped prose arrives as several paragraphs.
+A line ending in a single backslash continues into the next as a line break;
+trailing double spaces do not.
+
+- A to-do is `- [ ]` or `- [x]` (any list marker, either case) or the bare
+  `[ ] ` / `[x] `; the typed shortcut `[] ` is a paragraph when pasted.
+- Three or more `-`, `*` or `_` alone on a line are a divider; the spaced forms
+  (`- - -`) are not read as one.
+- A fence's info string (` ```js `) is not kept. A fence closes on a line of
+  the same character at least as long as its opener; one that never closes
+  takes the rest of the paste, and so does a `$$` line.
+- A relative image path (`logo.png`, `./a.png`) names no host, so the image
+  stays the text it was written; `/a.png` and absolute URLs are read.
+
 Inline parsing replays the same rules used while typing, so pasting `**a**` and
-typing it give the same result. Four things differ, because a paste sees the
+typing it give the same result. These things differ, because a paste sees the
 whole line and typing only what is before the caret: a link destination that
 never closes on its line (`**see [docs](x**`, or `[a](<b and *y*` with no `>)`)
 is not a link, so the formatting after it applies, where typing waits for the
@@ -1752,6 +2436,17 @@ the writer spells edge whitespace), is decoded when pasted and stays its
 characters when typed; and a rule that fires inside a
 formula while it is typed has already taken its delimiters out of the TeX by
 the time the closing `$` arrives (`$a*b*c$` typed is `abc`, pasted `a*b*c`).
+Beyond those: a destination with no scheme is a host typed and a relative path
+pasted (above); an image is a picture only when pasted; a reference straight
+after a formula (`$x$&#50;`) is decoded when pasted; and `<br>` in a heading or
+a table cell is a line break pasted and five characters typed.
+
+A pasted backslash escapes only the characters the writer escapes
+(``\ ` * _ [ ] ~ | < > # + - . ( ) ! & = $``); before anything else it stays
+a backslash, where CommonMark would drop it. In a destination it escapes any
+ASCII punctuation.
+
+### Where a paste lands
 
 Where the paste lands depends on its shape:
 
@@ -1790,8 +2485,17 @@ Where the paste lands depends on its shape:
   items at its depth, and the item you pasted into keeps its type and its check.
 - Into a **code block**, the paste is its text, with Windows and classic Mac line
   endings read as newlines.
+- Into a **table cell**, the paste is the cell's text: each block a line, a
+  table as tab-separated lines, an image as its caption linked to its source,
+  an equation as an inline formula. The grid never changes.
+- A pasted **divider** always gets a paragraph after it, with the caret in it.
+  The text after the caret, when the last pasted block cannot take it, goes
+  into the block `Enter` would make there: a paragraph after a heading, an
+  unchecked to-do after a to-do.
 
 Either way it is a single undo step.
+
+### Copying
 
 Copying selected blocks writes Markdown to `text/plain` and HTML to `text/html`,
 with genuinely nested `<ul>`/`<ol>` so depth survives a round trip through
@@ -1810,7 +2514,9 @@ browser, whose copy carries the editor's computed styles: a link's underline
 and a checked to-do's line-through read back as formatting. A paste into any
 neditor reads the runs from an `application/x-neditor` entry beside them instead
 of the HTML, so they merge in at the caret exactly as they were; that entry is
-treated as untrusted, like a loaded document. A cut is one undo step.
+treated as untrusted, like a loaded document. (A block copy writes only a
+marker there; anything else in that entry is ignored and the HTML is read.) A
+cut is one undo step. With nothing selected, the copy is the browser's.
 
 A browser's own copy of the editor's rendered view -- a page range drawn across
 an editor, or select-all in a read-only one -- pastes the blocks the range
@@ -1827,20 +2533,24 @@ things do not survive even a whole copy: a collapsed
 toggle's children are not in the view, an image with no source has no alt text,
 and a numbered list copied from its middle renumbers from 1.
 
+### How blocks are written
+
 Callouts and toggles have no Markdown of their own, so both degrade to something
 readable that still parses back:
 
-| Block                    | Markdown                                         | HTML                                              |
-| ------------------------ | ------------------------------------------------ | ------------------------------------------------- |
-| Callout                  | `> [!💡] text` — the icon is bracketed           | `<blockquote data-neditor-callout="💡">`          |
-| Toggle                   | `- ▸ text` collapsed, `- ▾ text` open            | `<details>` / `<details open>` with a `<summary>` |
-| Image                    | `![alt](src)`, then a hard break and the caption | `<figure><img><figcaption>`                       |
-| Image with no source yet | `![alt]()`                                       | `<figure data-neditor-image>` (no broken `<img>`) |
-| Table                    | a GFM table                                      | `<table>` with `<thead>` / `<tbody>`              |
+| Block                    | Markdown                                         | HTML                                                      |
+| ------------------------ | ------------------------------------------------ | --------------------------------------------------------- |
+| Callout                  | `> [!💡] text` — the icon is bracketed           | `<blockquote data-neditor-callout="💡">`                  |
+| Toggle                   | `- ▸ text` collapsed, `- ▾ text` open            | `<details>` / `<details open>` with a `<summary>`         |
+| Image                    | `![alt](src)`, then a hard break and the caption | `<figure><img><figcaption>`                               |
+| Image with no source yet | `![alt]()`                                       | `<figure data-neditor-image>` (no broken `<img>`)         |
+| Table                    | a GFM table                                      | `<table>` with `<thead>` / `<tbody>`                      |
+| To-do                    | `- [ ] text` / `- [x] text`                      | `☐ ` / `☑ ` and the text, state in `data-neditor-checked` |
+| Depth outside a list     | indentation                                      | `data-neditor-depth` (a margin is drawn too)              |
 
 Elsewhere a callout still reads as a quote and a toggle as a list item; a
-`<details>` pasted from anywhere else becomes a toggle, with its body nested one
-level under it. The callout's icon is bracketed rather than merely leading so
+`<details>` pasted from anywhere else becomes a toggle, open when it says
+`open`, with its body nested one level under it. The callout's icon is bracketed rather than merely leading so
 that the two directions agree: an emoji-led quote you wrote by hand stays a
 quote, and an icon that is not an emoji still names a callout.
 
@@ -1859,17 +2569,25 @@ Markdown or HTML, becomes consecutive table blocks of at most 1,000 rows each,
 at the same depth: no row is lost, no header row is made up for the later
 ones, and a cell spanning rows across the cut still holds its column in the next
 table; columns past 64 are dropped. The delimiter row is read as GFM defines it, so `| - | - |`
-works as well as `| --- | --- |`, with or without alignment colons.
+works as well as `| --- | --- |`, with or without alignment colons; alignment
+is not kept. `\|` is a literal pipe and `<br>` a line break inside a cell. In
+HTML, a `<caption>` becomes a paragraph above the table; a cell holds text, so
+its paragraphs and list items become lines, a table nested in it its text, and
+its pictures image blocks after the table.
 
-One GFM allowance is not implemented: a row must keep its outer pipes. Deciding
+One GFM allowance is not implemented: a row must keep its leading pipe (the
+trailing one is optional). Deciding
 that `a | b` starts a table means looking ahead to the next line for a delimiter
 row, and this reader works a line at a time — so the stricter rule stands rather
 than risk turning a sentence containing a pipe into a table.
 
+### The Markdown writer
+
 The Markdown writer is defensive wherever the format is ambiguous, so what it
 writes is what `blocksFromMarkdown` reads back:
 
-- A code fence is one backtick longer than the longest run inside the block, so
+- A code fence is at least three backticks, and one longer than the longest run
+  inside the block, so
   a snippet that itself contains ` ``` ` comes back as one code block rather
   than three.
 - A nested block is indented to its parent's content column: two spaces under
@@ -1886,8 +2604,9 @@ writes is what `blocksFromMarkdown` reads back:
   written against it -- an escape's backslash, a line break's, a trailing
   space's reference. GFM's trailing punctuation stays outside it. A URL
   holding `*`, a backtick, a bracket or `~~` (or a `~` in struck text, or a
-  `$` when a formula or a code span holding a `$` follows it in the block) keeps
-  the escaped spelling, because an autolink's text is plain once it closes;
+  `$` when a formula, a code span, a link destination or another URL holding a
+  `$` follows it in the block) keeps the escaped spelling, as does a URL too
+  long for a rule to reach, because an autolink's text is plain once it closes;
   so does a `www.` URL, which has no autolink spelling. GFM readers still link
   those with the backslashes in.
 - A link or image destination holding a paren, a space or an angle bracket is
@@ -1898,8 +2617,8 @@ writes is what `blocksFromMarkdown` reads back:
   inside the URL, and other readers decode the reference. A relative URL holding a space or an angle
   bracket, or a link's holding U+FFFC, comes back percent-encoded (`/a b` as
   `/a%20b`, U+FFFC as `%EF%BF%BC`).
-- In an alt text or a callout icon, `[`, `]`, `\`, a backtick and `<` are
-  escaped, and unescaped on the way back: a `]` would close the label early and
+- In an alt text or a callout icon, `[`, `]`, `\`, a backtick, `<`, `*`, `_`, `~`
+  and `&` are escaped, and unescaped on the way back: a `]` would close the label early and
   leak the rest of the line into the document as markup, and other readers
   pair a backtick or a `<` with one in the caption and lose the image. A line
   break in one (an alt attribute pasted from wrapped HTML) is written as a
@@ -1915,7 +2634,10 @@ writes is what `blocksFromMarkdown` reads back:
   `a<strong>bold </strong>b`, `<em>`, `<s>`, `<code>`, `<u>` -- which this
   reader reads back and any reader that allows inline HTML renders as written
   (one that escapes raw HTML, as markdown-it does by default, shows the tags). Link text holds the
-  whitespace as it is.
+  whitespace as it is. The same HTML spelling is used where `**`, `*` or `~~`
+  would not open or close in CommonMark for another reason: against punctuation
+  with a letter on the outside (`word<strong>(x)</strong>w`), or where two
+  runs' delimiters would touch and pair wrongly.
 - A formatted run or a link that contains a line break is written whole
   (`**one\` + newline + `two**`) and read back whole, as CommonMark allows --
   in a heading or a table cell too, with the break as `<br>`.
@@ -1926,22 +2648,17 @@ writes is what `blocksFromMarkdown` reads back:
   `>`, `+`, `=`, `:-` or `1.` has the marker escaped, so other readers do not
   start a heading, a list or a table there, and a `!` straight before a link is escaped so the
   two are not read as an image.
-- References are read back only where the writer puts them, at the edges of a
-  block's text and at the start of a line after a soft break. Anywhere else, including code spans and link destinations,
+- References are read back only where the writer puts them: at the edges of a
+  block's text, at the start of a line after a soft break, and straight after
+  an inline formula. Anywhere else, including code spans and link destinations,
   `&#…;` stays the text it is, and a literal one at an edge is escaped, so it
   comes back as typed.
 
 ## Headless use
 
 The model and both serializers are pure and import-safe with no DOM, so a server
-can read and write documents without a browser:
-
-```js
-import { blocksFromMarkdown, normalizeDocument, toMarkdown } from '@neditor/core/model';
-
-const doc = normalizeDocument({ blocks: blocksFromMarkdown(markdown) });
-const back = toMarkdown(doc);
-```
+can read and write documents without a browser, through
+[the DOM-free entry](#the-dom-free-entry).
 
 `toMarkdown`, `blocksFromMarkdown`, `normalizeDocument` and the whole
 `model/rich-text` surface need nothing but JavaScript. `blocksToHtml` and
@@ -1978,12 +2695,24 @@ entry only_; signatures and doc comments are in the bundled type declarations.
   `SLASH_COMMANDS`, `filterCommands`.
 - URL sanitisers: `sanitizeUrl`, `sanitizeImageUrl`.
 
+Types, both entries: `Block`, `BlockType`, `NEditorDocument`, `HistoryEntry`,
+`HistoryState`, `SelectionSnapshot`, `TableRows`, `TableSize`, `Mark`,
+`RichText`, `TextRun`, `InputRule`, `InputRuleMatch`, `InlineRuleMatch`. Main
+entry only: `NEditorOptions`, `NEditorEvents`, `NEditorLabels`,
+`SlashCommandLabel`, `NEditorTheme`, `SelectionState`, `OffsetRange`,
+`CellCoords`, `SlashCommand`, `MathRenderOptions`, `MathRenderer`,
+`RenderOptions`, `HtmlReadOptions`.
+
+`blocksFromHtml` returns the blocks as the HTML states them: a depth may exceed
+the limit or skip a level. Pass them through `normalizeDocument` (as
+`setDocument` and a paste do) before treating them as a document.
+
 `blocksFromHtml(doc, html, options)` takes an optional `HtmlReadOptions`:
 
-| Option       | Type                   | Default  | Description                                                                                                                                                                                                                                                                                                                                                   |
-| ------------ | ---------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `whitespace` | `'auto' \| 'preserve'` | `'auto'` | `'auto'` reads whitespace as a browser draws it. `'preserve'` reads every block's text as it stands: pass it for HTML stored from `blocksToHtml` in 0.1.3 or earlier, which wrote a soft line break as a raw newline and spaces as they stood. Only such HTML with a nested or checked block is recognised on its own; a document of plain paragraphs is not. |
-| `plain`      | `string`               | none     | The `text/plain` the HTML came with. For a block with no inline `white-space` on it or around it, each run of whitespace the plain text holds exactly as written, where the block stands in it, is kept (see [Copying and pasting](#copying-and-pasting)).                                                                                                    |
+| Option       | Type                   | Default  | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ------------ | ---------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `whitespace` | `'auto' \| 'preserve'` | `'auto'` | `'auto'` reads whitespace as a browser draws it. `'preserve'` reads every block's text as it stands: pass it for HTML stored from `blocksToHtml` in 0.1.3 or earlier, which wrote a soft line break as a raw newline and spaces as they stood. Only such HTML with a nested or checked block, a list or a callout is recognised on its own (and only with no `white-space: pre-wrap` anywhere in it); a document of plain paragraphs is not. With `'preserve'`, `plain` is ignored and empty blocks at the edges are kept. |
+| `plain`      | `string`               | none     | The `text/plain` the HTML came with. For a block with no inline `white-space` on it or around it, each run of whitespace the plain text holds exactly as written, where the block stands in it, is kept (see [Copying and pasting](#copying-and-pasting)).                                                                                                                                                                                                                                                                 |
 
 ```js
 import { blocksFromHtml } from '@neditor/core';
@@ -2048,79 +2777,115 @@ A colour you change in either half of a pair (`--neditor-accent` and
 `--neditor-on-accent`, the text and the surfaces) has to keep its contrast with
 the other: the defaults are measured against each other, in both themes.
 
-The floating toolbar, slash menu and link editor render outside the editor
-element so they are never clipped. They carry the `.neditor-portal` class and
-read the same tokens, so set custom properties on both selectors if you override
-them globally. When the page scrolls, the slash menu and the format toolbar
-follow the caret, and close once the caret or range itself has left the screen
-(not its block, which can be taller than the window); the table
-toolbar sits against the table, or against the caret's row when the table is
-taller than the screen (against the caret's line when the row is too), and
-goes with the caret's cell when that leaves the
-screen -- the screen being what every scrolling container that clips the
-editor leaves visible, the shadow pane of a web component the editor is
-slotted into included (a pane behind a `position: fixed` sheet, a modal
-dialog or popover does not, unless an ancestor between them makes the sheet
-its containing block -- a `transform`, `filter`, `perspective`, `will-change`,
-`contain` and the like -- so that the sheet scrolls with it; nor does a
-scrolling pane around a `position: absolute` panel that is not its containing
-block, nor a scrolling `<body>` under a panel placed against the page), and for
-an editor in a same-origin iframe, what the windows of the pages around the
-frame, and any scrolling pane there the frame sits in, leave visible too, at
-the scale the frame is drawn at (a `transform: scale()` or `zoom` on it or
-around it) -- every floating panel goes on the side of what it belongs to that
-more of that part shows, not by the frame's whole window --
-coming back with it (one `F10` gave focus keeps following
-the cell instead, and `F10` on a cell not wholly on screen first brings it to
-the middle of its own scroller, moving nothing around it; in a cell taller than
-that scroller, the caret -- or any part of a range -- is what has to be on
-screen, and the caret or the range's focus end is what is brought to the
-middle, an empty line included -- a caret at a line's wrap is judged by the line
-it is drawn on -- and `Escape` back to it moves nothing that is
-already on screen; a cell in a fixed panel that does not scroll itself is not
-scrolled at all). Enter in a cell taller than the screen -- and Shift+Enter, or
-Enter in a code block, in a block that is -- scrolls the least that shows the
-new line, never the whole block. With a range in a cell the format toolbar is drawn and the table toolbar
-is not; `F10` reaches it. An editor reads the tree it is drawn in -- the
-components it is slotted into -- when it is mounted; one moved into a
-component later is not heard scrolling there until it is mounted again.
+- `theme` is written once, at mount, as `data-neditor-theme` on the editor and
+  on each floating panel. To switch theme later, set that attribute yourself on
+  both, or remount.
+- The editor's type size is pinned at 16px; set `font-size` on `.neditor` to
+  change it.
+- The stylesheet is injected once per document or shadow root, ahead of the
+  page's own styles, in a `<style data-neditor-styles>`. A later editor's
+  `styleNonce` is not applied to one that already exists.
 
-They are appended to the mount point's own root node, which is `document.body`
-for an ordinary mount and the shadow root for an editor inside a custom element
-— a shadow tree does not inherit the document's stylesheets, so a portal in the
-body would render with none of this. Pass `portalContainer` to put them
-somewhere else. An editor inside the top layer needs it: a modal `<dialog>`, an
-open `popover` or a fullscreen element paints above any z-index, so portals
-left in the body are drawn under it -- pass that dialog, popover or
-fullscreen element itself (the default is not
-changed for you); the stylesheet is injected into that
-tree as well as the editor's. For an editor in a same-origin iframe that can be
-the page around the frame: the portals are placed against the text through the
-frame's offset and scale (a `transform: scale()` or CSS `zoom` on the frame or
-around it), and a press or focus on them is still the editor's own. Drawn in
-that page, they are not cut by the frame or by a scrolling pane of that page
-the frame sits in: they choose their side by that page's window (and by the
-pages around it, if it is a frame itself). A known
-limit: WebKit lays a frame under a CSS `zoom` out at the zoomed width, clips it,
-and reports the rects inside it in units of neither window, so there a portal
-in the outer page is not placed against the text (a `transform` is). They
-are placed as they open and as the frame's own document or a page around the
-frame scrolls.
+### Floating panels
+
+The floating toolbar, slash menu and popovers render outside the editor element
+so they are never clipped. They carry the `.neditor-portal` class and read the
+same tokens, so set custom properties on both selectors if you override them
+globally. They are `position: fixed` at `z-index: 1000`, 8px from what they
+belong to and kept 8px inside the viewport's edges. The command menu and the
+dialogs open below their anchor and the two toolbars above; each flips when
+only the other side fits.
+
+**Where they go.** They are appended to the mount point's own root node:
+`document.body` for an ordinary mount, the shadow root for an editor inside a
+custom element. (A shadow tree does not inherit the document's stylesheets, so
+a portal in the body would render with none of this.) Pass `portalContainer` to
+put them somewhere else; the stylesheet is injected into that tree as well as
+the editor's.
+
+- **An editor inside the top layer needs it.** A modal `<dialog>`, an open
+  `popover` or a fullscreen element paints above any z-index, so portals left
+  in the body are drawn under it. Pass that dialog, popover or fullscreen
+  element itself; the default is not changed for you.
+- **For an editor in a same-origin iframe it can be the page around the
+  frame.** The portals are placed against the text through the frame's offset
+  and scale (a `transform: scale()` or CSS `zoom` on the frame or around it),
+  and a press or focus on them is still the editor's own. They are placed as
+  they open and as the frame's own document or a page around the frame scrolls.
+  Drawn in that page, they are not cut by the frame or by a scrolling pane of
+  that page the frame sits in: they choose their side by that page's window
+  (and by the pages around it, if it is a frame itself).
+- **Known limit, WebKit.** WebKit lays a frame under a CSS `zoom` out at the
+  zoomed width, clips it, and reports the rects inside it in units of neither
+  window, so there a portal in the outer page is not placed against the text (a
+  `transform` is).
+
+**What "on screen" means.** The screen is what every scrolling container that
+clips the editor leaves visible, the shadow pane of a web component the editor
+is slotted into included.
+
+- A pane does not clip what is behind a `position: fixed` sheet, a modal dialog
+  or a popover, unless an ancestor between them makes the sheet its containing
+  block (a `transform`, `filter`, `perspective`, `will-change`, `contain` and
+  the like), so that the sheet scrolls with it. Nor does a scrolling pane
+  around a `position: absolute` panel that is not its containing block, nor a
+  scrolling `<body>` under a panel placed against the page.
+- For an editor in a same-origin iframe it is also what the windows of the
+  pages around the frame, and any scrolling pane there the frame sits in, leave
+  visible, at the scale the frame is drawn at (a `transform: scale()` or `zoom`
+  on it or around it).
+- Every floating panel goes on the side of what it belongs to that more of that
+  part shows, not by the frame's whole window.
+- An editor reads the tree it is drawn in (the components it is slotted into)
+  when it is mounted. One moved into a component later is not heard scrolling
+  there until it is mounted again.
+
+**When the page scrolls.**
+
+- The slash menu and the format toolbar follow the caret, and close once the
+  caret or range itself has left the screen (not its block, which can be taller
+  than the window).
+- The table toolbar sits against the table, or against the caret's row when the
+  table is not wholly on screen or has no room for the toolbar above or below
+  it (against the caret's line when the row is taller than the screen too). It
+  goes with the caret's cell when that leaves the screen, and comes back with
+  it.
+- A table toolbar `F10` gave focus keeps following the cell instead.
+- With a range in a cell the format toolbar is drawn and the table toolbar is
+  not; `F10` reaches it.
+
+**What `F10` and typing scroll.**
+
+- `F10` on a cell not wholly on screen first brings it to the middle of its own
+  scroller, moving nothing around it. A cell in a fixed panel that does not
+  scroll itself is not scrolled at all.
+- In a cell taller than that scroller, the caret (or any part of a range) is
+  what has to be on screen, and the caret or the range's focus end is what is
+  brought to the middle, an empty line included. A caret at a line's wrap is
+  judged by the line it is drawn on.
+- `Escape` back to the cell moves nothing that is already on screen.
+- `Enter` in a cell taller than the screen (and `Shift`+`Enter`, or `Enter` in
+  a code block, in a block that is) scrolls the least that shows the new line,
+  never the whole block.
+
+### Direction
 
 The layout uses logical properties throughout, so `dir="rtl"` on the editor
 mirrors indentation, list markers, the quote bar and the drag handle correctly.
 The floating UI takes the editor's direction too, and the table toolbar's
 "insert column left/right" mean the reader's left and right. Code blocks stay
-left to right, since code is.
-The drag handle's mirroring keys off the editor's own direction, so an LTR
-editor inside an RTL page is left alone rather than mirrored twice.
+left to right, since code is. The drag handle's mirroring keys off the editor's
+own direction, so an LTR editor inside an RTL page is left alone rather than
+mirrored twice.
 
-The direction is the container's, though — the renderer writes no `dir` on
+The direction is the container's, though: the renderer writes no `dir` on
 individual blocks, so a document mixing Hebrew and English paragraphs renders
 every one of them in the editor's direction. A paragraph whose text runs the
 other way will have its punctuation placed at the wrong end. Set `dir` on the
 editor to match the document you are showing; per-block direction is not
 implemented.
+
+### Content Security Policy
 
 Under a strict `style-src` policy an injected `<style>` is blocked, so either
 pass `styleNonce`, or skip injection and use the stylesheet the package ships:
@@ -2138,7 +2903,8 @@ Implemented: the block model, every block type above, rich text (bold,
 italic, underline, strikethrough, code, links), the selection toolbar, the slash
 menu, inline and block Markdown input rules, undo/redo with run coalescing,
 block selection with drag handles, callouts, collapsible toggles, images,
-tables, nesting, block splitting and merging, block movement, a sanitized
+tables, math (inline formulas and display equations, drawn by a renderer the
+host passes in), nesting, block splitting and merging, block movement, a sanitized
 multi-block clipboard (HTML and Markdown, both ways), light/dark theming, and
 touch support for the gutter, long-press selection and handle dragging.
 

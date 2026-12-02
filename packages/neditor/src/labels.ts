@@ -496,10 +496,12 @@ export function resolveLabels(overrides?: Partial<NEditorLabels>): NEditorLabels
   // The same reasoning for a type's name: a host that translated the slash
   // command for paragraphs but has never heard of `blockTypeNames` would
   // otherwise hear an English "Paragraph" in a French sentence. Its own
-  // translation of the command stands in.
+  // translation of the command stands in. Its translation of the command's
+  // name, that is: asked of the entry as a whole, a new description alone
+  // took the default away and a selected paragraph was announced as "Text".
   const typeNames = Object.fromEntries(
     Object.entries(DEFAULT_LABELS.blockTypeNames).filter(
-      ([type]) => overrides?.slashCommands?.[type as BlockType] === undefined,
+      ([type]) => overrides?.slashCommands?.[type as BlockType]?.label === undefined,
     ),
   );
 

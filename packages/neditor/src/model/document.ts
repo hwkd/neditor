@@ -26,8 +26,8 @@ import {
 /**
  * The document model.
  *
- * A page is a flat table of blocks joined by parent/child
- * pointers rather than a nested tree. We keep a flat, ordered list for the same
+ * A page is a flat table of blocks rather than a nested tree: a block's parent
+ * is derived, the nearest shallower block above it. We keep a flat, ordered list for the same
  * reason: every structural edit stays O(1)-ish and reorder never rewrites a
  * subtree. Nesting is expressed by `depth` so indent/outdent is a numeric edit
  * instead of a tree surgery.
@@ -60,7 +60,7 @@ export interface Block {
   depth: number;
   /** Only meaningful for `todo` blocks. */
   checked?: boolean;
-  /** Only meaningful for `callout` blocks. A single emoji. */
+  /** Only meaningful for `callout` blocks. One character as a reader sees it, usually an emoji. */
   icon?: string;
   /** Only meaningful for `toggle` blocks. Hides everything nested under it. */
   collapsed?: boolean;
@@ -98,8 +98,9 @@ export function isTableType(type: BlockType): boolean {
 /**
  * Block types that own what is nested under them.
  *
- * Pressing Enter in one of these opens a child rather than a sibling, which is
- * the only way to put the first block inside an empty callout or toggle.
+ * Pressing Enter in one of these opens a child rather than a sibling: one way
+ * to put the first block inside an empty callout or toggle. Tab in the block
+ * after it and a paste into its text are the others.
  */
 const CHILD_ACCEPTING_TYPES = new Set<BlockType>(['callout', 'toggle']);
 

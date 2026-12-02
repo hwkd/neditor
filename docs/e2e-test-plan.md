@@ -1,13 +1,17 @@
 # neditor end-to-end test suite — plan
 
 Status: **implemented** in `apps/e2e` — see [e2e-progress.md](e2e-progress.md) for per-spec status,
-the spike results and the defects the suite found. Decisions taken 2026-09-30:
+the spike results and the defects the suite found. The suite runs in its own
+workflow (`e2e.yml`, on pushes to `main` and pull requests into it) and does not
+gate releases yet: step two of D1 has not happened. This plan was last checked
+against the suite on 2026-12-02; where a line below describes a case, the test
+is the authority. Decisions taken 2026-09-30:
 
-| #   | Question                                                                 | Decision                                                                                                                                                                                                                                                                                                                          |
-| --- | ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D1  | Should e2e gate releases?                                                | **Yes, in two steps.** Until the P0 set is stable, e2e runs in its own `.github/workflows/e2e.yml` on every push and PR, but nothing depends on it. After 20 consecutive green runs on `main` with no retries used, the job moves into `ci.yml`, and from then on `release.yml` gates every publish on it with no further change. |
-| D2  | Test the README's browser floors (Chrome 92 / Firefox 90 / Safari 16.4)? | **No.** Test the current Chromium, Firefox and WebKit only. When the suite lands, the README's "Browser support" section says so plainly: the floors are derived from language features, not tested.                                                                                                                              |
-| D3  | Clipboard where headless support is weak                                 | **The Phase 0 spike decides per engine.** Where a real Mod+C / Mod+V round trip, including `application/x-neditor`, works, the spec runs there. Where it does not, the case is tagged Chromium-only with a comment naming the engine gap. It never falls back to synthetic `ClipboardEvent`s, which the unit tests already cover. |
+| #   | Question                                                                 | Decision                                                                                                                                                                                                                                                                                                                                                   |
+| --- | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1  | Should e2e gate releases?                                                | **Yes, in two steps.** Until the P0 set is stable, e2e runs in its own `.github/workflows/e2e.yml` on pushes to `main` and pull requests into it, but nothing depends on it. After 20 consecutive green runs on `main` with no retries used, the job moves into `ci.yml`, and from then on `release.yml` gates every publish on it with no further change. |
+| D2  | Test the README's browser floors (Chrome 92 / Firefox 90 / Safari 16.4)? | **No.** Test the current Chromium, Firefox and WebKit only. When the suite lands, the README's "Browser support" section says so plainly: the floors are derived from language features, not tested.                                                                                                                                                       |
+| D3  | Clipboard where headless support is weak                                 | **The Phase 0 spike decides per engine.** Where a real Mod+C / Mod+V round trip, including `application/x-neditor`, works, the spec runs there. Where it does not, the case is tagged Chromium-only with a comment naming the engine gap. It never falls back to synthetic `ClipboardEvent`s, which the unit tests already cover.                          |
 
 ## 1. Why this suite, and what it is not
 
@@ -51,8 +55,9 @@ browser tests.
 Consequences:
 
 - `apps/e2e/package.json` (private), devDeps `@playwright/test`, `@axe-core/playwright`
-  added to the pnpm catalog. `vitest` stays pinned and untouched.
-- Browsers installed with `vp exec playwright install --with-deps` (Vite+ docker guide).
+  and `katex` (for the math specs) added to the pnpm catalog. `vitest` stays
+  pinned and untouched.
+- Browsers installed with `pnpm --filter e2e exec playwright install --with-deps <browser>`.
 - Tests run against the **built package** (`packages/neditor/dist`), i.e. what
   consumers get — it also catches `exports`-map and code-split-chunk mistakes.
   An `E2E_SOURCE=1` switch may alias `@neditor/core` to `src/` for a fast local
@@ -61,8 +66,17 @@ Consequences:
   / Safari 16.4 — Playwright only gives latest engines, so the floor itself is
   **not** tested; say so in the README). Plus `chromium-touch`
   (`hasTouch`, mobile viewport) for touch specs.
-- Tags: `@cdp` (Chromium-only: IME, raw touch), `@clipboard` (see risk R1),
-  `@visual` (screenshot baselines, Linux CI only), `@slow`.
+- Gating is by `test.skip` on `browserName` or platform, and by the
+  `chromium-touch` project's `testMatch`, not by tags: IME and performance are
+  Chromium-only, screenshot baselines are Chromium on Linux only. The one tag
+  in the suite is `@slow` (`perf.spec.ts`), and nothing selects by it. Where a
+  section heading below says `@cdp`, `@clipboard` or `@visual`, read it as that
+  gating.
+- The harness is served on `E2E_PORT` (4390) and the demo on `DEMO_PORT` (4391);
+  set them when another checkout holds the defaults, since a reused server
+  would be that checkout's code. Desktop projects use a 1100×800 viewport;
+  `chromium-touch` is a Pixel 7. Clipboard permissions are granted to the
+  `chromium` project only.
 - `Mod` key: use Playwright's `ControlOrMeta`. The editor picks Cmd on Apple
   platforms and Ctrl elsewhere, and Playwright maps `ControlOrMeta` the same way
   per host, so the suite is correct on macOS dev machines and Linux CI.
@@ -74,19 +88,19 @@ Consequences:
 One framework-free page, `index.html` + `harness.ts`, configured by query string
 so every spec can mount exactly what it needs:
 
-| Param                                                    | Values                                                                                                                                          |
-| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `doc`                                                    | name of a seed in `fixtures/docs/` (`empty`, `kitchen-sink`, `lists`, `nested`, `toggle-collapsed`, `table`, `image`, `long-2000`, `malicious`) |
-| `editable`                                               | `0` / `1`                                                                                                                                       |
-| `theme`                                                  | `light` / `dark` / `auto`                                                                                                                       |
-| `mount`                                                  | `plain` (default) / `shadow` / `iframe` / `dialog` / `two` (two editors)                                                                        |
-| `dir`                                                    | `rtl` on the editor, or `page-rtl` on `<html>` only                                                                                             |
-| `toolbar`, `dragHandles`, `historyLimit`, `injectStyles` | option passthrough                                                                                                                              |
-| `labels`                                                 | `fr` (a full override set, to test localisation)                                                                                                |
-| `scroll`                                                 | `1` pads the page above/below the editor so it scrolls                                                                                          |
+| Param                                                                 | Values                                                                                                                                                                                                                                                                                                                                |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `doc`                                                                 | name of a seed function in `fixtures/docs.ts`: `paragraphs` (the default), `empty`, `kitchen-sink`, `lists`, `nested`, `toggle-collapsed`, `toggle-open`, `table`, `image`, `image-empty`, `links`, `formatted`, `callout`, `divider`, `code`, `math`, `five`, `long` (60 paragraphs, used with `scroll=1`), `long-2000`, `malicious` |
+| `editable`                                                            | `0` / `1`                                                                                                                                                                                                                                                                                                                             |
+| `theme`                                                               | `light` / `dark` / `auto`                                                                                                                                                                                                                                                                                                             |
+| `mount`                                                               | `plain` (default) / `shadow` / `closed` / `nested` (an open root in a closed one) / `iframe` / `dialog` / `two` (two editors; the second gets the `empty` seed)                                                                                                                                                                       |
+| `dir`                                                                 | `rtl` on the editor, or `page-rtl` on `<html>` only                                                                                                                                                                                                                                                                                   |
+| `toolbar`, `dragHandles`, `historyLimit`, `injectStyles`, `autofocus` | option passthrough; also `portal=body` and `math=katex`                                                                                                                                                                                                                                                                               |
+| `labels`                                                              | `fr` (a partial override set of 12 keys, to test localisation)                                                                                                                                                                                                                                                                        |
+| `scroll`                                                              | `1` pads the page above/below the editor so it scrolls                                                                                                                                                                                                                                                                                |
 
-The page also contains, outside the editor: a focusable button before and after
-it (to prove Tab leaves), a `draggable` **foreign source** element whose
+The page also contains, outside the editor: an `<input>` before and after it
+(`#before`, `#after`, to prove Tab leaves), a `draggable` **foreign source** element whose
 `dragstart` sets a chosen `text/html` / `text/plain` payload (for real native
 drops), and a plain `<textarea>` paste target (to read what the editor wrote to
 the clipboard).
@@ -106,41 +120,67 @@ the clipboard).
 
 ### 3.2 Page object (`apps/e2e/helpers/editor.ts`)
 
-`EditorPage` wraps a page + editor index: `block(id)`, `content(id)`,
-`cell(id, r, c)`, `blocksInOrder()`, `doc()`, `markdown()`, `selected()`,
-`lastAnnouncement()`, `caret()` (block id / cell / offset from
-`getSelectionState`), `gutter()`, `portal(name)`, `clickAt(id, offset)` (a real
-click at the character's rect via `Range.getBoundingClientRect`),
-`dragText(from, to)`, `dragHandle(id, toGap)`.
+`EditorPage` wraps a page + editor index (and the frame, for an iframe mount):
+
+- Reading: `block(id)`, `content(id)`, `cell(id, r, c)`, `blocks`, `doc()`,
+  `markdown()`, `selected()`, `selection()` (the full `SelectionState`),
+  `announcements()` and `liveRegion`, `events(type)`, `focusedBlock()`,
+  `gutter`, `handle`, `addButton`, `portal(name)`.
+- Arranging, which may use the API: `load(params)`, `setDocument`, `remount`,
+  `placeCaret`, `caretAtEnd`.
+- Real input: `clickAt(id, offset)` (a real click at the character's rect via a
+  one-character `Range`), `dragText(from, to)`,
+  `dragBlock(id, target, 'before' | 'after', { release })`, `hoverBlock`,
+  `type`, `press`.
+- Settling: `settle()` waits two animation frames and `settleScroll()` waits for
+  the page to stop scrolling, because a late scroll event closes or moves a
+  portal; `clickControl()` scrolls a control into view and settles before
+  clicking for the same reason.
+
+`helpers/clipboard.ts` writes and reads the system clipboard (`writeClipboard`,
+`copyFromPage`, a page's own `copy` listener on a real Mod+C, since no engine
+cleans that payload); `helpers/hostile.ts` holds the hostile-markup corpus.
 
 ### 3.3 Rules for writing specs (from AGENTS.md)
 
 1. **The action under test is always real input** — `keyboard.type/press`,
    `mouse`, `dragTo`, `touchscreen`/CDP. Programmatic setup (`setDocument`,
    `focusRange`) is fine for _arranging_ state, never for the step being tested.
+   The exceptions are events no input device can produce from a page, each
+   with a comment: an OS file drop (D4, a hand-built `DragEvent`), a UA-made
+   `pointercancel` for a mouse (G7), a `scroll` event on the menu's own list
+   (PO3), and a test whose subject is the API itself.
 2. **Never build a cross-block DOM range with the Selection API** to test a
    cross-block gesture. It proves nothing a mouse can reproduce.
 3. **Assert on the model and the screen**: `getDocument()` _and_ the DOM/visible
    result _and_, for edits, that one undo returns exactly the previous document.
-4. **Time is controlled, not waited for**: history coalescing (600 ms, `Date.now`)
-   and long press (500 ms, `setTimeout`) use `page.clock`. No `waitForTimeout`.
+4. **The editor's own timers are driven, not waited for**: history coalescing
+   (600 ms, `Date.now`) and long press (500 ms, `setTimeout`) use `page.clock`.
+   A real wait (`waitForTimeout`) is for browser-owned time only, with a
+   comment saying which: a held key's repeat, the browser's own navigation
+   after Backspace, a peer's `setDocument` on a real timer, animation-frame
+   autoscroll.
 5. **Take the literal scenario** from the finding or README line being covered,
    and for every spec that pins a previously-fixed defect, **mutation-check it**:
    revert the fix locally, watch the spec fail, restore. Record it in the PR.
 
 ### 3.4 Invariant check after every test (auto fixture)
 
-A Playwright fixture runs these after each test on every mounted editor, so
-every spec is also a regression net for the core invariants:
+A Playwright fixture runs these after each test that passed, on every mounted
+editor, so every spec is also a regression net for the core invariants
+(`test.use({ invariants: false })` opts a file out, and an
+`allow-console-errors` annotation the console check):
 
-- **Mode exclusivity**: block selection non-empty ⇒ focus is on the root and no
-  DOM selection lies inside a content host; empty ⇒ no `[data-selected]`.
+- **Mode exclusivity**: `getSelectedBlocks()` equals the `[data-selected]` set,
+  and with blocks selected no DOM selection is anchored inside a content host.
+  (Where focus is, is not asked: a read-only view's block selection, and one a
+  host button is acting on, deliberately do not hold it.)
 - **Model ↔ DOM**: visible blocks render in model order; each host's
   `parseRichText` equals the model's runs (cells against `rows`); `data-depth`
   equals `depth`; hidden descendants of collapsed toggles are absent from the DOM.
 - **Depth**: `normalizeDepths(doc)` deep-equals `doc`.
-- **Round trip**: `blocksFromMarkdown(toMarkdown(doc))` equals the doc up to the
-  known-failure registry in `round-trip.test.ts` (empty paragraphs, etc.).
+- **Round trip**: with empty paragraphs set aside, the document's Markdown is a
+  fixpoint: `toMarkdown(blocksFromMarkdown(md)) === md`.
 - The live region is the root's last child; read-only ⇒ no portal visible.
 - No `pageerror`, no `console.error`, `__e2e.errors` empty (unless expected).
 
@@ -148,6 +188,16 @@ every spec is also a regression net for the core invariants:
 
 Priority: **P0** = must land before the suite gates CI; **P1** = next; **P2** =
 nice-to-have. IDs are for tracking in PRs.
+
+The catalogue is the suite as planned on 2026-09-30, corrected where a test now
+pins something else. Cases added since carry the next ID in their section (a
+variant takes a letter suffix, S7b) and are described by their test titles;
+`docs/e2e-progress.md` records why each was added. Two spec files were added
+after the plan and have no section: `math.spec.ts` (formulas typed, clicked,
+stepped over and deleted, with and without a typesetter, `math=katex`; its
+IDs M1-M6, K1-K4 and V1-V5 collide with sections 01, 14 and 20 and should be
+renamed) and `pointer-select-trailing-space.spec.ts` (Firefox only, its own
+browser with a word-selection pref).
 
 ### 01 · Mount & lifecycle — `mount.spec.ts` (P0)
 
@@ -182,7 +232,7 @@ nice-to-have. IDs are for tracking in PRs.
 
 ### 04 · Markdown input rules — `input-rules.spec.ts` (P0, table-driven)
 
-- R1 Each block prefix typed into an empty paragraph: `# ` `## ` `### ` `- ` `* ` `+ ` `1. ` `1) ` `> ` `[] ` `[ ] ` `[x] ` ` ``` ` `---` `***` → expected type, prefix removed, caret at 0. `[x] ` yields an **unchecked** to-do (current behaviour, pin it).
+- R1 Each block prefix typed into an empty paragraph: `# ` `## ` `### ` `- ` `* ` `+ ` `1. ` `1) ` `> ` `[] ` `[ ] ` `[x] ` ` ``` ` `---` `***` → expected type, prefix removed, caret at 0. `[x] ` yields a **checked** to-do (current behaviour, pin it).
 - R2 `---` makes a divider **plus** a paragraph holding the rest, with the caret there.
 - R3 Rules fire only in paragraphs (`# ` in a quote stays literal) and never in table cells.
 - R4 **Deletion never fires a rule**: paragraph `# word`, Backspace ×4 → still a paragraph reading `# `.
@@ -197,9 +247,9 @@ nice-to-have. IDs are for tracking in PRs.
 - SL3 ↑/↓ wrap; Enter and Tab apply; Escape closes and removes the combobox attributes.
 - SL4 While open the host is `role=combobox` with `aria-expanded`, `aria-controls`, and `aria-activedescendant` **equal to the highlighted option on every path**: arrows, filtering, mouse hover.
 - SL5 Mouse hover + click applies.
-- SL6 All 14 commands (table-driven): resulting block type and DOM structure (`h1`, `blockquote`, `pre>code`, checkbox button, chevron, icon button, figure, table, hr).
+- SL6 All 15 commands (table-driven): resulting block type and DOM structure (`h1`, `blockquote`, `pre>code`, checkbox button, chevron, icon button, figure, table, hr).
 - SL7 `/divider` keeps trailing text in a new paragraph; `/image` opens the image editor focused; `/table` moves the block's text into cell 0:0; `/code` strips marks.
-- SL8 Closes on outside pointerdown, page scroll, window resize, entering block selection, caret moving to another block.
+- SL8 Closes on outside pointerdown, on a scroll or resize that takes the caret off screen (one that leaves it on screen moves the menu), entering block selection, caret moving to another block.
 - SL9 Positioning: opened on the last visible line flips **above** the caret and stays inside the viewport.
 
 ### 06 · Formatting & toolbar — `formatting.spec.ts` (P0)
@@ -208,8 +258,8 @@ nice-to-have. IDs are for tracking in PRs.
 - F2 Each button and each shortcut (Mod+B/I/U/E, Mod+Shift+X) toggles its mark; toolbar clicks do not move focus or lose the selection.
 - F3 `aria-pressed` true only when the mark covers the whole selection; on a partially bold range, Bold bolds the rest.
 - F4 Armed marks: collapsed caret + Mod+B, type → bold text; moving the caret disarms.
-- F5 Marks compose (bold+italic+link); DOM nesting order `a > strong > em …`.
-- F6 Hides on collapse, Escape, scroll, entering block mode; `toolbar:false` never shows it.
+- F5 Marks compose (bold+italic+link); DOM nesting order `a.neditor-link > em > strong`.
+- F6 Hides on collapse, Escape, a scroll that takes its text off screen (until then it follows the scroll), entering block mode; `toolbar:false` never shows it.
 - F7 Undoing a format restores the same selection.
 
 ### 07 · Links — `links.spec.ts` (P0)
@@ -238,14 +288,14 @@ nice-to-have. IDs are for tracking in PRs.
 
 ### 09 · Gutter & block drag — `gutter-drag.spec.ts` (P0)
 
-- G1 Hover shows the gutter aligned to the block (`top` within 2 px of the block's text line) — also after page scroll, for nested blocks, and in RTL (gutter on the right).
+- G1 Hover shows the gutter aligned to the block (`top` within 6 px of the block's text line, 8 px after a scroll) — also after page scroll, for nested blocks, and in RTL (gutter on the right).
 - G1c The gutter's two controls are centred on the first line of the block's text for every block that starts with text (headings, paragraph, list item, to-do, quote, callout, code, a table's first row), on the rule for a divider, and at the block's top for a display equation and a picture.
 - G2 `+` inserts an empty paragraph below at the same depth and focuses it.
 - G3 Handle click selects; Shift+click extends; Mod+click toggles.
 - G4 Drag a block by its handle: 4 px threshold, drop indicator visible **at the gap under the pointer** (real layout — the case happy-dom always answers "past the last block"), root `data-dragging` during, moved on release, one undo restores.
 - G5 Dragging a handle inside a multi-selection moves the whole selection, and **the selection survives** the click that follows the drag.
 - G6 Drop back into its own gap: no `change`, no history entry.
-- G7 Escape mid-drag abandons; `pointercancel` (dispatched via CDP) ends the drag; releasing outside the viewport still ends it (pointer capture).
+- G7 Escape mid-drag abandons; a synthetic `pointercancel` dispatched from the page ends the drag (a browser-made one is exercised by touch, TO4); releasing outside the viewport still ends it (pointer capture; skipped on Firefox).
 - G8 Dragging a nested item to the top clamps depth to 0; dragging a collapsed toggle carries its children.
 - G9 `dragHandles:false` and read-only ⇒ no gutter.
 
@@ -259,8 +309,10 @@ nice-to-have. IDs are for tracking in PRs.
 
 ### 11 · Clipboard — `clipboard.spec.ts` (P0, `@clipboard`)
 
-Real copy/paste: grant `clipboard-read/write`, press Mod+C / Mod+V, read the
-system clipboard through the harness `<textarea>` or `navigator.clipboard.read()`.
+Real copy/paste: grant `clipboard-read/write` (Chromium), press Mod+C / Mod+V,
+and read the system clipboard back through a paste into the harness
+`<textarea>`, never `navigator.clipboard.read()`, which hangs in Firefox and is
+refused in WebKit.
 Foreign payloads are written with `navigator.clipboard.write(new ClipboardItem({ 'text/html', 'text/plain' }))`
 and then pasted with a **real** Mod+V.
 
@@ -311,14 +363,14 @@ and then pasted with a **real** Mod+V.
 
 ### 12 · Drop — `drop.spec.ts` (P0, security)
 
-Real native DnD: `page.dragAndDrop('#foreign-source', target)` with the payload
+Real native DnD: `page.locator('#foreign-source').dragTo(host, …)` with the payload
 set in the source's `dragstart`.
 
 - D1 Hostile payloads — `<iframe>`, `<form><input type=password>`, a `position:fixed` full-viewport overlay, `<img onerror>` — leave **no** such element in the editor DOM or model, before and after a re-render and after undo/redo.
 - D2 The safe text of the payload is inserted at the drop point (real `caretPositionFromPoint`/`caretRangeFromPoint`, per engine).
 - D3 Read-only: drop changes nothing and the browser default is still cancelled.
 - D4 File-only drop and empty drop: selection untouched, no `change`.
-- D5 Dragging selected text within the editor copies rather than moves (documented behaviour, pinned).
+- D5 Dragging selected text within the editor copies rather than moves (documented behaviour, pinned; Firefox only, since Playwright cannot start a native selection drag in Chromium or WebKit).
 
 ### 13 · History — `history.spec.ts` (P0)
 
@@ -345,7 +397,7 @@ set in the source's `dragstart`.
 - I3 Alt text is the image's accessible name (`getByRole('img', { name })`), i.e. the trigger is a sibling overlay, not a wrapper.
 - I4 Remove / empty URL turns the block into a paragraph.
 - I5 Caption is rich text (marks, links); Backspace at caption start selects the image.
-- I6 Read-only: both image buttons `disabled`.
+- I6 Read-only: the image trigger is `disabled`, and an empty image draws no "Add an image" button at all.
 
 ### 16 · Tables — `tables.spec.ts` (P0 for navigation, P1 for the rest)
 
@@ -357,7 +409,7 @@ set in the source's `dragstart`.
 - TB6 Deleting the last row/column empties rather than removes.
 - TB7 Escape in a cell selects the table; Mod+A: cell, then all blocks.
 - TB8 `toolbar:false` still shows the table toolbar; a wide table scrolls horizontally without breaking the page.
-- TB9 Typing runs are per cell for undo.
+- TB9 Table Markdown is a GFM table. (Typing runs per cell for undo are covered by H2.)
 
 ### 17 · Read-only — `read-only.spec.ts` (P0)
 
@@ -365,20 +417,20 @@ set in the source's `dragstart`.
 - RO2 Checkbox, chevron, icon, image buttons: document unchanged, no `change`, `canUndo` false; the chevron still expands/collapses the **view**.
 - RO3 Toolbars, gutter, popovers never appear.
 - RO4 Links open in a new tab on plain click.
-- RO5 Block selection by pointer drag and Mod+C still work.
+- RO5 (no test under this ID: block selection by pointer drag and Mod+C in a read-only view is P3, and RO6k-RO6s in depth.)
 - RO6 `setEditable(false)` at runtime closes open popovers and toolbars; back to `true` restores editing and resets reader-only expansions.
 
 ### 18 · Popover ownership & viewport — `popovers.spec.ts` (P1)
 
 - PO1 Open the link editor from block A, click into block B, press Escape: B's block is selected; the caret does **not** jump to A.
 - PO2 Escape inside a table cell only dismisses a popover that cell opened.
-- PO3 Page scroll closes the slash menu and the format toolbar, but **not** the table toolbar, which follows its cell; the link editor, image editor and icon picker stay open and follow their anchor while they hold focus (a dialog being typed into must not hand the rest of a URL to the document), and close only once focus has left them; scrolling _inside_ a portal closes nothing.
+- PO3 The slash menu and the format toolbar follow a page scroll and close once their caret or range leaves the screen; the table toolbar is **not** closed, which follows its cell; the link editor, image editor and icon picker stay open and follow their anchor while they hold focus (a dialog being typed into must not hand the rest of a URL to the document), and close only once focus has left them; scrolling _inside_ a portal closes nothing.
 - PO4 Every portal is positioned inside the viewport near all four edges, and at a 375 px mobile width.
 
 ### 19 · Embedding — `embedding.spec.ts` (P1)
 
 - E1 `mount=shadow`: stylesheet inside the shadow root; portals are appended there with computed `position: fixed` and the theme tokens resolved; outside-click dismissal works with real retargeting; drops resolve the caret through the shadow root.
-- E2 `mount=iframe` (editor module from the parent realm, mounted into the iframe's document): typing, paste, drop and popovers all work — the duck-typed `util/dom.ts` guards under a genuine second realm.
+- E2 `mount=iframe` (editor module from the parent realm, mounted into the iframe's document): typing, paste and popovers all work (a drop into an iframe mount is **not yet tested**, though the test's title says so) — the duck-typed `util/dom.ts` guards under a genuine second realm.
 - E3 `mount=dialog` with `portalContainer` = the modal `<dialog>`: the format toolbar is on top (`elementFromPoint` at its centre hits it).
 
 ### 20 · Theming & visual — `theming.spec.ts` (P2, mostly `@visual`)
@@ -393,7 +445,7 @@ set in the source's `dragstart`.
 ### 21 · Accessibility — `a11y.spec.ts` (P0 for scans and keyboard escape)
 
 - A1 axe scan (WCAG 2.1 AA) with no violations: default, read-only, slash menu open, each popover open, block selection active.
-- A2 ARIA snapshot of the kitchen-sink doc: headings keep heading roles, quotes blockquote; **no** `role=textbox`/`aria-multiline` on content; to-do checkbox `aria-labelledby` its text.
+- A2 Role assertions (`getByRole`, not an ARIA snapshot) on the kitchen-sink doc: headings keep heading roles, quotes blockquote; **no** `role=textbox`/`aria-multiline` on content; to-do checkbox `aria-labelledby` its text.
 - A3 Announcement table: each trigger in README's list produces its live-region string (captured from `__e2e.announcements`).
 - A4 Keyboard-only journey: Tab into the editor, build one of each block type via `/`, reach the chevron and icon by Tab, leave via Shift+Tab and via Escape×2 — no step needs a mouse.
 - A5 `labels=fr`: accessible names, placeholders, announcements and slash filtering on translated keywords all use French.
@@ -428,14 +480,14 @@ Raw touch via CDP `Input.dispatchTouchEvent`, time via `page.clock`.
 
 ### 25 · UI-built document round trip — `round-trip.spec.ts` (P1)
 
-- RT1 Build the kitchen-sink document using only keyboard and slash menu; `getMarkdown()` matches a golden file.
-- RT2 Feed that Markdown back through `setDocument(blocksFromMarkdown(...))`: DOM identical to the UI-built one.
+- RT1 Build a document of what Markdown can express (heading, formatted paragraph, nested bullets, numbered items, to-dos, quote, divider, code) using only the keyboard and input rules; `getMarkdown()` matches the golden string in the spec.
+- RT2 Two reads of the golden Markdown render the same DOM (`mount=two`). The DOM RT1 built by typing is **not** compared with it: a gap.
 
 ### 26 · Packaging & consumer paths — `package.spec.ts` (P1)
 
 Files from `packages/neditor/dist` served through `page.route`, so headers are controllable.
 
-- PK1 CDN-style page importing `dist/index.mjs` directly: the code-split `markdown-*.mjs` chunk resolves and pasting Markdown works.
+- PK1 CDN-style page importing `dist/index.mjs` directly: the code-split `markdown-*.mjs` chunk resolves, and an inline rule typed and `getMarkdown()` both work.
 - PK2 Strict CSP `style-src 'nonce-…'`: with `styleNonce` the editor is styled; without it the style is blocked; `injectStyles:false` + `dist/styles.css` renders the same as injected (computed-style comparison on a sample of elements).
 - PK3 `@neditor/core/model` works inside a Web Worker (no DOM): Markdown in, Markdown out.
 
@@ -446,27 +498,29 @@ Files from `packages/neditor/dist` served through `page.route`, so headers are c
 
 ### 28 · Robustness & performance — `perf.spec.ts` (P2, `@slow`, Chromium only)
 
-- PF1 `long-2000` document: typing latency p95 under a budget (from `performance.mark`s in the harness), measured, not guessed.
+- PF1 `long-2000` document: typing latency p95 under a budget (from `performance.mark`s set up by the spec), measured, not guessed.
 - PF2 Pasting 1 MB of HTML and a 1024-deep nested list completes within a budget, with no page crash.
 - PF3 Table at 1000 rows: Tab past the last cell lets focus leave instead of adding a row.
 
-**Size estimate:** ~28 spec files, ~230 test cases, of which ~110 are P0.
+**Size:** planned as ~28 spec files and ~230 cases; the suite is 30 spec files and about 620 `test(` call sites.
 
 ## 5. CI
 
 - An `e2e` job: install, `pnpm --filter @neditor/core run build`,
-  `vp exec playwright install --with-deps`, `pnpm --filter e2e exec playwright test`,
-  sharded ×3 across the browser projects. Upload the HTML report and traces
-  (`trace: 'retain-on-failure'`) as artifacts.
+  `pnpm --filter e2e exec playwright install --with-deps <browser>`,
+  `pnpm --filter e2e exec playwright test`, as a matrix of three browsers
+  (`chromium` with `chromium-touch`, `firefox`, `webkit`; `fail-fast: false`, no
+  `--shard`). Upload the HTML report and traces (`trace: 'retain-on-failure'`)
+  as artifacts.
 - Where it lives follows D1. It starts in a standalone `e2e.yml` that nothing
   depends on. It moves into `ci.yml` after 20 consecutive green runs on `main`,
   at which point `release.yml`, which reuses `ci.yml`, gates publishing on it.
-- Retries: `retries: 1` in CI with a flake report; a test that needs its retry
-  twice in a week is quarantined with `test.fixme` plus an issue, not left to
-  retry silently. (Unit CI uses `--retry=3` only for wall-clock ratio tests;
-  e2e has none, because time is `page.clock`-controlled.)
-- `@visual` runs only on the Linux Chromium shard, where baselines are recorded.
-- Root `ready` stays fast; add `vp run e2e` as a separate script.
+- Retries: `retries: 1` in CI. The rule that a test needing its retry twice in
+  a week is quarantined with `test.fixme` plus an issue has no mechanism yet:
+  nothing records retries used, and the suite holds no `test.fixme`. (Unit CI
+  uses `--retry=3` only for wall-clock ratio tests.)
+- Screenshot baselines run only on Chromium on Linux, where they are recorded.
+- Root `ready` stays fast; `vp run e2e` is the separate script.
 
 ## 6. Phases
 
@@ -482,13 +536,14 @@ Files from `packages/neditor/dist` served through `page.route`, so headers are c
 
 - **R1 Clipboard across engines.** Chromium supports real Mod+C/Mod+V with
   permissions. Firefox and WebKit headless support is partial. Whether the custom
-  `application/x-neditor` type survives the system clipboard in each engine has
-  to be established in Phase 0. The fallback for engines where it does not
+  `application/x-neditor` type survives the system clipboard in each engine was
+  settled in Phase 0: it does in Chromium and WebKit, and Firefox's failure was
+  an editor defect, since fixed (see e2e-progress.md). The fallback for engines where it does not
   survive: dispatch a trusted `paste` built from `navigator.clipboard.read()`
   output, or mark the case Chromium-only. Do not quietly switch to synthetic
   `ClipboardEvent`s, which the unit tests already cover.
-- **R2 Native DnD.** Playwright's `dragAndDrop` drives real HTML5 drag in
-  Chromium and Firefox. Its WebKit support must be checked in the spike.
+- **R2 Native DnD.** Settled in the spike: `locator.dragTo` drives a real HTML5
+  drag in all three engines.
 - **R3 CDP-only paths.** IME and raw touch are Chromium-only, so Firefox and
   WebKit composition stay untested. Accept that gap and say so in the README.
 - **R4 Long press on real hardware.** The README warns that long press competes

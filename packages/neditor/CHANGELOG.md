@@ -242,10 +242,54 @@ that changes what you store or what other applications receive is listed first.
   selected blocks, would pass the 32-level limit. A collapsed toggle's hidden
   children count as selected with it, so a selected parent no longer indents
   away from such a toggle just under the limit.
+- **The gutter's `+` and handle are centred on the first line of the block's
+  text.** Pinned to the top of the block, they sat 8.5px above the middle of a
+  heading 1's line, 13px above a callout's and 9px above a table's first row.
+  The two icons are drawn at one size (16px); the handle looked a size smaller
+  than the `+`.
 
 ### Fixed
 
-- The gutter's `+` and handle are centred on the first line of the block's text. Pinned to the top of the block, they sat 8.5px above the middle of a heading 1's line, 13px above a callout's and 9px above a table's first row. The two icons are drawn at one size (16px); the handle looked a size smaller than the `+`.
+Places where the README stated a contract and the code did something else:
+
+- **Undo after typing over a selection.** Typing a word, selecting it (or
+  everything, with `⌘`/`Ctrl`+`A`) and typing over it within the 600 ms pause
+  folded the replacement into the typing run before it: one undo emptied the
+  block, and the replaced text was in neither stack. Typing over a range now
+  starts a new step; the letters typed after it still fold into it.
+- **A typed formula may end in `\$`.** `$5\$$` stayed text when typed, though
+  it was a formula pasted and is what `toMarkdown` writes. The closing and
+  opening `$` no longer take an escaped dollar beside them for half of a `$$`.
+- **Selected text turned into a formula keeps a line break as a space.** The
+  equation popover's field dropped the break, so `\alpha`, a break and `b`
+  became `\alphab`.
+- **The equation popover closes when focus moves outside it**, as the link,
+  image and icon popovers do. `Tab` out of it left it open, holding the range
+  it was opened for.
+- **A Shift press beside the text of another block starts no drag.** Dragged on,
+  it selected blocks from the pressed block and dropped the reader's range. A
+  Shift press beside the reader's own block is now followed by a text drag, as
+  a Shift+click on a link is: out to the next block and back selected the
+  block whole.
+- **A script's `click()` no longer spends a Shift press**, so the pointer's own
+  click after it does not open the link editor over the range the press
+  extended.
+- **`⌘`/`Ctrl`+click on a handle: the block taken out is no longer the
+  anchor.** `Shift`+`↓` after taking `b` out of a, b, c selected `b` alone.
+- **A read-only selection drawn backward anchors on a block it holds.** After
+  an unlock, `Shift`+arrow grew the selection from the block the release had
+  left out.
+- **`setBlockType(id, 'divider')` on a block with no text selects the
+  divider.** It left the block selection it was called over standing, or, with
+  the caret in the block, no caret and no selection.
+- **`richSetLink` with an `href` that is not a string changes nothing.**
+  `undefined` (the argument left out) cleared the link; only `null` does.
+- **A label override for the paragraph command that sets no `label`** keeps
+  the name "Paragraph" in announcements. A new `description` alone made a
+  selected paragraph announce as "Text selected".
+- **A selection announcement is cut between characters.** Its 60-character
+  limit could leave half an emoji in the live region.
+
 - Pasted or loaded Markdown no longer reads a `!` that ends bold, italic, strikethrough or a link label as an image's `!`: `**Done!**[docs](…)` and the editor's own `[Hi!](https://a.test/p)[next](https://a.test/q)` beside a formula holding `![` kept their `!` and their link.
 - `Delete` in an empty paragraph removes it, so the next block keeps its type (a code block or heading was turned into a paragraph).
 - `getSelectionState().marks` at a run's edge is the same in every engine.
