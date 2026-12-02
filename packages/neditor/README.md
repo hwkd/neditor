@@ -901,6 +901,11 @@ nested under it (a collapsed toggle keeps its children), at the block's depth,
 and puts the caret in it; the **⠿** handle selects on click and reorders on
 drag.
 
+- The two controls are centred on the first line of the block's text, whatever
+  its size (a heading, a callout, a table's first row); a divider has them
+  centred on the rule, and a picture or a display equation at its top. A first
+  line that inline content makes taller than the block's line height (a tall
+  inline formula) has its text a few pixels lower than the controls.
 - `Shift`+click on a handle extends the block selection from the block it grows
   from to that one. `⌘`/`Ctrl`+click adds the block to the selection or takes
   it out; taking the last one out puts the caret back in its text.

@@ -242,6 +242,11 @@ that changes what you store or what other applications receive is listed first.
   selected blocks, would pass the 32-level limit. A collapsed toggle's hidden
   children count as selected with it, so a selected parent no longer indents
   away from such a toggle just under the limit.
+- **The gutter's `+` and handle are centred on the first line of the block's
+  text.** Pinned to the top of the block, they sat 8.5px above the middle of a
+  heading 1's line, 13px above a callout's and 9px above a table's first row.
+  The two icons are drawn at one size (16px); the handle looked a size smaller
+  than the `+`.
 
 ### Fixed
 

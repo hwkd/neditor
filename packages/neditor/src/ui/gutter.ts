@@ -18,22 +18,27 @@ export interface GutterHooks {
   onDragStart(blockId: string, event: PointerEvent): void;
 }
 
+/**
+ * Both icons are drawn 16px in the same box and fill the same height of it,
+ * so the pair reads as one size: at 14px, with the cross wider than the dots
+ * were tall, the handle looked a size smaller than the `+` beside it.
+ */
 const ADD_ICON =
-  '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" ' +
-  'stroke-width="1.6" stroke-linecap="round"><path d="M8 3.5v9M3.5 8h9"/></svg>';
+  '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" ' +
+  'stroke-width="1.5" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>';
 
 /** Six dots, the universal "grab me" affordance. */
 const HANDLE_ICON =
-  '<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">' +
+  '<svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true">' +
   [
-    [6, 4],
-    [10, 4],
-    [6, 8],
-    [10, 8],
-    [6, 12],
-    [10, 12],
+    [5.5, 3.5],
+    [10.5, 3.5],
+    [5.5, 8],
+    [10.5, 8],
+    [5.5, 12.5],
+    [10.5, 12.5],
   ]
-    .map(([x, y]) => `<circle cx="${x}" cy="${y}" r="1.35"/>`)
+    .map(([x, y]) => `<circle cx="${x}" cy="${y}" r="1.4"/>`)
     .join('') +
   '</svg>';
 
