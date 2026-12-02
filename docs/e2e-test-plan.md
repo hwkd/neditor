@@ -239,6 +239,7 @@ nice-to-have. IDs are for tracking in PRs.
 ### 09 · Gutter & block drag — `gutter-drag.spec.ts` (P0)
 
 - G1 Hover shows the gutter aligned to the block (`top` within 2 px of the block's text line) — also after page scroll, for nested blocks, and in RTL (gutter on the right).
+- G1c The gutter's two controls are centred on the first line of the block's text for every block that starts with text (headings, paragraph, list item, to-do, quote, callout, code, a table's first row), on the rule for a divider, and at the block's top for a display equation and a picture.
 - G2 `+` inserts an empty paragraph below at the same depth and focuses it.
 - G3 Handle click selects; Shift+click extends; Mod+click toggles.
 - G4 Drag a block by its handle: 4 px threshold, drop indicator visible **at the gap under the pointer** (real layout — the case happy-dom always answers "past the last block"), root `data-dragging` during, moved on release, one undo restores.

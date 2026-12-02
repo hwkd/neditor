@@ -96,7 +96,7 @@ import { SlashMenu } from './ui/slash-menu.ts';
 import type { TableCommand } from './ui/table-toolbar.ts';
 import { TableToolbar } from './ui/table-toolbar.ts';
 import type { MathRenderer } from './view/math.ts';
-import { Renderer } from './view/renderer.ts';
+import { Renderer, type BlockView } from './view/renderer.ts';
 import {
   blocksFromHtml,
   blocksToHtml,
@@ -6854,7 +6854,84 @@ export class NEditor {
       Number.parseFloat(style?.paddingInlineStart ?? '0') +
       Number.parseFloat(style?.marginInlineStart ?? '0');
 
-    return this.#gutter.showFor(id, view.root.offsetTop, Number.isFinite(indent) ? indent : 0);
+    return this.#gutter.showFor(id, this.#gutterTop(view), Number.isFinite(indent) ? indent : 0);
+  }
+
+  /**
+   * Where the gutter's controls go for a block, as an offset in the editor's
+   * root: centred on the first line of the block's text. Pinned to the top
+   * of the block, they stood beside the first line only where that line is as
+   * tall as they are: 8.5px above the middle of a heading 1's, 13px above a
+   * callout's, whose text starts below its padding, and 9px above a table's
+   * first row.
+   *
+   * A picture and a display equation keep the block's own top, as before: a
+   * picture's caption is under it, and an equation's TeX is out of sight
+   * while its picture shows and comes and goes with focus, by CSS alone, with
+   * nothing to place the controls again. A block with no text at all (a
+   * rule) is shorter than the controls and is centred on. As the first block
+   * of a root with no padding, a rule, or a line of text shorter than the
+   * controls, has them start a few pixels above the root's edge, where a
+   * root that clips cuts that much of their box, never an icon. Held at the
+   * edge instead, they stood 5px under such a rule in every mount.
+   */
+  #gutterTop(view: BlockView): number {
+    const top = view.root.offsetTop;
+    const height = this.#gutter.element.offsetHeight;
+    const line = view.type === 'image' || view.type === 'math' ? null : this.#firstLineCentre(view);
+
+    if (line !== null) {
+      return Math.round(top + line - height / 2);
+    }
+
+    const blockHeight = view.root.offsetHeight;
+
+    return blockHeight < height ? Math.round(top + (blockHeight - height) / 2) : top;
+  }
+
+  /**
+   * The middle of the first line of a block's text, measured down from the
+   * block's top edge in layout pixels; null where nothing is laid out.
+   *
+   * Where the host starts is the distance between its box and the block's.
+   * Both move together under a scroll, so it survives one as `offsetTop`
+   * does, and the drawn distance is carried back to layout pixels by the
+   * block's own drawn-over-layout height, for a scale or a zoom around the
+   * editor. Summed from `offsetTop` up the offset parents instead, a table
+   * cell came out a border too low, and by a different amount in each engine.
+   *
+   * The line is taken at the host's own line height. Two known limits follow:
+   * a first line that inline content makes taller (a tall inline formula) has
+   * its text a few pixels lower, and `line-height: normal`, which a page must
+   * set against the editor's stylesheet, is read as 1.2 times the font size.
+   */
+  #firstLineCentre(view: BlockView): number | null {
+    const host = view.content;
+    const style = host ? this.#document.defaultView?.getComputedStyle(host) : null;
+
+    if (!host || !style) {
+      return null;
+    }
+
+    const block = view.root.getBoundingClientRect();
+    const box = host.getBoundingClientRect();
+    const declared = Number.parseFloat(style.lineHeight);
+    const lineHeight = Number.isFinite(declared)
+      ? declared
+      : Number.parseFloat(style.fontSize) * 1.2;
+
+    if (!(block.height > 0) || !(box.height > 0) || !Number.isFinite(lineHeight)) {
+      return null;
+    }
+
+    const scale = view.root.offsetHeight / block.height;
+
+    return (
+      (box.top - block.top) * scale +
+      host.clientTop +
+      (Number.parseFloat(style.paddingTop) || 0) +
+      lineHeight / 2
+    );
   }
 
   #beginDrag(blockId: string, event: PointerEvent): void {

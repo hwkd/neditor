@@ -32,6 +32,111 @@ test.describe('09 · gutter & block drag', () => {
     expect(Math.abs(gutter.y - block.y)).toBeLessThanOrEqual(8);
   });
 
+  /*
+   * The controls stand beside the first line of the block's text, whatever
+   * its size and wherever it starts. Pinned to the top of the block, they
+   * were 8.5px above the middle of a heading 1's line, 13px above a callout's
+   * (its text starts below its padding) and 9px above a table's first row.
+   * Layout: e2e.
+   */
+  test('G1c the controls are centred on the first line of the block, for every kind of block', async ({
+    editor,
+    page,
+  }) => {
+    await editor.load({ doc: 'empty', math: 'katex' });
+    await editor.setDocument({
+      blocks: [
+        { id: 'h1', type: 'heading1', depth: 0, content: [{ text: 'Heading one' }] },
+        { id: 'h2', type: 'heading2', depth: 0, content: [{ text: 'Heading two' }] },
+        { id: 'h3', type: 'heading3', depth: 0, content: [{ text: 'Heading three' }] },
+        { id: 'p', type: 'paragraph', depth: 0, content: [{ text: 'A paragraph' }] },
+        { id: 'li', type: 'bulleted_list', depth: 0, content: [{ text: 'An item' }] },
+        { id: 'td', type: 'todo', depth: 0, checked: false, content: [{ text: 'A to-do' }] },
+        { id: 'q', type: 'quote', depth: 0, content: [{ text: 'A quote' }] },
+        { id: 'co', type: 'callout', depth: 0, icon: '💡', content: [{ text: 'A callout' }] },
+        { id: 'cd', type: 'code', depth: 0, content: [{ text: 'code()' }] },
+        {
+          id: 't',
+          type: 'table',
+          depth: 0,
+          content: [],
+          rows: [
+            [[{ text: 'Cell' }], [{ text: 'B' }]],
+            [[{ text: 'c' }], [{ text: 'd' }]],
+          ],
+        },
+        { id: 'hr', type: 'divider', depth: 0, content: [] },
+        { id: 'eq', type: 'math', depth: 0, content: [{ text: 'E = mc^2' }] },
+        { id: 'img', type: 'image', depth: 0, content: [], src: '/sample.png', alt: 'grey' },
+        { id: 'end', type: 'paragraph', depth: 0, content: [{ text: 'End' }] },
+      ],
+    });
+
+    /** The middle of the controls, and of the first character's line box. */
+    const centres = async (id: string): Promise<{ controls: number[]; line: number | null }> => {
+      // A rule has no text host to hover: the block itself, then.
+      const box = (await editor.block(id).boundingBox())!;
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await expect(editor.gutter).toHaveAttribute('data-visible', 'true');
+
+      return page.evaluate((blockId) => {
+        const root = window.__e2e.editor.element;
+        const block = root.querySelector(`[data-block-id="${blockId}"]`)!;
+        const controls = [...root.querySelectorAll('.neditor-gutter__button')].map((button) => {
+          const box = button.getBoundingClientRect();
+
+          return box.top + box.height / 2;
+        });
+        const text = document
+          .createTreeWalker(block, NodeFilter.SHOW_TEXT, {
+            acceptNode: (node) =>
+              node.parentElement!.closest('.neditor-block__content')
+                ? NodeFilter.FILTER_ACCEPT
+                : NodeFilter.FILTER_SKIP,
+          })
+          .nextNode();
+
+        if (!text) {
+          const box = block.getBoundingClientRect();
+
+          return { controls, line: null, block: box.top + box.height / 2 };
+        }
+
+        const range = document.createRange();
+        range.setStart(text, 0);
+        range.setEnd(text, 1);
+        const box = range.getClientRects()[0]!;
+
+        return { controls, line: box.top + box.height / 2 };
+      }, id) as Promise<{ controls: number[]; line: number | null; block?: number }>;
+    };
+
+    for (const id of ['h1', 'h2', 'h3', 'p', 'li', 'td', 'q', 'co', 'cd', 't']) {
+      const { controls, line } = await centres(id);
+
+      expect(controls).toHaveLength(2);
+      for (const control of controls) {
+        // Whole pixels for the controls, and each engine's own line box.
+        expect(Math.abs(control - line!), `${id}: off the first line by`).toBeLessThanOrEqual(2);
+      }
+    }
+
+    // A rule has no text: the controls are centred on the rule itself.
+    const rule = (await centres('hr')) as { controls: number[]; block?: number };
+    for (const control of rule.controls) {
+      expect(Math.abs(control - rule.block!), 'the rule').toBeLessThanOrEqual(2);
+    }
+
+    // A drawn equation and a picture keep the controls at the block's own top.
+    await expect(editor.block('eq').locator('.katex').first()).toBeVisible();
+    for (const id of ['eq', 'img']) {
+      await centres(id);
+      const gutter = (await editor.gutter.boundingBox())!;
+      const block = (await editor.block(id).boundingBox())!;
+      expect(Math.abs(gutter.y - block.y), `${id}: from the block's top`).toBeLessThanOrEqual(1);
+    }
+  });
+
   test('G1b in RTL the gutter sits on the right of the text', async ({ editor }) => {
     await editor.load({ doc: 'paragraphs', dir: 'rtl' });
     const { gutter, content } = await gutterGeometry(editor, 'p2');
@@ -430,8 +535,8 @@ test.describe('09 · gutter & block drag', () => {
         const block = ed.element.querySelector<HTMLElement>('[data-block-id="p5"]')!;
         return {
           visible: gutter.dataset.visible,
-          top: gutter.style.top,
-          beside: `${block.offsetTop}px`,
+          top: Number.parseFloat(gutter.style.top),
+          beside: block.offsetTop,
         };
       });
     // The handle's middle, and the block whose box that is in.
@@ -460,7 +565,9 @@ test.describe('09 · gutter & block drag', () => {
       // block under the resting pointer again a moment later, which is what
       // the click below finds.
       expect(shown.visible, `after ${wait} ms`).toBe('true');
-      expect(shown.top, `after ${wait} ms`).toBe(shown.beside);
+      // Beside its first line, which starts a few pixels under the block's
+      // top; the block itself moved down by a whole line.
+      expect(Math.abs(shown.top - shown.beside), `after ${wait} ms`).toBeLessThanOrEqual(4);
       if (wait) await page.waitForTimeout(wait);
       const before = await handle();
       // Straight onto the handle, in one move.

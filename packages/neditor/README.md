@@ -714,7 +714,12 @@ backspacing narrows the query and deleting the `/` closes the menu.
 
 Hovering a block reveals a gutter to its left: **+** inserts a paragraph below
 the block and everything nested under it (a collapsed toggle keeps its children),
-and the **⠿** handle selects on click and reorders on drag. No press that
+and the **⠿** handle selects on click and reorders on drag. The two controls
+are centred on the first line of the block's text, whatever its size (a
+heading, a callout, a table's first row); a divider has them centred on the
+rule, and a picture or a display equation at its top. A first line that
+inline content makes taller than the block's line height (a tall inline
+formula) has its text a few pixels lower than the controls. No press that
 selects a block scrolls to it -- a click on the handle, a press on a divider or
 a picture, a long press, a read-only view's `Shift`+click: the block is under
 the pointer, and one the window's edge cuts stays where it is. The keyboard

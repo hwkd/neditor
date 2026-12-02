@@ -245,6 +245,7 @@ that changes what you store or what other applications receive is listed first.
 
 ### Fixed
 
+- The gutter's `+` and handle are centred on the first line of the block's text. Pinned to the top of the block, they sat 8.5px above the middle of a heading 1's line, 13px above a callout's and 9px above a table's first row. The two icons are drawn at one size (16px); the handle looked a size smaller than the `+`.
 - Pasted or loaded Markdown no longer reads a `!` that ends bold, italic, strikethrough or a link label as an image's `!`: `**Done!**[docs](…)` and the editor's own `[Hi!](https://a.test/p)[next](https://a.test/q)` beside a formula holding `![` kept their `!` and their link.
 - `Delete` in an empty paragraph removes it, so the next block keeps its type (a code block or heading was turned into a paragraph).
 - `getSelectionState().marks` at a run's edge is the same in every engine.
