@@ -74,7 +74,10 @@ test.describe('09 · gutter & block drag', () => {
 
     /** The middle of the controls, and of the first character's line box. */
     const centres = async (id: string): Promise<{ controls: number[]; line: number | null }> => {
-      // A rule has no text host to hover: the block itself, then.
+      // A rule has no text host to hover: the block itself, then. On Linux's
+      // fonts the picture's middle fell past the window's edge, where a hover
+      // reaches nothing: bring the block on screen first.
+      await editor.block(id).scrollIntoViewIfNeeded();
       const box = (await editor.block(id).boundingBox())!;
       await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
       await expect(editor.gutter).toHaveAttribute('data-visible', 'true');
