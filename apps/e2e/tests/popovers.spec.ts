@@ -921,4 +921,27 @@ test.describe('18 · popover ownership & viewport', () => {
       }
     }
   });
+
+  test('PO17 Tab out of the equation popover closes it, like the other dialogs', async ({
+    editor,
+    page,
+  }) => {
+    // The equation popover was left out of the dialogs a focus arriving
+    // outside closes: Tab past its last button left it open over the page,
+    // holding the range it was opened for.
+    await editor.load({ doc: 'paragraphs' });
+    const dialog = editor.portal('math-editor');
+    await editor.clickAt('p1', 0);
+    for (let i = 0; i < 4; i += 1) {
+      await page.keyboard.press('Shift+ArrowRight');
+    }
+    const before = await editor.texts();
+    await page.keyboard.press(`${MOD}+Shift+e`);
+    await expect(dialog).toBeVisible();
+
+    await page.locator('#after').focus();
+    await expect(dialog).toBeHidden();
+    expect(await editor.hasFocus()).toBe(false);
+    expect(await editor.texts()).toEqual(before);
+  });
 });

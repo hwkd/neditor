@@ -8696,8 +8696,8 @@ export interface HtmlReadOptions {
    * reads every block's text as it stands, which is how HTML stored from
    * `blocksToHtml` up to 0.1.3 has to be read: that writer put a soft line
    * break in a block as a raw newline and a run of spaces as it stood, and
-   * marked only nested and checked blocks, so HTML with no such block cannot
-   * be told apart from a page's line-wrapped source.
+   * marked only nested and checked blocks, lists and callouts, so HTML with
+   * none of those cannot be told apart from a page's line-wrapped source.
    */
   readonly whitespace?: 'auto' | 'preserve';
   /**

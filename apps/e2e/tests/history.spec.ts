@@ -287,4 +287,28 @@ test.describe('13 · history', () => {
       range: { start: 6, end: 9 },
     });
   });
+
+  test('H14 typing over a selection is its own step, whatever made the selection', async ({
+    editor,
+    page,
+  }) => {
+    // The README's "typing a sentence and then correcting a word stay two
+    // separate undos". Select-all moves no caret key, so the run stayed open
+    // and the replacement folded into it: one undo emptied the block, and
+    // "hello" was in neither stack.
+    await page.clock.install({ time: 0 });
+    await editor.load({ doc: 'empty' });
+    await page.clock.pauseAt(10_000);
+    await editor.placeCaret('p1', 0);
+
+    await editor.type('hello');
+    await page.keyboard.press(`${MOD}+a`);
+    await editor.type('x');
+    expect(await editor.texts()).toEqual(['x']);
+
+    await page.keyboard.press(`${MOD}+z`);
+    expect(await editor.texts()).toEqual(['hello']);
+    await page.keyboard.press(`${MOD}+z`);
+    expect(await editor.texts()).toEqual(['']);
+  });
 });
