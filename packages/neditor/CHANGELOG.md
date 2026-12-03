@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **The `onKeyDown` option** is offered every key pressed in the editor before
+  the editor acts on it, with the block it was pressed in (`KeyContext`).
+  Returning `true` takes the key. It runs inside the editor's own listener, so
+  a host binding no longer depends on listener order.
+
 ## 0.2.0 (2026-12-02)
 
 Found by the end-to-end suite (`apps/e2e`, `docs/e2e-progress.md`) and its audits. Behaviour

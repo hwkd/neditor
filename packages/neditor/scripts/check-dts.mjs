@@ -30,7 +30,7 @@ import { NEditor, createEditor, renderRichText } from '@neditor/core';
 import type {
   Block, BlockType, CellCoords, NEditorDocument, NEditorLabels, NEditorOptions,
   NEditorTheme, OffsetRange, RichText, SelectionState, SlashCommand,
-  SlashCommandLabel, TableRows, TextRun, MathRenderer,
+  SlashCommandLabel, TableRows, TextRun, MathRenderer, KeyContext,
 } from '@neditor/core';
 
 export const cell = (...a: Parameters<NEditor['focusRange']>) => a[3];
@@ -42,12 +42,13 @@ export const mount = (o: NEditorOptions) => createEditor(o);
 // pinned by importing it, as above.
 export const drawnWith = (...a: Parameters<NonNullable<NEditorOptions['renderMath']>>) => a[1];
 export const richWith = (...a: Parameters<typeof renderRichText>) => a[2];
+export const keyedWith = (...a: Parameters<NonNullable<NEditorOptions['onKeyDown']>>) => a[1];
 export const named = (
   b: Block, t: BlockType, c: CellCoords, d: NEditorDocument, l: NEditorLabels,
   th: NEditorTheme, o: OffsetRange, r: RichText, s: SelectionState,
   sc: SlashCommand, sl: SlashCommandLabel, tr: TableRows, tx: TextRun,
-  mr: MathRenderer,
-) => [b, t, c, d, l, th, o, r, s, sc, sl, tr, tx, mr] as const;
+  mr: MathRenderer, kc: KeyContext,
+) => [b, t, c, d, l, th, o, r, s, sc, sl, tr, tx, mr, kc] as const;
 `;
 
 // The point of the `./model` entry: it names no DOM type, so it must compile

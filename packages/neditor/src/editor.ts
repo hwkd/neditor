@@ -210,6 +210,39 @@ export interface NEditorOptions {
    * any input (KaTeX does unless its `trust` option is enabled).
    */
   renderMath?: MathRenderer;
+  /**
+   * Offered every key pressed in the editor before the editor acts on it.
+   *
+   * Return `true` to take the key: the editor then does nothing with it, not
+   * even the slash menu's handling, and leaves `preventDefault` to you (the
+   * browser still types a character you did not cancel). Anything else and
+   * the editor handles the key as usual. It runs inside the editor's own
+   * `keydown` listener, so it does not depend on the order listeners were
+   * added in.
+   *
+   * It is offered keys an IME is composing with too (`event.isComposing`),
+   * and keys in a read-only view. Not offered: keys in the editor's own panels
+   * (the link editor, the equation popover and the like), nor the few the
+   * editor takes in the document's capture phase before any element hears
+   * them -- Escape during a pointer gesture, the Tab out after Escape twice,
+   * and a Backspace that would go back in history. A hook that throws is
+   * reported to `onError` and counts as `false`.
+   */
+  onKeyDown?: (event: KeyboardEvent, context: KeyContext) => boolean | void;
+}
+
+/** Where a key handed to {@link NEditorOptions.onKeyDown} was pressed. */
+export interface KeyContext {
+  /**
+   * The block holding the caret or range, or the block whose control (a
+   * to-do's checkbox, a toggle's chevron) holds focus. Null over a block
+   * selection, which {@link NEditor.getSelectedBlocks} names.
+   */
+  readonly blockId: string | null;
+  /** That block's type, or null with it. */
+  readonly blockType: BlockType | null;
+  /** In a table, the cell the caret is in. */
+  readonly cell?: CellCoords;
 }
 
 /** Where a table cell sits, row-major, as `data-cell="row:column"` carries it. */
@@ -1928,6 +1961,9 @@ export class NEditor {
   readonly #linkEditor: LinkEditor;
   readonly #mathEditor: MathEditor;
   readonly #emitter = new Emitter<NEditorEvents>();
+
+  /** The host's `onKeyDown`, offered each key first. */
+  readonly #onKeyDown: NEditorOptions['onKeyDown'];
   readonly #useToolbar: boolean;
   readonly #history: History;
   readonly #labels: NEditorLabels;
@@ -2521,6 +2557,8 @@ export class NEditor {
     if (options.onError) {
       this.#emitter.setErrorHandler(options.onError);
     }
+
+    this.#onKeyDown = options.onKeyDown;
 
     if (options.onChange) {
       this.#emitter.on('change', options.onChange);
@@ -12262,6 +12300,32 @@ export class NEditor {
     return event.metaKey || (event.ctrlKey && !this.#applePlatform);
   }
 
+  /** Offers a key to the host's `onKeyDown`, and answers whether it took it. */
+  #offerKey(event: KeyboardEvent, aimedAt: EventTarget | null): boolean {
+    const hook = this.#onKeyDown;
+
+    if (!hook) {
+      return false;
+    }
+
+    // Over a block selection the key is aimed at the root, which names none.
+    const resolved = this.#resolve(aimedAt);
+    const blockId = resolved?.block.id ?? this.#renderer.blockIdFromNode(aimedAt as Node | null);
+    const block = blockId === undefined ? undefined : findBlock(this.#blocks, blockId);
+    const context: KeyContext = {
+      blockId: block?.id ?? null,
+      blockType: block?.type ?? null,
+      ...(resolved?.cell ? { cell: resolved.cell } : {}),
+    };
+
+    try {
+      return hook(event, context) === true;
+    } catch (error) {
+      this.#emitter.report(error);
+      return false;
+    }
+  }
+
   /** Mod+Z, Mod+Shift+Z and Mod+Y. True when the key was one of them. */
   #handleHistoryKeys(event: KeyboardEvent): boolean {
     if (!this.#shortcutModifier(event) || event.altKey) {
@@ -12301,6 +12365,7 @@ export class NEditor {
     // there: judged in the old one, it checked nothing, and every crossing
     // cost a second press.
     const crossed = this.#flushAfterKey();
+    const aimedAt = crossed ? (readSelection(this.#root)?.focusNode ?? null) : event.target;
 
     // The deletion this key's `beforeinput` asks for is the key's own
     // (`#deleteKey`), unless an IME is composing with it.
@@ -12321,6 +12386,13 @@ export class NEditor {
       event.metaKey
     ) {
       this.#goal = null;
+    }
+
+    // The host's next, before the editor acts on the key in any way. What is
+    // above only notes which key it was, which stays true of a key the host
+    // takes without cancelling it: the browser's own action follows.
+    if (this.#offerKey(event, aimedAt)) {
+      return;
     }
 
     // A composing IME delivers Enter, Escape, Backspace and arrows as ordinary
@@ -12355,9 +12427,7 @@ export class NEditor {
       return;
     }
 
-    const resolved = this.#resolve(
-      crossed ? (readSelection(this.#root)?.focusNode ?? null) : event.target,
-    );
+    const resolved = this.#resolve(aimedAt);
 
     if (!resolved || !this.#editable) {
       return;

@@ -12,6 +12,16 @@ export class Emitter<Events extends object> {
     this.#onError = handler;
   }
 
+  /** Hands an exception from the host's own code to the error handler. */
+  report(error: unknown): void {
+    try {
+      this.#onError(error);
+    } catch (handlerError) {
+      // eslint-disable-next-line no-console
+      console.error('[neditor] onError threw', handlerError, 'while handling', error);
+    }
+  }
+
   on<K extends keyof Events>(event: K, listener: (payload: Events[K]) => void): () => void {
     let set = this.#listeners.get(event);
 
@@ -46,14 +56,9 @@ export class Emitter<Events extends object> {
         (listener as (value: Events[K]) => void)(payload);
       } catch (error) {
         // The handler is the host's code too. One that throws must not escape
-        // from here either, or the edit unwinds after the document changed
-        // and the events that follow it never fire.
-        try {
-          this.#onError(error);
-        } catch (handlerError) {
-          // eslint-disable-next-line no-console
-          console.error('[neditor] onError threw', handlerError, 'while handling', error);
-        }
+        // from here either (`report`), or the edit unwinds after the document
+        // changed and the events that follow it never fire.
+        this.report(error);
       }
     }
   }
