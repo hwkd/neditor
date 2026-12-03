@@ -233,6 +233,7 @@ editor.toggleMark(mark): void           // 'bold' | 'italic' | 'underline' | …
 editor.setLink(href | null): boolean    // false if refused: unsafe URL, no range, code or an equation, read-only
 editor.openLinkEditor(): void
 editor.openMathEditor(): void           // edit or insert an inline formula (Mod+Shift+E)
+editor.setRenderMath(renderer | null): void // draw every formula again with it; see Math
 editor.getSelectionState(): SelectionState | null
 
 editor.undo(): boolean                  // false when there is nothing to undo, or read-only; takes focus
@@ -1905,6 +1906,33 @@ is marked invalid. With `throwOnError: false` KaTeX draws the error itself, in
 red, and nothing tells a screen reader. Invalid TeX is not refused: applying it
 writes the formula, shown as its source, and the message is announced once as
 the popover closes.
+
+**A typesetter that arrives later.** KaTeX is about as large as the editor, so
+you may fetch it on first use. `renderMath` is called synchronously, so create
+the editor without one (formulas show as TeX) and hand it over when it
+arrives:
+
+```js
+const editor = createEditor({ element: '#editor' });
+
+editor.element.addEventListener(
+  'focusin',
+  async () => {
+    const { default: katex } = await import('katex');
+    editor.setRenderMath((tex, { displayMode }) =>
+      katex.renderToString(tex, { displayMode, throwOnError: true }),
+    );
+  },
+  { once: true },
+);
+```
+
+`setRenderMath(renderer)` draws every formula on screen again with it -- inline
+formulas, display equations and an open equation popover's preview -- and
+everything drawn from then on. Each equation whose TeX it refuses is flagged as
+above, which a placeholder drawn while it was loading could not do. Only the
+pictures change: the document, the caret, undo history and `change` are
+untouched. `null` goes back to showing TeX.
 
 In a shadow root the page's stylesheets do not apply, so KaTeX's CSS has to be
 added to the shadow root as well (a `<link>` or an adopted stylesheet there);

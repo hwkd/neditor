@@ -50,6 +50,11 @@ function bool(name: string): boolean | undefined {
   return value === null ? undefined : value !== '0' && value !== 'false';
 }
 
+/** KaTeX as a `renderMath`, for `math=katex` and for a spec's `setRenderMath`. */
+function renderKatex(tex: string, { displayMode }: { displayMode: boolean }): string {
+  return katex.renderToString(tex, { displayMode, throwOnError: true });
+}
+
 function optionsFromQuery(): Partial<NEditorOptions> {
   const options: Partial<NEditorOptions> = {};
   const editable = bool('editable');
@@ -72,8 +77,7 @@ function optionsFromQuery(): Partial<NEditorOptions> {
   if (params.get('portal') === 'body') options.portalContainer = document.body;
   // A real typesetter, so the atoms the specs drive hold KaTeX's own markup.
   if (params.get('math') === 'katex') {
-    options.renderMath = (tex, { displayMode }) =>
-      katex.renderToString(tex, { displayMode, throwOnError: true });
+    options.renderMath = renderKatex;
   }
 
   return options;
@@ -365,6 +369,7 @@ const api = {
   events,
   announcements,
   errors,
+  renderKatex,
   ready: false,
   /** The pointerId of the most recent pointerdown, for dispatching a matching pointercancel. */
   lastPointerId: 1,

@@ -16,7 +16,7 @@ import type { RenderOptions } from './rich-dom.ts';
 import { renderRichText } from './rich-dom.ts';
 import { readSelection } from './selection.ts';
 import type { MathRenderer } from './math.ts';
-import { drawMath } from './math.ts';
+import { MATH_ATTR, drawMath } from './math.ts';
 
 /**
  * The view layer.
@@ -144,11 +144,11 @@ export class Renderer {
   readonly #labels: NEditorLabels;
 
   /** How rich text is drawn here: for editing, with the host's math renderer. */
-  readonly #richOptions: RenderOptions;
-  readonly #renderMath: MathRenderer | undefined;
+  #richOptions: RenderOptions;
+  #renderMath: MathRenderer | undefined;
 
   /** The TeX each display equation's preview was last drawn from. */
-  readonly #previews = new WeakMap<HTMLElement, string>();
+  #previews = new WeakMap<HTMLElement, string>();
 
   /** Distinguishes this editor's DOM ids from every other editor's on the page. */
   readonly #instance: number;
@@ -173,6 +173,35 @@ export class Renderer {
     this.#renderMath = options.renderMath;
     this.#richOptions = { editing: true, renderMath: options.renderMath };
     this.#instance = nextId('renderer');
+  }
+
+  /**
+   * Draws every formula on screen again with `renderer`, and every one drawn
+   * from now on.
+   *
+   * Only the pictures: a formula's TeX is in its attribute and its offset is
+   * one atom whatever it draws, so no host's text, caret or selection moves.
+   * A display equation's preview is drawn afresh and says again whether its
+   * TeX is invalid, which a renderer that arrived late (or a placeholder that
+   * drew everything) could not say. `blocks` is the document shown, for each
+   * equation's TeX.
+   */
+  setRenderMath(renderer: MathRenderer | undefined, blocks: readonly Block[]): void {
+    this.#renderMath = renderer;
+    this.#richOptions = { ...this.#richOptions, renderMath: renderer };
+    this.#previews = new WeakMap();
+
+    for (const formula of this.#root.querySelectorAll<HTMLElement>(`.neditor-math[${MATH_ATTR}]`)) {
+      drawMath(formula, formula.getAttribute(MATH_ATTR) ?? '', false, renderer);
+    }
+
+    for (const block of blocks) {
+      const view = block.type === 'math' ? this.#views.get(block.id) : undefined;
+
+      if (view) {
+        this.#updateMathPreview(view, block.content);
+      }
+    }
   }
 
   /**

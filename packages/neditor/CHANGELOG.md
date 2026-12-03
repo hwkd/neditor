@@ -64,6 +64,11 @@
   the editor acts on it, with the block it was pressed in (`KeyContext`).
   Returning `true` takes the key. It runs inside the editor's own listener, so
   a host binding no longer depends on listener order.
+- **`setRenderMath(renderer)`** replaces the `renderMath` the editor was
+  created with and draws every formula on screen again: inline formulas,
+  display equations (flagging TeX the new renderer refuses) and an open
+  equation popover's preview. For a typesetter fetched after the editor
+  mounts. The document, selection, history and `change` are untouched.
 
 ### Changed output
 
