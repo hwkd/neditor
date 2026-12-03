@@ -20,7 +20,14 @@ export { NEditor } from './editor.ts';
 // importable: `import type { NEditorTheme }` otherwise fails with TS2459.
 export type { PortalTheme as NEditorTheme } from './ui/portal.ts';
 export type { OffsetRange } from './view/selection.ts';
-export type { NEditorEvents, NEditorOptions, SelectionState } from './editor.ts';
+export type {
+  FilesContext,
+  InsertBlocksOptions,
+  InsertPoint,
+  NEditorEvents,
+  NEditorOptions,
+  SelectionState,
+} from './editor.ts';
 
 /**
  * Where a table cell sits, row-major, as `focusRange` takes it.

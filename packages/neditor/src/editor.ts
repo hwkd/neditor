@@ -44,6 +44,7 @@ import {
   visibleBlocks,
   withHiddenDescendants,
 } from './model/document.ts';
+import { createBlockId } from './model/ids.ts';
 import type { HistoryEntry, HistoryState, SelectionSnapshot } from './model/history.ts';
 import type { TableRows } from './model/table.ts';
 import {
@@ -210,6 +211,65 @@ export interface NEditorOptions {
    * any input (KaTeX does unless its `trust` option is enabled).
    */
   renderMath?: MathRenderer;
+  /**
+   * Offered the files a paste or a drop carries, before the editor reads it.
+   *
+   * Return `true` to take them: the editor then inserts nothing of that paste
+   * or drop, and the host inserts what it makes of the files, typically with
+   * {@link NEditor.insertBlocks} at `context.at` once an image is read or
+   * uploaded. Return anything else and the editor goes on as if there were no
+   * hook: it reads the HTML and plain text beside the files, and inserts
+   * nothing for the files themselves.
+   *
+   * Called only in an editable editor, and only when there are files. With a
+   * hook set, a drag carrying files is accepted anywhere over the editor, so a
+   * file let go of in its margin reaches the hook rather than the browser,
+   * which would open it in place of the page. An image copied from a web page
+   * often arrives as a file *and* as HTML naming the original; read `data`
+   * to choose. A hook that throws is reported to `onError` and counts as
+   * `false`.
+   */
+  onFiles?: (files: readonly File[], context: FilesContext) => boolean | void;
+}
+
+/** What {@link NEditorOptions.onFiles} is told about the files it is offered. */
+export interface FilesContext {
+  readonly source: 'paste' | 'drop';
+  /**
+   * Where the paste or drop would have put its content, to pass to
+   * {@link NEditor.insertBlocks} as `at` -- read when the event happened, so
+   * an insert after an asynchronous read still goes there. A range selected
+   * when a paste happened gives its end: `insertBlocks` never deletes. Null
+   * for a drop that landed on nothing of a block's.
+   */
+  readonly at: InsertPoint | null;
+  /** The paste's clipboard data or the drop's drag data, files and all. */
+  readonly data: DataTransfer;
+}
+
+/**
+ * A place in the document, for {@link NEditor.insertBlocks}.
+ *
+ * With `offset`, a place in the block's text -- in a table, the text of the
+ * cell `cell` names -- where the blocks go as a paste there would put them.
+ * Without one, or in a block that holds no text there (a divider, a table
+ * with no `cell`), the blocks go after the block and everything nested under
+ * it, at its depth.
+ */
+export interface InsertPoint {
+  readonly blockId: string;
+  readonly offset?: number;
+  readonly cell?: CellCoords;
+}
+
+/** Options for {@link NEditor.insertBlocks}. */
+export interface InsertBlocksOptions {
+  /**
+   * Where the blocks go. Without it: the reader's caret, or the end of a
+   * range they selected; after the last block of a block selection; with
+   * neither, the end of the document, in place of an empty paragraph there.
+   */
+  readonly at?: InsertPoint;
 }
 
 /** Where a table cell sits, row-major, as `data-cell="row:column"` carries it. */
@@ -1928,6 +1988,9 @@ export class NEditor {
   readonly #linkEditor: LinkEditor;
   readonly #mathEditor: MathEditor;
   readonly #emitter = new Emitter<NEditorEvents>();
+
+  /** The host's `onFiles`, offered the files of a paste or a drop. */
+  readonly #onFiles: NEditorOptions['onFiles'];
   readonly #useToolbar: boolean;
   readonly #history: History;
   readonly #labels: NEditorLabels;
@@ -2521,6 +2584,8 @@ export class NEditor {
     if (options.onError) {
       this.#emitter.setErrorHandler(options.onError);
     }
+
+    this.#onFiles = options.onFiles;
 
     if (options.onChange) {
       this.#emitter.on('change', options.onChange);
@@ -3611,6 +3676,182 @@ export class NEditor {
     setSelectionRange(host, start, end, backward && start !== end);
 
     return true;
+  }
+
+  /**
+   * Inserts blocks as one undoable edit, as a paste of them would.
+   *
+   * The blocks go through `normalizeDocument`, so they are held to the same
+   * rules as a stored document -- an unsafe link or image source is dropped --
+   * and each gets a fresh id. Where they go is `options.at`
+   * ({@link InsertPoint}), or else the reader's caret, or the end of a range
+   * they selected, or after a block selection, or the end of the document;
+   * nothing is ever deleted to make room, not even a selected range. In text
+   * they land as a paste lands: a lone paragraph joins the text, others split
+   * the block, and a table cell or a code block takes their text. The caret
+   * then goes where a paste leaves it, so a host calling this after an
+   * asynchronous read moves the reader's caret.
+   *
+   * Returns `false`, changing nothing, in a read-only or destroyed editor,
+   * for an empty list, or where `at` names a block (or a cell) the document
+   * does not have, or text the reader cannot see (inside a collapsed toggle).
+   */
+  insertBlocks(blocks: readonly Block[], options: InsertBlocksOptions = {}): boolean {
+    if (!this.#canEdit() || !Array.isArray(blocks) || blocks.length === 0) {
+      return false;
+    }
+
+    const inserted = normalizeDocument({ blocks: [...blocks] }).blocks.map((block) => ({
+      ...block,
+      id: createBlockId(),
+    }));
+    const before = this.#blocks;
+    const at = options.at ?? this.#insertionPoint();
+
+    if (!at) {
+      this.#insertAtEnd(inserted);
+      return this.#blocks !== before;
+    }
+
+    const block = findBlock(this.#blocks, at.blockId);
+
+    if (!block) {
+      return false;
+    }
+
+    const cell = isTableType(block.type) ? at.cell : undefined;
+
+    if (at.offset === undefined || isVoidType(block.type) || (isTableType(block.type) && !cell)) {
+      this.#insertAfter(block, inserted);
+      return this.#blocks !== before;
+    }
+
+    const target = this.#targetFor(block.id, cell);
+
+    if (!target) {
+      return false;
+    }
+
+    const length = richLength(this.#contentOf(target));
+    const offset = Number.isFinite(at.offset)
+      ? Math.min(Math.max(Math.trunc(at.offset), 0), length)
+      : length;
+
+    this.#insertForeignContent(target, '', '', undefined, false, inserted, {
+      start: offset,
+      end: offset,
+    });
+
+    return this.#blocks !== before;
+  }
+
+  /**
+   * Where a paste would go now, as an {@link InsertPoint}: after the last
+   * block of a block selection, or the end of the reader's caret or range in
+   * one of this editor's hosts. Null where there is neither.
+   */
+  #insertionPoint(): InsertPoint | null {
+    const last = this.#orderedSelection().at(-1);
+
+    if (last !== undefined) {
+      return { blockId: last };
+    }
+
+    const target = this.#selectionTarget();
+
+    return target
+      ? {
+          blockId: target.block.id,
+          offset: target.range.end,
+          ...(target.cell ? { cell: target.cell } : {}),
+        }
+      : null;
+  }
+
+  /**
+   * `insertBlocks` with nowhere named: as if the reader pressed below the
+   * last block and pasted -- into the last block where it is an empty
+   * paragraph on screen, else after everything, at depth 0.
+   */
+  #insertAtEnd(inserted: Block[]): void {
+    const last = this.#blocks.at(-1);
+    const target =
+      last?.type === 'paragraph' && last.depth === 0 && isRichEmpty(last.content)
+        ? this.#targetFor(last.id)
+        : null;
+
+    if (target) {
+      this.#insertForeignContent(target, '', '', undefined, false, inserted, { start: 0, end: 0 });
+      return;
+    }
+
+    this.#insertAfter(null, inserted);
+  }
+
+  /**
+   * Puts blocks directly after `anchor` and everything nested under it, at
+   * its depth, or at the end of the document at depth 0 where there is none.
+   *
+   * Afterwards, as a paste leaves it: what was a block selection selects the
+   * inserted blocks; otherwise the caret goes to the end of the last inserted
+   * block that holds text, or, with none, the inserted blocks are selected.
+   */
+  #insertAfter(anchor: Block | null, inserted: Block[]): void {
+    const index = anchor
+      ? findBlockIndex(this.#blocks, anchor.id) + 1 + descendantsOf(this.#blocks, anchor.id).length
+      : this.#blocks.length;
+    const depths = pastedDepths(inserted, anchor?.depth ?? 0);
+    const created = inserted.map((block, at) => ({ ...block, depth: depths[at]! }));
+    const ids = new Set(created.map((block) => block.id));
+    const blocks = keepVisible(
+      this.#blocks,
+      openPastedFolds(
+        normalizeDepths(this.#blocks.slice(0, index).concat(created, this.#blocks.slice(index))),
+        ids,
+        [this.#blocks[index]?.id],
+      ),
+    );
+    const blockMode = this.#selected.size > 0;
+
+    this.#commit(blocks);
+
+    // By id, as every landing after a commit: a `change` listener may have
+    // renamed the document under it.
+    const shown = this.#visible().filter((block) => ids.has(block.id));
+    const landing = blockMode
+      ? undefined
+      : [...shown].reverse().find((block) => canMergeText(block.type) && !isVoidType(block.type));
+
+    if (landing && this.focus(landing.id, CARET_END)) {
+      return;
+    }
+
+    if (shown.length > 0) {
+      this.#setBlockSelection(shown.map((block) => block.id));
+    } else if (blockMode) {
+      this.#clearBlockSelection();
+      this.#letGo();
+    }
+  }
+
+  /**
+   * Offers a paste's or a drop's files to the host's `onFiles`, and answers
+   * whether it took them.
+   */
+  #offerFiles(data: DataTransfer, source: 'paste' | 'drop', at: () => InsertPoint | null): boolean {
+    const hook = this.#onFiles;
+    const files = hook ? Array.from(data.files ?? []) : [];
+
+    if (!hook || files.length === 0) {
+      return false;
+    }
+
+    try {
+      return hook(files, { source, at: at(), data }) === true;
+    } catch (error) {
+      this.#emitter.report(error);
+      return false;
+    }
   }
 
   /**
@@ -11469,6 +11710,10 @@ export class NEditor {
     // handing it back to the browser.
     event.preventDefault();
 
+    if (this.#offerFiles(event.clipboardData, 'paste', () => this.#insertionPoint())) {
+      return;
+    }
+
     const html = event.clipboardData.getData('text/html');
     const plain = event.clipboardData.getData('text/plain');
     const own = event.clipboardData.getData(OWN_CLIPBOARD_TYPE);
@@ -11534,7 +11779,20 @@ export class NEditor {
    * in a read-only view or over anything else.
    */
   #handleDragOver = (event: DragEvent): void => {
-    if (!this.#editable || this.#resolve(event.target)) {
+    if (!this.#editable) {
+      return;
+    }
+
+    // With a host taking files, a file let go of anywhere over the editor is
+    // the host's: left to the browser, one dropped in the margin opened in
+    // place of the page.
+    if (this.#onFiles && event.dataTransfer?.types.includes('Files')) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'copy';
+      return;
+    }
+
+    if (this.#resolve(event.target)) {
       return;
     }
 
@@ -11585,6 +11843,10 @@ export class NEditor {
     const point = this.#caretFromPoint(event.clientX, event.clientY);
     const resolved = (point && this.#resolve(point.node)) ?? this.#resolve(event.target);
 
+    if (this.#offerFiles(data, 'drop', () => this.#dropPoint(resolved, point, event.target))) {
+      return;
+    }
+
     if (!resolved) {
       // A picture, or a divider: no host of its own holds the point, so the
       // payload goes after that block, as a drop beside it would.
@@ -11603,6 +11865,34 @@ export class NEditor {
       () => this.#placeCaretForDrop(resolved, point),
     );
   };
+
+  /**
+   * Where a drop lands, as an {@link InsertPoint}: the place in the text the
+   * point names, or the end of the host the drop was aimed at; after a block
+   * with no host there (a picture, a divider); null over nothing of a block's.
+   */
+  #dropPoint(
+    resolved: ResolvedTarget | null,
+    point: CaretPoint | null,
+    target: EventTarget | null,
+  ): InsertPoint | null {
+    if (resolved) {
+      const offset =
+        point && resolved.content.contains(point.node)
+          ? offsetAt(resolved.content, point.node, point.offset)
+          : richLength(this.#contentOf(resolved));
+
+      return {
+        blockId: resolved.block.id,
+        offset,
+        ...(resolved.cell ? { cell: resolved.cell } : {}),
+      };
+    }
+
+    const id = this.#renderer.blockIdFromNode(target as Node | null);
+
+    return id === undefined || !findBlock(this.#blocks, id) ? null : { blockId: id };
+  }
 
   /**
    * A drop on a block that has no text host at the point -- an image's
@@ -11719,6 +12009,7 @@ export class NEditor {
     prepare?: () => void,
     own = false,
     fragment: Block[] | null = null,
+    range?: OffsetRange,
   ): void {
     // Our own fragment is runs, read from neither the HTML nor the plain text.
     const { blocks: pasted, fromHtml } = fragment
@@ -11788,7 +12079,7 @@ export class NEditor {
     // A cell holds text, so structure flattens rather than splitting the table.
     // Only the structure: marks and links render in a cell like anywhere else.
     if (inline !== null) {
-      this.#pasteInline(resolved, inline);
+      this.#pasteInline(resolved, inline, range);
       return;
     }
 
@@ -11799,7 +12090,7 @@ export class NEditor {
       html.length === 0 &&
       pasted.every((block) => block.type === 'paragraph' && block.depth === 0);
 
-    this.#pasteBlocks(resolved.block, resolved.content, pasted, lines);
+    this.#pasteBlocks(resolved.block, resolved.content, pasted, lines, range);
   }
 
   /**
@@ -11857,12 +12148,13 @@ export class NEditor {
       : { blocks: blocksFromMarkdown(plain), fromHtml: false };
   }
 
-  #pasteInline(target: ResolvedTarget, runs: RichText): void {
+  /** `range` is the reader's selection in the host where none is given. */
+  #pasteInline(target: ResolvedTarget, runs: RichText, given?: OffsetRange): void {
     if (isRichEmpty(runs)) {
       return;
     }
 
-    const range = getSelectionRange(target.content) ?? { start: 0, end: 0 };
+    const range = given ?? getSelectionRange(target.content) ?? { start: 0, end: 0 };
     const withoutSelection = richDelete(this.#contentOf(target), range.start, range.end);
     const next = richInsert(withoutSelection, range.start, runs);
 
@@ -11893,8 +12185,14 @@ export class NEditor {
    * payload beside `content`, so one is spliced in as a block of its own rather
    * than merged into a paragraph — and never handed text it cannot show.
    */
-  #pasteBlocks(target: Block, content: HTMLElement, pasted: Block[], lines = false): void {
-    const range = getSelectionRange(content) ?? { start: 0, end: 0 };
+  #pasteBlocks(
+    target: Block,
+    content: HTMLElement,
+    pasted: Block[],
+    lines = false,
+    given?: OffsetRange,
+  ): void {
+    const range = given ?? getSelectionRange(content) ?? { start: 0, end: 0 };
     const trimmed = richDelete(target.content, range.start, range.end);
     const [before, after] = richSplit(trimmed, range.start);
     const [first] = pasted;

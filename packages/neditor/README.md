@@ -195,6 +195,7 @@ bare package URL with a 200 rather than a redirect, so the response URL stays at
 | `portalContainer` | `HTMLElement \| ShadowRoot`                | the mount's root     | Where the floating UI goes. See [Floating panels](#floating-panels). |
 | `styleNonce`      | `string`                                   | —                    | `nonce` for the injected `<style>`, for a strict `style-src`.        |
 | `renderMath`      | `(tex, { displayMode }) => string \| Node` | —                    | Draws TeX. See [Math](#math). Without it, TeX is shown as source.    |
+| `onFiles`         | `(files, context) => boolean`              | —                    | Offered a paste's or a drop's files. See [Files](#files).            |
 
 ¹ A fraction is truncated, `Infinity` keeps every step, and `NaN` or a
 non-number takes the default.
@@ -244,6 +245,7 @@ editor.selectBlocks(ids): void          // pass [] to return to text editing
 editor.clearBlockSelection(): void      // same thing: the caret comes back, to the first of them that holds one
 
 editor.setBlockType(id, type): void
+editor.insertBlocks(blocks, { at }?): boolean // as a paste of them; see Inserting blocks
 editor.toggleTodo(id): void
 editor.toggleCollapsed(id): void        // see Callouts and toggles
 editor.setCalloutIcon(id, icon): void
@@ -2495,6 +2497,78 @@ Where the paste lands depends on its shape:
 
 Either way it is a single undo step.
 
+### Inserting blocks
+
+`editor.insertBlocks(blocks, { at })` puts blocks of your own into the
+document as a paste of them would, as one undo step. They go through
+`normalizeDocument` first, so an unsafe link or image source is dropped as it
+would be from a stored document, and each block gets a fresh id.
+
+`at` is an `InsertPoint`, `{ blockId, offset?, cell? }`:
+
+- **With `offset`**, the blocks go into the block's text there (a table's
+  through `cell`, as `getSelectionState()` names it), landing exactly as a
+  paste there lands ([above](#where-a-paste-lands)): a lone paragraph joins
+  the text, an image splits the paragraph, a code block or a table cell takes
+  their text. An offset past the text is its end.
+- **Without one**, and in a divider or a table with no `cell`, they go after
+  the block and everything nested under it, at its depth.
+- **Without `at`**, they go where a paste would: at the caret, or at the end of
+  a selected range; after a block selection; with neither, at the end of the
+  document, in place of an empty last paragraph.
+
+Nothing is deleted to make room, a selected range included. Afterwards the
+caret is where a paste leaves it, and a block selection becomes the inserted
+blocks; inserted blocks with no text to put a caret in (an image after a
+block) are selected. `insertBlocks` answers `false`, changing nothing, in a
+read-only or destroyed editor, for an empty list, and where `at` names a block
+or cell the document does not have, or text hidden in a collapsed toggle.
+
+### Files
+
+Only `text/html` and `text/plain` are read from a paste or a drop. The
+`onFiles` option is offered the files first, with the place the paste or drop
+would have put its content:
+
+```js
+const editor = createEditor({
+  element: '#editor',
+  onFiles(files, { at }) {
+    const image = files.find((file) => file.type.startsWith('image/'));
+
+    if (!image) return false; // the editor reads the paste as usual
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      editor.insertBlocks(
+        [{ id: '', type: 'image', depth: 0, content: [], src: reader.result, alt: '' }],
+        {
+          at: at ?? undefined,
+        },
+      );
+    };
+    reader.readAsDataURL(image);
+
+    return true; // taken: the editor inserts nothing of this paste
+  },
+});
+```
+
+- **Return `true`** to take them: the editor inserts nothing of that paste or
+  drop. Anything else, and it carries on as if there were no hook, reading the
+  HTML and plain text beside the files. A hook that throws is reported to
+  `onError` and counts as `false`.
+- **`context`** is `{ source: 'paste' | 'drop', at, data }`. `at` is read when
+  the event happens, so an insert after an asynchronous read or upload still
+  goes there; for a paste over a range it is the range's end. It is `null` for
+  a drop on nothing of a block's. `data` is the event's `DataTransfer`: an
+  image copied from a web page often arrives as a file _and_ as HTML naming the
+  original, and you may prefer the HTML.
+- With a hook set, a drag carrying files is accepted anywhere over the editor,
+  so a file let go of in the margin reaches the hook rather than the browser,
+  which would open it in place of the page. In a read-only editor the hook is
+  never called.
+
 ### Copying
 
 Copying selected blocks writes Markdown to `text/plain` and HTML to `text/html`,
@@ -2701,7 +2775,8 @@ Types, both entries: `Block`, `BlockType`, `NEditorDocument`, `HistoryEntry`,
 entry only: `NEditorOptions`, `NEditorEvents`, `NEditorLabels`,
 `SlashCommandLabel`, `NEditorTheme`, `SelectionState`, `OffsetRange`,
 `CellCoords`, `SlashCommand`, `MathRenderOptions`, `MathRenderer`,
-`RenderOptions`, `HtmlReadOptions`.
+`RenderOptions`, `HtmlReadOptions`, `InsertPoint`, `InsertBlocksOptions`,
+`FilesContext`.
 
 `blocksFromHtml` returns the blocks as the HTML states them: a depth may exceed
 the limit or skip a level. Pass them through `normalizeDocument` (as

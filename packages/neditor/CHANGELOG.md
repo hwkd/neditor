@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **`insertBlocks(blocks, { at })`** inserts blocks of the host's own as one
+  undo step, landing as a paste of them would, through `normalizeDocument`
+  and with fresh ids. It never deletes: without `at` it goes at the caret, at
+  the end of a selected range, after a block selection, or at the end of the
+  document. New types: `InsertPoint`, `InsertBlocksOptions`.
+- **The `onFiles` option** is offered the files of a paste or a drop before the
+  editor reads it, with the place it would have landed (`FilesContext`).
+  Returning `true` takes them; with a hook set, a file drag is accepted
+  anywhere over the editor.
+
 ## 0.2.0 (2026-12-02)
 
 Found by the end-to-end suite (`apps/e2e`, `docs/e2e-progress.md`) and its audits. Behaviour
