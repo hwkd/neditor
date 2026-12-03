@@ -10,7 +10,7 @@ import {
   normalizeDocument,
 } from './document.ts';
 import { MARKS } from './rich-text.ts';
-import { MAX_TABLE_COLUMNS, MAX_TABLE_ROWS } from './table.ts';
+import { MAX_TABLE_COLUMNS, MAX_TABLE_ROWS, isTableAlign } from './table.ts';
 
 /**
  * What {@link validateDocument} found wrong.
@@ -27,6 +27,8 @@ import { MAX_TABLE_COLUMNS, MAX_TABLE_ROWS } from './table.ts';
  * - `start`: not a whole number from 0 to `MAX_LIST_START`.
  * - `language`: a code block's language that is not 1 to
  *   `MAX_CODE_LANGUAGE_LENGTH` letters, digits and `_ + # . -`.
+ * - `align`: a table's `align` that is not a list of `'left'`, `'center'`,
+ *   `'right'` and `null`.
  * - `url`: a link or image source the editor would drop.
  * - `table_size`: more than `MAX_TABLE_ROWS` rows, or more than
  *   `MAX_TABLE_COLUMNS` cells in a row.
@@ -40,6 +42,7 @@ export type DocumentErrorCode =
   | 'depth'
   | 'start'
   | 'language'
+  | 'align'
   | 'url'
   | 'table_size';
 
@@ -73,7 +76,7 @@ const TYPE_FIELDS: Partial<Record<BlockType, ReadonlySet<string>>> = {
   callout: new Set(['icon']),
   toggle: new Set(['collapsed']),
   image: new Set(['src', 'alt']),
-  table: new Set(['rows']),
+  table: new Set(['rows', 'align']),
 };
 
 const RUN_FIELDS = new Set(['text', 'marks', 'link', 'math']);
@@ -219,6 +222,16 @@ function block(raw: unknown, index: number, ids: Set<string>): void {
       [...path, 'language'],
       `A language is 1 to ${MAX_CODE_LANGUAGE_LENGTH} letters, digits and "_ + # . -".`,
     );
+  }
+
+  if (
+    value.align !== undefined &&
+    !(
+      Array.isArray(value.align) &&
+      value.align.every((entry: unknown) => entry === null || isTableAlign(entry))
+    )
+  ) {
+    fail('align', [...path, 'align'], 'A column is aligned "left", "center", "right" or null.');
   }
 
   for (const text of ['icon', 'alt', 'src'] as const) {

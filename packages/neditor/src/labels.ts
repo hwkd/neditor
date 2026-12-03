@@ -127,6 +127,13 @@ export interface NEditorLabels {
    */
   deleteColumnGlyph: string;
   /**
+   * The three alignment buttons, which align the caret's column, or clear
+   * its alignment when pressed again. Their visible text is an arrow.
+   */
+  alignLeft: string;
+  alignCenter: string;
+  alignRight: string;
+  /**
    * The word printed in the corner of a code block.
    *
    * Drawn by the stylesheet, from an attribute the renderer sets. It used to be
@@ -214,6 +221,15 @@ export interface NEditorLabels {
   columnInsertedLeft: string;
   columnInsertedRight: string;
   columnDeleted: string;
+  /**
+   * Announced when an alignment button aligns a column, or clears it. Left
+   * out by a host that supplies any announcement older than these, nothing
+   * is said: the button's own pressed state still says it.
+   */
+  columnAlignedLeft: string;
+  columnAlignedCenter: string;
+  columnAlignedRight: string;
+  columnAlignmentCleared: string;
   changedTo: string;
   undone: string;
   redone: string;
@@ -338,6 +354,10 @@ const DEFAULT_ANNOUNCEMENTS = {
   columnInsertedLeft: 'Column inserted left',
   columnInsertedRight: 'Column inserted right',
   columnDeleted: 'Column deleted',
+  columnAlignedLeft: 'Column aligned left',
+  columnAlignedCenter: 'Column aligned centre',
+  columnAlignedRight: 'Column aligned right',
+  columnAlignmentCleared: 'Column alignment cleared',
   changedTo: 'Changed to {type}',
   undone: 'Undone',
   redone: 'Redone',
@@ -416,6 +436,9 @@ export const DEFAULT_LABELS: NEditorLabels = {
   // is not a word of the name fails WCAG 2.5.3 -- a speech user saying
   // "col" matches nothing.
   deleteColumnGlyph: '⤫ column',
+  alignLeft: 'Align column left',
+  alignCenter: 'Align column centre',
+  alignRight: 'Align column right',
   codeBlockLabel: 'code',
   mathBlockLabel: 'TeX',
 
@@ -432,6 +455,10 @@ const ANNOUNCED_LATER = [
   'blocksOutdented',
   'blockDuplicated',
   'blocksDuplicated',
+  'columnAlignedLeft',
+  'columnAlignedCenter',
+  'columnAlignedRight',
+  'columnAlignmentCleared',
 ] as const satisfies readonly (keyof typeof DEFAULT_ANNOUNCEMENTS)[];
 
 /** Every label introduced with `ANNOUNCED_LATER` (9 Nov 2026), announced or not. */
@@ -519,6 +546,10 @@ export function resolveLabels(overrides?: Partial<NEditorLabels>): NEditorLabels
     ...later('blocksOutdented'),
     ...later('blockDuplicated'),
     ...later('blocksDuplicated'),
+    ...later('columnAlignedLeft'),
+    ...later('columnAlignedCenter'),
+    ...later('columnAlignedRight'),
+    ...later('columnAlignmentCleared'),
     placeholders: { ...DEFAULT_LABELS.placeholders, ...overrides?.placeholders },
     // Per entry, like placeholders: translating one command must not blank the
     // other fourteen. And per field within an entry: `labels` is a runtime

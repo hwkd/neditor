@@ -248,6 +248,7 @@ editor.toggleTodo(id): void
 editor.toggleCollapsed(id): void        // see Callouts and toggles
 editor.setCalloutIcon(id, icon): void
 editor.setCodeLanguage(id, language | null): boolean // see Code blocks; false if refused
+editor.setTableAlign(id, column, align): boolean  // see Tables
 editor.focus(id?, offset?): boolean      // false when nothing there took the caret
 editor.focusRange(id, start, end, cell?): boolean
 editor.setEditable(editable): void
@@ -1658,7 +1659,7 @@ own their children (below).
 
 **Converting a block** (`setBlockType`, the command menu) keeps its text where
 the new type can hold it, and nothing else of the old type: `checked`, `start`,
-`language`, `icon`, `collapsed`, `src`, `alt` and `rows` are dropped unless the new type holds
+`language`, `icon`, `collapsed`, `src`, `alt`, `rows` and `align` are dropped unless the new type holds
 them, and are not remembered (a to-do made a paragraph and a to-do again is
 unchecked).
 
@@ -1783,7 +1784,7 @@ Deleting row 0 makes the next row the header.
 
 With the caret in a cell, a toolbar offers insert and delete for the current row
 and column: insert row above, insert row below, delete row, insert column left,
-insert column right, delete column. An insert refused at the table's size limit
+insert column right, delete column, and the alignment buttons (below). An insert refused at the table's size limit
 changes nothing. `Tab` and `Shift`+`Tab` walk the cells in reading order, and `Tab`
 past the last cell appends a row — while the last row has something in it; past
 an empty last row, `Tab` moves focus on. `Enter` breaks the line inside a cell;
@@ -1792,13 +1793,30 @@ its edges, and `←`/`→` at a cell's edge go on to the next or previous cell. 
 `Shift` or `⌘`/`Ctrl`+`Shift` held, the arrows act on the table as a block:
 extending into block selection, or moving it.
 
+**Alignment.** A table can align each column's text: `align` holds one entry
+per column, `'left'`, `'center'`, `'right'` or `null` for the default, and is
+absent while no column is aligned. It is physical, as Markdown and HTML have
+it: `'left'` is left in a right-to-left table too. Three more buttons on the
+toolbar align the caret's column left, centre or right; the one already
+pressed clears it. `editor.setTableAlign(id, column, align)` does the same from
+your own code (`column` from 0, `null` to clear), as one undo step; it returns
+`false`, changing nothing, for a block that is no table, a column it does not
+have, any other value, or a read-only editor. An inserted column is not
+aligned, a deleted one takes its alignment with it, and a row command leaves
+it alone. Markdown writes it as GFM's delimiter colons (`:---`, `:---:`,
+`---:`), and HTML as each cell's `text-align`.
+
 The grid operations are exported and pure, if you would rather drive them
 yourself: `createTableRows`, `tableInsertRow`, `tableDeleteRow`,
 `tableInsertColumn`, `tableDeleteColumn`, `tableSetCell`, `tableSize`,
 `tableStep`. `tableDeleteRow` and `tableDeleteColumn` with an index that names
 no row or column return an equal grid, as does `tableSetCell` at a cell that
 does not exist; `tableInsertRow` and `tableInsertColumn` clamp their index.
-"An equal grid" is always a new array, never the same reference.
+"An equal grid" is always a new array, never the same reference. The grid
+operations leave `align` alone: after a column insert or delete of your own,
+`tableAlignAfter(align, columns, 'insert' | 'delete', at)` gives the alignment
+that goes with it (`columns` is the width before), and `isTableAlign` tests one
+entry.
 
 ## Math
 
@@ -2059,6 +2077,7 @@ its text; and reads a callout's `icon` by the rule in
 | a code block's `language` that `isCodeLanguage` refuses                                      | dropped                                                                 |
 | a refused image `src`                                                                        | `''`: the block stays, an empty image                                   |
 | a table with no usable `rows`                                                                | an empty 3 by 3; ragged rows are padded to the widest                   |
+| a table's `align`                                                                            | cut or padded to the width, other values `null`; dropped if none is set |
 | a link the read rule refuses (`example.com`)                                                 | no link; `//a.b` becomes `https://a.b/`                                 |
 | marks, links and formulas in `code` or `math`                                                | plain text, a formula as its TeX                                        |
 | a field the block's type does not hold                                                       | dropped                                                                 |
@@ -2103,12 +2122,14 @@ the document and a `message` in English. It refuses:
 | `depth`         | a missing `depth`, or one that is not a whole number from 0 to `MAX_DEPTH` (32)                           |
 | `start`         | a `start` that is not a whole number from 0 to `MAX_LIST_START`                                           |
 | `language`      | a code block's `language` that `isCodeLanguage` refuses                                                   |
+| `align`         | a table's `align` that is not a list of `'left'`, `'center'`, `'right'` and `null`                        |
 | `url`           | a link or an image source the editor would drop (`javascript:`, a bare host)                              |
 | `table_size`    | more than `MAX_TABLE_ROWS` (1,000) rows, or more than `MAX_TABLE_COLUMNS` (64) cells in a row             |
 
 Everything else `normalizeDocument` would tidy is accepted, and comes back
 tidied in `doc`: sorted marks, merged runs, `\r` and control characters,
-depths more than one level below the block above, a ragged table, a callout
+depths more than one level below the block above, a ragged table, an `align`
+longer or shorter than the table is wide, a callout
 icon longer than one character, a `start` no list begins with, text on a
 divider. It sets no limit on size: how much text, how many blocks or how
 large an image a host stores is the host's to bound. The readers' blocks are
@@ -2664,8 +2685,9 @@ Markdown or HTML, becomes consecutive table blocks of at most 1,000 rows each,
 at the same depth: no row is lost, no header row is made up for the later
 ones, and a cell spanning rows across the cut still holds its column in the next
 table; columns past 64 are dropped. The delimiter row is read as GFM defines it, so `| - | - |`
-works as well as `| --- | --- |`, with or without alignment colons; alignment
-is not kept. `\|` is a literal pipe and `<br>` a line break inside a cell. In
+works as well as `| --- | --- |`, with or without alignment colons, which are
+kept as the column's `align`. In HTML a column's alignment is its first body
+cell's `text-align` (or `align` attribute), else its header cell's. `\|` is a literal pipe and `<br>` a line break inside a cell. In
 HTML, a `<caption>` becomes a paragraph above the table; a cell holds text, so
 its paragraphs and list items become lines, a table nested in it its text, and
 its pictures image blocks after the table.
@@ -2777,9 +2799,9 @@ entry only_; signatures and doc comments are in the bundled type declarations.
   `richSetMark`, `richSlice`, `richSplit`, `richToPlainText`,
   `richToSourceText`, `richToggleMark`.
 - Tables: `MAX_TABLE_ROWS`, `MAX_TABLE_COLUMNS`, `createTableRows`,
-  `normalizeTableRows`, `tableCell`, `tableDeleteColumn`, `tableDeleteRow`,
-  `tableInsertColumn`, `tableInsertRow`, `tableSetCell`, `tableSize`,
-  `tableStep`.
+  `isTableAlign`, `normalizeTableRows`, `tableAlignAfter`, `tableCell`,
+  `tableDeleteColumn`, `tableDeleteRow`, `tableInsertColumn`, `tableInsertRow`,
+  `tableSetCell`, `tableSize`, `tableStep`.
 - Markdown and input rules: `toMarkdown`, `richToMarkdown`,
   `blocksFromMarkdown`, `parseInlineMarkdown`, `INPUT_RULES`, `matchInputRule`,
   `matchInlineRule`.
@@ -2793,7 +2815,8 @@ entry only_; signatures and doc comments are in the bundled type declarations.
   `MAX_LIST_START`, `MAX_TABLE_ROWS`, `MAX_TABLE_COLUMNS`.
 
 Types, both entries: `Block`, `BlockType`, `NEditorDocument`, `HistoryEntry`,
-`HistoryState`, `SelectionSnapshot`, `TableRows`, `TableSize`, `Mark`,
+`HistoryState`, `SelectionSnapshot`, `TableAlign`, `TableAlignment`,
+`TableRows`, `TableSize`, `Mark`,
 `RichText`, `TextRun`, `InputRule`, `InputRuleMatch`, `InlineRuleMatch`,
 `DocumentError`, `DocumentErrorCode`, `DocumentValidation`. Main
 entry only: `NEditorOptions`, `NEditorEvents`, `NEditorLabels`,

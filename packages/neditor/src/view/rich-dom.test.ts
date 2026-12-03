@@ -9547,7 +9547,7 @@ describe('math audit round 6: a display equation in a list item changes no order
     // any other way (`globalThis.Reflect`), any other destructuring. This is a
     // tripwire for the forms this code writes, not a proof that none is left.
     const bounded = new Set([
-      'view/rich-dom.ts: element.append(...tableSections(doc, block.rows ?? []))',
+      'view/rich-dom.ts: element.append(...tableSections(doc, block.rows ?? [], block.align))',
       'view/selection.ts: composed?.apply(selection, args)',
       // A selection's boxes are the one or two lines a caret can be drawn on
       // (`selectionBoxes`), never a paste's length.

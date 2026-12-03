@@ -40,6 +40,8 @@ import {
   sliceDocument,
   setBlockType,
   setCodeLanguage,
+  setTableAlign,
+  withTableAlign,
   toMarkdown,
   typeAfterSplit,
   updateBlock,
@@ -47,8 +49,10 @@ import {
   withHiddenDescendants,
 } from './model/document.ts';
 import type { HistoryEntry, HistoryState, SelectionSnapshot } from './model/history.ts';
-import type { TableRows } from './model/table.ts';
+import type { TableAlign, TableAlignment, TableRows } from './model/table.ts';
 import {
+  isTableAlign,
+  tableAlignAfter,
   tableDeleteColumn,
   tableDeleteRow,
   tableInsertColumn,
@@ -96,8 +100,8 @@ import type { AnchorRect, PortalTheme } from './ui/portal.ts';
 import { PORTAL_GAP_PX, holdsFocus, pinAnchor, setAnchorBand, setAnchorView } from './ui/portal.ts';
 import type { SlashCommand } from './ui/slash-menu.ts';
 import { SlashMenu } from './ui/slash-menu.ts';
-import type { TableCommand } from './ui/table-toolbar.ts';
-import { TableToolbar } from './ui/table-toolbar.ts';
+import type { TableAlignCommand, TableCommand } from './ui/table-toolbar.ts';
+import { ALIGN_COMMANDS, TableToolbar, isAlignCommand } from './ui/table-toolbar.ts';
 import type { MathRenderer } from './view/math.ts';
 import { Renderer, type BlockView } from './view/renderer.ts';
 import {
@@ -767,7 +771,9 @@ type StringLabel = {
   [K in keyof NEditorLabels]: NEditorLabels[K] extends string ? K : never;
 }[keyof NEditorLabels];
 
-const TABLE_COMMAND_ANNOUNCEMENTS: Readonly<Record<TableCommand, StringLabel>> = {
+const TABLE_COMMAND_ANNOUNCEMENTS: Readonly<
+  Record<Exclude<TableCommand, TableAlignCommand>, StringLabel>
+> = {
   insertRowAbove: 'rowInsertedAbove',
   insertRowBelow: 'rowInsertedBelow',
   deleteRow: 'rowDeleted',
@@ -776,10 +782,42 @@ const TABLE_COMMAND_ANNOUNCEMENTS: Readonly<Record<TableCommand, StringLabel>> =
   deleteColumn: 'columnDeleted',
 };
 
+/** What each alignment announces, by the alignment a column is left with. */
+const ALIGN_ANNOUNCEMENTS: Readonly<Record<TableAlign | 'none', StringLabel>> = {
+  left: 'columnAlignedLeft',
+  center: 'columnAlignedCenter',
+  right: 'columnAlignedRight',
+  none: 'columnAlignmentCleared',
+};
+
+/**
+ * A table's alignment after a row or column command: a row command keeps it,
+ * a column command moves it with the columns ({@link tableAlignAfter}).
+ */
+function alignAfterTableCommand(
+  align: TableAlignment | undefined,
+  rows: TableRows,
+  command: Exclude<TableCommand, TableAlignCommand>,
+  column: number,
+): TableAlignment | undefined {
+  const { columns } = tableSize(rows);
+
+  switch (command) {
+    case 'insertColumnLeft':
+      return tableAlignAfter(align, columns, 'insert', column);
+    case 'insertColumnRight':
+      return tableAlignAfter(align, columns, 'insert', column + 1);
+    case 'deleteColumn':
+      return tableAlignAfter(align, columns, 'delete', column);
+    default:
+      return align;
+  }
+}
+
 /** Applies a row or column command to a grid. */
 function applyTableCommand(
   rows: TableRows,
-  command: TableCommand,
+  command: Exclude<TableCommand, TableAlignCommand>,
   row: number,
   column: number,
 ): TableRows {
@@ -3838,6 +3876,36 @@ export class NEditor {
     return true;
   }
 
+  /**
+   * Aligns column `column` (from 0, in the table's own order) of the table
+   * `id`: `'left'`, `'center'` or `'right'`, or `null` for the default.
+   * Returns `false`, changing nothing, for a block that is no table, a column
+   * it does not have, any other alignment, or an editor that cannot edit;
+   * `true` once the column is aligned as asked. One undo step, and a
+   * `change`, only where the alignment changes.
+   */
+  setTableAlign(id: string, column: number, align: TableAlign | null): boolean {
+    const block = findBlock(this.#blocks, id);
+
+    if (
+      !block?.rows ||
+      block.type !== 'table' ||
+      !(Number.isInteger(column) && column >= 0 && column < tableSize(block.rows).columns) ||
+      (align !== null && !isTableAlign(align)) ||
+      !this.#canEdit()
+    ) {
+      return false;
+    }
+
+    this.#commit(setTableAlign(this.#blocks, id, column, align));
+
+    if (this.#activeCell?.blockId === id && this.#activeCell.column === column) {
+      this.#tableToolbar.setAlign(align);
+    }
+
+    return true;
+  }
+
   toggleTodo(id: string): void {
     const block = findBlock(this.#blocks, id);
 
@@ -6365,9 +6433,7 @@ export class NEditor {
     this.#tableToolbarScrolledAway = false;
     this.#activeCell = { blockId: target.block.id, ...target.cell };
     this.#syncPortalDirection();
-    this.#tableToolbar.show((height) =>
-      this.#tableToolbarAnchor(view.root, target.content, height),
-    );
+    this.#showTableToolbar((height) => this.#tableToolbarAnchor(view.root, target.content, height));
   }
 
   /** Draws the table toolbar against `cell` of table `blockId`; false when either is gone. */
@@ -6378,8 +6444,17 @@ export class NEditor {
       return false;
     }
 
-    this.#tableToolbar.show((height) => this.#tableToolbarAnchor(view.root, cell, height));
+    this.#showTableToolbar((height) => this.#tableToolbarAnchor(view.root, cell, height));
     return true;
+  }
+
+  /** Shows the table toolbar with the active column's alignment pressed. */
+  #showTableToolbar(anchor: Parameters<TableToolbar['show']>[0]): void {
+    const active = this.#activeCell;
+    const block = active ? findBlock(this.#blocks, active.blockId) : undefined;
+
+    this.#tableToolbar.setAlign((active && block?.align?.[active.column]) ?? null);
+    this.#tableToolbar.show(anchor);
   }
 
   /**
@@ -6477,6 +6552,21 @@ export class NEditor {
       return;
     }
 
+    // Alignment is physical, as the glyphs are: no swap in a right-to-left
+    // table. Pressed for the alignment the column already has, the button
+    // clears it, and the caret goes home as for every other command.
+    if (isAlignCommand(command)) {
+      const wanted = ALIGN_COMMANDS[command];
+      const align = (block.align?.[active.column] ?? null) === wanted ? null : wanted;
+
+      this.#commit(setTableAlign(this.#blocks, block.id, active.column, align));
+      this.#announce(this.#labels[ALIGN_ANNOUNCEMENTS[align ?? 'none']]);
+      // Going home redraws the toolbar, pressed state and all.
+      this.#focusCell(block.id, active.row, active.column, CARET_END);
+
+      return;
+    }
+
     // The toolbar's left and right are what the reader sees. Columns run right
     // to left in an RTL table, so the visual left of a cell is the logical
     // index after it: inserting at the logical index put "left" on the right.
@@ -6495,7 +6585,13 @@ export class NEditor {
     // that is not. The caret still goes home, so the toolbar keeps its promise
     // to hand editing back to the cell it was invoked from.
     if (!sameRows(rows, next)) {
-      this.#commit(updateBlock(this.#blocks, block.id, { rows: next }));
+      const align = alignAfterTableCommand(block.align, rows, logical, active.column);
+
+      this.#commit(
+        this.#blocks.map((each) =>
+          each === block ? withTableAlign({ ...block, rows: next }, align) : each,
+        ),
+      );
       this.#announce(this.#labels[TABLE_COMMAND_ANNOUNCEMENTS[command]]);
     }
 
@@ -6601,7 +6697,7 @@ export class NEditor {
           this.#activeCell.selection.upper = true;
         }
         this.#syncPortalDirection();
-        this.#tableToolbar.show((height) =>
+        this.#showTableToolbar((height) =>
           this.#tableToolbarAnchor(view.root, target.content, height),
         );
         this.#tableToolbar.focusFirst();

@@ -4,10 +4,12 @@ import type { Mark, RichText, TextRun } from './rich-text.ts';
 import { BARE_URL_START, INLINE_SPAN_LIMIT } from '../input/inline-rules.ts';
 import { normalizeControlCharacters } from '../input/line-breaks.ts';
 import { codePointEnd, codePointStart, firstGrapheme, graphemeStart } from '../util/grapheme.ts';
-import type { TableRows } from './table.ts';
+import type { TableAlign, TableAlignment, TableRows } from './table.ts';
 import {
   cloneTableRows,
   createTableRows,
+  isTableAlign,
+  normalizeTableAlign,
   normalizeTableRows,
   tableSetCell,
   tableSize,
@@ -89,6 +91,12 @@ export interface Block {
    * Row 0 is the header.
    */
   rows?: TableRows;
+  /**
+   * Only meaningful for `table` blocks: how each column's text is aligned,
+   * one entry per column, `null` for the default. Absent when no column is
+   * aligned. Physical, as Markdown and HTML have it.
+   */
+  align?: TableAlignment;
 }
 
 export interface NEditorDocument {
@@ -594,6 +602,10 @@ export function cloneBlock(block: Block): Block {
     copy.rows = cloneTableRows(block.rows);
   }
 
+  if (block.align) {
+    copy.align = [...block.align];
+  }
+
   return copy;
 }
 
@@ -792,6 +804,12 @@ export function normalizeDocument(doc: Partial<NEditorDocument> | undefined): NE
         normalized.rows = normalizeTableRows(block.rows).map((row) =>
           row.map((cell) => normalizeRuns(withLineBreaks(cell))),
         );
+
+        const align = normalizeTableAlign(block.align, tableSize(normalized.rows).columns);
+
+        if (align) {
+          normalized.align = align;
+        }
       }
 
       return normalized;
@@ -896,6 +914,59 @@ export function updateBlock(
   });
 }
 
+/**
+ * Aligns column `column` of the table `id`, or with `null` clears its
+ * alignment; anything else that is not a {@link TableAlign} clears it too.
+ * Hands back the very block where nothing changes: no such table, no such
+ * column, or the alignment it already has. A table left aligning nothing
+ * holds no `align` at all.
+ */
+export function setTableAlign(
+  blocks: readonly Block[],
+  id: string,
+  column: number,
+  align: TableAlign | null,
+): Block[] {
+  return blocks.map((block) => {
+    if (block.id !== id || block.type !== 'table' || !block.rows) {
+      return block;
+    }
+
+    const { columns } = tableSize(block.rows);
+    const wanted = isTableAlign(align) ? align : null;
+
+    if (
+      !(Number.isInteger(column) && column >= 0 && column < columns) ||
+      (block.align?.[column] ?? null) === wanted
+    ) {
+      return block;
+    }
+
+    return withTableAlign(
+      block,
+      normalizeTableAlign(
+        Array.from({ length: columns }, (_, index) =>
+          index === column ? wanted : (block.align?.[index] ?? null),
+        ),
+        columns,
+      ),
+    );
+  });
+}
+
+/** `block` holding `align`, or no `align` field at all for `undefined`. */
+export function withTableAlign(block: Block, align: TableAlignment | undefined): Block {
+  const next = { ...block };
+
+  if (align) {
+    next.align = align;
+  } else {
+    delete next.align;
+  }
+
+  return next;
+}
+
 /** Converts a block to another type, clearing state that does not apply. */
 export function setBlockType(blocks: readonly Block[], id: string, type: BlockType): Block[] {
   return blocks.map((block) => {
@@ -952,6 +1023,7 @@ export function setBlockType(blocks: readonly Block[], id: string, type: BlockTy
       }
     } else {
       delete next.rows;
+      delete next.align;
     }
 
     // `content` is the whole payload of a text block, and none of a grid's or a
@@ -2325,7 +2397,19 @@ function tableToMarkdown(block: Block, indent: string): string {
   const line = (cells: readonly RichText[]): string =>
     `${indent}| ${cells.map(cellToMarkdown).join(' | ')} |`;
 
-  const divider = `${indent}| ${Array.from({ length: columns }, () => '---').join(' | ')} |`;
+  // GFM's alignment colons: `:---` left, `:---:` centre, `---:` right.
+  const marker = (column: number): string => {
+    const align = block.align?.[column];
+
+    return align === 'left'
+      ? ':---'
+      : align === 'center'
+        ? ':---:'
+        : align === 'right'
+          ? '---:'
+          : '---';
+  };
+  const divider = `${indent}| ${Array.from({ length: columns }, (_, column) => marker(column)).join(' | ')} |`;
   const [header, ...body] = rows;
 
   return header ? [line(header), divider, ...body.map(line)].join('\n') : `${indent}`;
