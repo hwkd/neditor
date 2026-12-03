@@ -13,7 +13,7 @@
   `<ol start="5">`). As in CommonMark, only `1.` starts a list under a line of
   prose. A host that validates stored documents itself must accept the new
   field.
-- **`validateDocument(value)`**, in both entries: checks an untrusted
+- **`validateDocument(value)`**, in every entry: checks an untrusted
   document and answers `{ ok: true, doc }` with the document normalized, or
   `{ ok: false, error: { code, path, message } }` for the first problem. It
   refuses wrong types, unknown fields, types and marks, bad ids, links and
@@ -248,7 +248,7 @@ that changes what you store or what other applications receive is listed first.
   labels. A long spaced run dense with escapes is written in a few pieces, not
   one per word.
 - **Tables are at most 1,000 rows by 64 columns** (`MAX_TABLE_ROWS`,
-  `MAX_TABLE_COLUMNS`, exported from both entries). `normalizeDocument` cuts a
+  `MAX_TABLE_COLUMNS`, exported from every entry). `normalizeDocument` cuts a
   stored table to them, drops a table's `content` (its text is in `rows`) and
   reads a cell stored as a string as its text. A pasted table of more than
   1,000 rows, Markdown or HTML, becomes consecutive table blocks of at most

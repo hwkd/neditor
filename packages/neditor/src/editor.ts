@@ -281,8 +281,11 @@ export interface FilesContext {
    * Where the paste or drop would have put its content, to pass to
    * {@link NEditor.insertBlocks} as `at` -- read when the event happened, so
    * an insert after an asynchronous read still goes there. A range selected
-   * when a paste happened gives its end: `insertBlocks` never deletes. Null
-   * for a drop that landed on nothing of a block's.
+   * when a paste happened gives its end: `insertBlocks` never deletes. A
+   * drop in the margin, beside or below the blocks, gives the place a press
+   * there puts the caret: the nearest text, or below the last block, that
+   * block where it is an empty text block, else the end of the document.
+   * Null for a paste with neither a caret nor a block selection here.
    */
   readonly at: InsertPoint | null;
   /** The paste's clipboard data or the drop's drag data, files and all. */
@@ -2060,12 +2063,6 @@ function keepVisible(
 const MOUNTED = new WeakSet<HTMLElement>();
 
 /**
- * A block-based rich-text editor.
- *
- * Plain DOM and plain classes: no framework, no virtual DOM, no runtime
- * dependencies. Mount it anywhere an `HTMLElement` exists.
- */
-/**
  * How an entry point puts the stylesheet in, handed to the constructor. The
  * main entry hands it `injectStyles`; `@neditor/core/unstyled` hands it
  * nothing. The editor itself never imports the stylesheet, which is what keeps
@@ -2073,6 +2070,12 @@ const MOUNTED = new WeakSet<HTMLElement>();
  */
 export type StyleInjector = (node: Document | ShadowRoot | Element, nonce?: string) => void;
 
+/**
+ * A block-based rich-text editor.
+ *
+ * Plain DOM and plain classes: no framework, no virtual DOM, no runtime
+ * dependencies. Mount it anywhere an `HTMLElement` exists.
+ */
 export class NEditor {
   readonly #root: HTMLElement;
   readonly #document: Document;
@@ -3801,7 +3804,8 @@ export class NEditor {
    *
    * Returns `false`, changing nothing, in a read-only or destroyed editor,
    * for an empty list, or where `at` names a block (or a cell) the document
-   * does not have, or text the reader cannot see (inside a collapsed toggle).
+   * does not have, or a block the reader cannot see (inside a collapsed
+   * toggle), with an offset or without.
    */
   insertBlocks(blocks: readonly Block[], options: InsertBlocksOptions = {}): boolean {
     if (!this.#canEdit() || !Array.isArray(blocks) || blocks.length === 0) {
@@ -3822,7 +3826,10 @@ export class NEditor {
 
     const block = findBlock(this.#blocks, at.blockId);
 
-    if (!block) {
+    // Not into a collapsed toggle, after a block or in its text: the reader
+    // would see nothing land, and their next undo would take back an edit
+    // they never saw.
+    if (!block || !this.#visible().some((visible) => visible.id === block.id)) {
       return false;
     }
 
@@ -4423,7 +4430,6 @@ export class NEditor {
     this.#root.append(this.#liveRegion);
   }
 
-  /** Applies a new block array, re-renders, and notifies listeners. */
   /** The blocks a reader can see: everything not inside a collapsed toggle. */
   #visible(): Block[] {
     return visibleBlocks(this.#shown());
@@ -4447,6 +4453,7 @@ export class NEditor {
     });
   }
 
+  /** Applies a new block array, re-renders, and notifies listeners. */
   #applyBlocks(blocks: Block[]): void {
     // A handle drag aims at a gap by its index into the document it started
     // over. Once that document is gone -- an undo, a redo, any other commit
@@ -12059,7 +12066,11 @@ export class NEditor {
     const point = this.#caretFromPoint(event.clientX, event.clientY);
     const resolved = (point && this.#resolve(point.node)) ?? this.#resolve(event.target);
 
-    if (this.#offerFiles(data, 'drop', () => this.#dropPoint(resolved, point, event.target))) {
+    if (
+      this.#offerFiles(data, 'drop', () =>
+        this.#dropPoint(resolved, point, event.target, event.clientX, event.clientY),
+      )
+    ) {
       return;
     }
 
@@ -12084,15 +12095,23 @@ export class NEditor {
 
   /**
    * Where a drop lands, as an {@link InsertPoint}: the place in the text the
-   * point names, or the end of the host the drop was aimed at; after a block
-   * with no host there (a picture, a divider); null over nothing of a block's.
+   * point names, or the end of the host the drop was aimed at; after a
+   * picture or a divider; anywhere else (the margin beside or below the
+   * blocks, a list marker) the place a press there puts the caret
+   * (`#handleRootMouseDown`), read without placing it. Null only with no
+   * block to land in.
    */
   #dropPoint(
     resolved: ResolvedTarget | null,
     point: CaretPoint | null,
     target: EventTarget | null,
+    x: number,
+    y: number,
   ): InsertPoint | null {
-    if (resolved) {
+    // The point's text only for a drop on a host: in the margin Firefox's and
+    // WebKit's hit test answers the nearest text too, where a press there
+    // goes by its own rule below.
+    if (resolved && this.#resolve(target)) {
       const offset =
         point && resolved.content.contains(point.node)
           ? offsetAt(resolved.content, point.node, point.offset)
@@ -12105,9 +12124,43 @@ export class NEditor {
       };
     }
 
-    const id = this.#renderer.blockIdFromNode(target as Node | null);
+    const node = isNode(target) ? target : null;
+    const aim = this.#aimForPress(node, y);
+    const block = aim === null ? undefined : findBlock(this.#blocks, aim);
 
-    return id === undefined || !findBlock(this.#blocks, id) ? null : { blockId: id };
+    if (block) {
+      // As `#dropAfterTextless` puts a drop's content.
+      if (block.type === 'image' || isVoidType(block.type)) {
+        return { blockId: block.id };
+      }
+
+      const near = this.#caretNear(block.id, x, y, node);
+
+      return near
+        ? {
+            blockId: near.target.block.id,
+            offset: near.offset,
+            ...(near.target.cell ? { cell: near.target.cell } : {}),
+          }
+        : { blockId: block.id };
+    }
+
+    // Below the last block: into it where it is an empty text block, else
+    // after everything at depth 0, where a press there opens a paragraph.
+    // Never the caret the reader left before the drag, in another block.
+    const last = this.#visible().at(-1);
+
+    if (!last) {
+      return null;
+    }
+
+    if (canMergeText(last.type) && isRichEmpty(last.content)) {
+      return { blockId: last.id, offset: 0 };
+    }
+
+    const top = [...this.#blocks].reverse().find((item) => item.depth === 0) ?? last;
+
+    return { blockId: top.id };
   }
 
   /**

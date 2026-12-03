@@ -3754,6 +3754,12 @@ test.describe('16 · tables', () => {
     expect((await editor.blockData('tbl'))?.align).toEqual([null, 'center', null]);
     expect(await aligned()).toEqual(['center', 'center', 'center']);
     await expect(centre).toHaveAttribute('aria-pressed', 'true');
+    // Pressed is drawn, not only announced: a bar the unpressed buttons lack.
+    const shadow = (name: string) =>
+      toolbar
+        .getByRole('button', { name })
+        .evaluate((button) => getComputedStyle(button).boxShadow);
+    expect(await shadow('Align column centre')).not.toBe(await shadow('Align column left'));
     expect(await editor.announcements()).toContain('Column aligned centre');
     expect(await editor.markdown()).toContain('| --- | :---: | --- |');
 

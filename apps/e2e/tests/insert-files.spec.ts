@@ -146,7 +146,9 @@ test.describe('29 · files and inserted blocks', () => {
     expect(await editor.texts()).toEqual(['Alpha one', 'Bravo two', 'Charlie three']);
   });
 
-  test('IF3 with a hook, a file drag over the editor’s margin is accepted', async ({ editor }) => {
+  test('IF3 with a hook, a file drag over the editor’s margin is accepted, and offered where a press there puts the caret', async ({
+    editor,
+  }) => {
     await editor.load();
 
     const box = (await editor.root.boundingBox())!;
@@ -158,5 +160,26 @@ test.describe('29 · files and inserted blocks', () => {
     await takingFiles(editor);
 
     expect(await dragFile(editor, 'dragover', margin)).toBe(true);
+
+    // The reader's caret is in p1; a drop in the margin is not offered it.
+    await editor.clickAt('p1', 2);
+
+    // Below the last block: after everything, where a press opens a paragraph.
+    expect(await dragFile(editor, 'drop', margin)).toBe(true);
+
+    // Beside a block, in the margin left of its text: that text, as a press
+    // there puts the caret at its start.
+    const second = (await editor.block('p2').boundingBox())!;
+    const beside = { x: box.x + 4, y: second.y + second.height / 2 };
+
+    expect(await dragFile(editor, 'drop', beside)).toBe(true);
+
+    const [below, side] = (await offered(editor)) as { at: unknown }[];
+
+    // After p3, in every engine: never p1's caret, and never the end of p3's
+    // text, which Firefox's and WebKit's hit test answers there.
+    expect(below!.at).toEqual({ blockId: 'p3' });
+    expect(side!.at).toEqual({ blockId: 'p2', offset: 0 });
+    expect(await editor.texts()).toEqual(['Alpha one', 'Bravo two', 'Charlie three']);
   });
 });

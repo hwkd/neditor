@@ -183,6 +183,16 @@ describe('HTML', () => {
     expect(read('<pre class="shiki"><code>x</code></pre>')).toEqual([undefined]);
   });
 
+  test('a page wrapper’s locale names no language: only GitHub’s class is read around the <pre>', () => {
+    const read = (html: string): (string | undefined)[] =>
+      languages(blocksFromHtml(document, html));
+
+    expect(read('<div class="lang-ko"><pre>x</pre></div>')).toEqual([undefined]);
+    expect(read('<article data-language="fr"><pre>x</pre></article>')).toEqual([undefined]);
+    expect(read('<div class="language-en"><pre><code>x</code></pre></div>')).toEqual([undefined]);
+    expect(read('<div class="lang-ko highlight-source-go"><pre>x</pre></div>')).toEqual(['go']);
+  });
+
   test('a name it refuses does not hide one it takes further out', () => {
     const read = (html: string): (string | undefined)[] =>
       languages(blocksFromHtml(document, html));

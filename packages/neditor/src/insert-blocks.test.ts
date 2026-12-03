@@ -211,6 +211,9 @@ describe('insertBlocks', () => {
     expect(editor.insertBlocks([])).toBe(false);
     expect(editor.insertBlocks([image()], { at: { blockId: 'gone' } })).toBe(false);
     expect(editor.insertBlocks([image()], { at: { blockId: 'h', offset: 0 } })).toBe(false);
+    // Nor after a block the reader cannot see: the inserted blocks would be
+    // hidden in the fold with it.
+    expect(editor.insertBlocks([image()], { at: { blockId: 'h' } })).toBe(false);
     expect(editor.getDocument()).toEqual(before);
     expect(editor.canUndo).toBe(false);
 
@@ -260,8 +263,14 @@ function paste(
   return event;
 }
 
-/** A drag event of `type` at `target`, its data carrying `files`. */
-function drag(type: 'drop' | 'dragover', target: EventTarget, files: File[], html = ''): DragEvent {
+/** A drag event of `type` at `target`, its data carrying `files`, at `clientY`. */
+function drag(
+  type: 'drop' | 'dragover',
+  target: EventTarget,
+  files: File[],
+  html = '',
+  clientY = 0,
+): DragEvent {
   const data = new DataTransfer();
 
   for (const file of files) {
@@ -278,8 +287,9 @@ function drag(type: 'drop' | 'dragover', target: EventTarget, files: File[], htm
   });
 
   const event = new DragEvent(type, { bubbles: true, cancelable: true });
-  // happy-dom drops `dataTransfer` from the event init.
+  // happy-dom drops `dataTransfer` and the point from the event init.
   Object.defineProperty(event, 'dataTransfer', { value: data });
+  Object.defineProperties(event, { clientX: { value: 0 }, clientY: { value: clientY } });
   target.dispatchEvent(event);
 
   return event;
@@ -375,6 +385,52 @@ describe('onFiles', () => {
     drag('drop', picture, [PNG()]);
 
     expect(onFiles.mock.calls[0]?.[1]).toMatchObject({ at: { blockId: 'pic' } });
+  });
+
+  test('a drop in the margin is offered where a press there puts the caret, never the reader’s caret', () => {
+    const onFiles = vi.fn<NonNullable<NEditorOptions['onFiles']>>(() => true);
+    const editor = mount(
+      [
+        text('a', 'Hello'),
+        text('t', 'fold', { type: 'toggle' }),
+        text('c', 'child', { depth: 1 }),
+        text('d', 'deeper', { depth: 2 }),
+      ],
+      { onFiles },
+    );
+    const at = () => onFiles.mock.calls.at(-1)?.[1].at;
+
+    editor.focus('a', 2);
+    // happy-dom lays nothing out, so every block's box ends at 0 and a drop
+    // on the root at 0 is below the last one: after everything, at depth 0,
+    // where a press there opens a paragraph.
+    drag('drop', editor.element, [PNG()]);
+
+    expect(at()).toEqual({ blockId: 't' });
+
+    // Level with a block, the text nearest the point.
+    const boxes: Record<string, [number, number]> = {
+      a: [0, 20],
+      t: [20, 40],
+      c: [40, 60],
+      d: [60, 80],
+    };
+
+    for (const [id, [top, bottom]] of Object.entries(boxes)) {
+      const view = editor.element.querySelector<HTMLElement>(`[data-block-id="${id}"]`)!;
+      view.getBoundingClientRect = () => new DOMRect(0, top, 100, bottom - top);
+    }
+
+    drag('drop', editor.element, [PNG()], '', 30);
+
+    expect(at()).toEqual({ blockId: 't', offset: 0 });
+
+    // Below an empty last paragraph, into it.
+    const empty = mount([text('a', 'Hello'), block('e')], { onFiles });
+    empty.focus('a', 2);
+    drag('drop', empty.element, [PNG()]);
+
+    expect(at()).toEqual({ blockId: 'e', offset: 0 });
   });
 
   test('with a hook, a file drag is accepted anywhere over the editor; without one, not in its margin', () => {

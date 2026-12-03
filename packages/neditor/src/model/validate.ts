@@ -279,8 +279,10 @@ function block(raw: unknown, index: number, ids: Set<string>): void {
  *
  * It rejects what is not a document of this version of the model, and
  * nothing the editor itself can produce: every document `normalizeDocument`
- * returns passes, and so does every document the editor, its Markdown reader
- * and its HTML reader make. What it rejects, with the first problem's path:
+ * returns passes, and so does every document the editor makes. The Markdown
+ * and HTML readers' blocks pass once `normalizeDocument` has clamped their
+ * depths: raw, one nested past `MAX_DEPTH` is refused for its `depth`. What
+ * it rejects, with the first problem's path:
  *
  * - a value of the wrong kind, a missing `id`, `type`, `content` or `depth`,
  *   and any field the model or the block's type does not have;
@@ -289,13 +291,15 @@ function block(raw: unknown, index: number, ids: Set<string>): void {
  * - a link or image source the editor would drop (`javascript:`, a bare host);
  * - a `depth` past `MAX_DEPTH`, a `start` past `MAX_LIST_START`, a code
  *   block's `language` that `isCodeLanguage` refuses, a table past
- *   `MAX_TABLE_ROWS` rows or `MAX_TABLE_COLUMNS` cells in a row.
+ *   `MAX_TABLE_ROWS` rows or `MAX_TABLE_COLUMNS` cells in a row, a table's
+ *   `align` that is not a list of `left`, `center`, `right` and `null`.
  *
  * Everything else `normalizeDocument` tidies, and the document returned is
  * tidied: marks sorted, runs merged, control characters and `\r` taken out of
  * text, depths re-clamped so no block is more than one level below the one
  * above it, a ragged table squared, a callout icon cut to one character, a
- * `start` no list begins with dropped. An empty `blocks` comes back as one
+ * `start` no list begins with dropped, a table's `align` cut or padded to its
+ * width. An empty `blocks` comes back as one
  * empty paragraph.
  *
  * It sets no size limit of its own: how much text or how many blocks a host

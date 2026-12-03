@@ -134,7 +134,7 @@ export interface NEditorLabels {
   alignCenter: string;
   alignRight: string;
   /**
-   * The word printed in the corner of a code block.
+   * The word printed in the corner of a code block that names no language.
    *
    * Drawn by the stylesheet, from an attribute the renderer sets. It used to be
    * a literal in the CSS, which put an English word on every code block in
@@ -465,7 +465,10 @@ export const DEFAULT_LABELS: NEditorLabels = {
   ...DEFAULT_ANNOUNCEMENTS,
 };
 
-/** Announcements added after the live region was translatable (9 Nov 2026). */
+/**
+ * Announcements added after the live region was translatable: the cut,
+ * move, indent and duplicate ones (9 Nov 2026) and the column alignment ones.
+ */
 const ANNOUNCED_LATER = [
   'blockCut',
   'blocksCut',
@@ -481,7 +484,11 @@ const ANNOUNCED_LATER = [
   'columnAlignmentCleared',
 ] as const satisfies readonly (keyof typeof DEFAULT_ANNOUNCEMENTS)[];
 
-/** Every label introduced with `ANNOUNCED_LATER` (9 Nov 2026), announced or not. */
+/**
+ * Every label introduced after the live region was translatable, announced or
+ * not: `ANNOUNCED_LATER`, `textlessBlockSelectedNamed`, `blockTypeNames`,
+ * `imageUrl`.
+ */
 const INTRODUCED_LATER: ReadonlySet<string> = new Set<keyof NEditorLabels>([
   ...ANNOUNCED_LATER,
   'textlessBlockSelectedNamed',

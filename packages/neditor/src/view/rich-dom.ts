@@ -1222,19 +1222,25 @@ function subtreeText(node: Node): string {
 /** A class that names a code block's language, as the common highlighters write one. */
 const LANGUAGE_CLASS = /^(?:language|lang|highlight-source)-(.+)$/;
 
+/** GitHub's class for the language, on the `<div>` around its `<pre>`. */
+const WRAPPER_LANGUAGE_CLASS = /^highlight-source-(.+)$/;
+
 /**
  * The language a `<pre>` names for its code, or undefined. Asked of the
- * `<pre>`, of a `<code>` that is its first element, and of the element
- * around it, in that order: a `data-language` attribute (rehype-pretty-code),
- * else a class `language-ts` (Prism, highlight.js, the writer here), `lang-ts`
- * or `highlight-source-ts` (GitHub, on the `<div>` around the `<pre>`). Only a
- * name `isCodeLanguage` accepts is taken; the page's markup is untrusted.
+ * `<pre>` and of a `<code>` that is its first element, in that order: a
+ * `data-language` attribute (rehype-pretty-code), else a class `language-ts`
+ * (Prism, highlight.js, the writer here), `lang-ts` or `highlight-source-ts`.
+ * The element around the `<pre>` is asked only for `highlight-source-ts`
+ * (GitHub's): a page's wrapper uses `lang-*` and `data-language` for its
+ * locale, and every code block in a `<div class="lang-ko">` was named "ko".
+ * Only a name `isCodeLanguage` accepts is taken; the page's markup is
+ * untrusted.
  */
 function codeLanguageOf(pre: Element): string | undefined {
   const first = pre.firstElementChild;
   const code = first?.tagName === 'CODE' ? first : null;
 
-  for (const element of [pre, code, pre.parentElement]) {
+  for (const element of [pre, code]) {
     if (!element) {
       continue;
     }
@@ -1245,12 +1251,23 @@ function codeLanguageOf(pre: Element): string | undefined {
       return declared;
     }
 
-    for (const name of Array.from(element.classList)) {
-      const named = LANGUAGE_CLASS.exec(name)?.[1];
+    const named = languageClass(element, LANGUAGE_CLASS);
 
-      if (isCodeLanguage(named)) {
-        return named;
-      }
+    if (named !== undefined) {
+      return named;
+    }
+  }
+
+  return pre.parentElement ? languageClass(pre.parentElement, WRAPPER_LANGUAGE_CLASS) : undefined;
+}
+
+/** The first of an element's classes `pattern` takes a language from that `isCodeLanguage` accepts. */
+function languageClass(element: Element, pattern: RegExp): string | undefined {
+  for (const name of Array.from(element.classList)) {
+    const named = pattern.exec(name)?.[1];
+
+    if (isCodeLanguage(named)) {
+      return named;
     }
   }
 
@@ -5690,7 +5707,10 @@ function viewBlockPart(element: Element, type: BlockType): Element | null {
  * the picture's own text, like anything else a range's edge left. A callout's icon is the one its root
  * carries (`data-callout-icon`): its button is not selectable, so no browser's own
  * copy holds it; a root that carries none is read from the
- * button where it is there, and else takes the default. A collapsed toggle's
+ * button where it is there, and else takes the default. A numbered item's
+ * number is the one its root carries (`data-list-number`, the number it is
+ * drawn with), kept by `keepWrittenNumbers` as a Markdown list's is: a copy
+ * of items 7 and 8 pastes as 7 and 8. A collapsed toggle's
  * children are not in the view at all.
  */
 function pushViewBlock(
@@ -5759,6 +5779,14 @@ function pushViewBlock(
     const text = element.getAttribute('data-callout-icon') ?? (icon ? subtreeText(icon) : '');
 
     block.icon = normalizeCalloutIcon(text) ?? DEFAULT_CALLOUT_ICON;
+  } else if (type === 'numbered_list') {
+    const drawn = element.getAttribute('data-list-number');
+
+    if (drawn !== null && /^\d{1,10}$/.test(drawn)) {
+      const value = Number(drawn);
+
+      writtenNumbers.set(block, { marker: `${value}. `, value });
+    }
   }
 }
 

@@ -5,6 +5,8 @@ import type { Block } from './index.ts';
 import {
   MAX_LIST_START,
   blockText,
+  blocksFromHtml,
+  blocksFromMarkdown,
   computeListNumbers,
   createEditor,
   normalizeDocument,
@@ -104,6 +106,35 @@ describe('the model', () => {
     ).toBe(MAX_LIST_START);
   });
 
+  test('an item after a wrapped item’s continuation line continues the list', () => {
+    const read = (markdown: string) =>
+      blocksFromMarkdown(markdown).map((block) => [block.type, block.depth, blockText(block)]);
+
+    expect(read('1. First step that\n   wraps here.\n2. Second step.\n3. Third')).toEqual([
+      ['numbered_list', 0, 'First step that'],
+      ['paragraph', 1, 'wraps here.'],
+      ['numbered_list', 0, 'Second step.'],
+      ['numbered_list', 0, 'Third'],
+    ]);
+    // Unindented, a lazy continuation line, as CommonMark reads it.
+    expect(read('1. a\nwrap\n2. b\n3. c').map(([type]) => type)).toEqual([
+      'numbered_list',
+      'paragraph',
+      'numbered_list',
+      'numbered_list',
+    ]);
+    expect(read('5. a\n   wrapped\n6. b').map(([type]) => type)).toEqual([
+      'numbered_list',
+      'paragraph',
+      'numbered_list',
+    ]);
+    // Under prose, a number past 1 still starts nothing.
+    expect(read('in\n1986. A great year').map(([type]) => type)).toEqual([
+      'paragraph',
+      'paragraph',
+    ]);
+  });
+
   test('a block that stops being a numbered item drops its start', () => {
     const [retyped] = setBlockType([item('a', 'five', { start: 5 })], 'a', 'bulleted_list');
 
@@ -173,5 +204,66 @@ describe('the editor', () => {
 
     expect(labels(editor)).toEqual(['5.', '6.']);
     expect(editor.getDocument().blocks.map(blockText)).toEqual(['five', 'six']);
+  });
+
+  /** The view read back as a copy of it is, its numbered items as drawn. */
+  const readView = (html: string): [string, number][] => {
+    const blocks = normalizeDocument({ blocks: blocksFromHtml(document, html) }).blocks;
+    const numbers = computeListNumbers(blocks);
+
+    return blocks
+      .filter((block) => block.type === 'numbered_list')
+      .map((block) => [blockText(block), numbers.get(block.id)!]);
+  };
+
+  test('a copy of the view keeps the numbers its items are drawn with', () => {
+    const editor = mount([
+      item('a', 'five', { start: 5 }),
+      item('b', 'six'),
+      item('c', 'seven'),
+      item('d', 'eight'),
+    ]);
+
+    expect(readView(editor.element.outerHTML)).toEqual([
+      ['five', 5],
+      ['six', 6],
+      ['seven', 7],
+      ['eight', 8],
+    ]);
+
+    // Items 3 and 4 alone, as a range over them copies them.
+    const roots = [...editor.element.querySelectorAll('.neditor-block')].slice(2);
+
+    expect(readView(roots.map((root) => root.outerHTML).join(''))).toEqual([
+      ['seven', 7],
+      ['eight', 8],
+    ]);
+  });
+
+  test('the view’s numbers follow an update that changes nothing but the start', () => {
+    const editor = mount([item('a', 'five', { start: 5 }), item('b', 'six')]);
+
+    editor.setDocument({ blocks: [item('a', 'five', { start: 9 }), item('b', 'six')] });
+
+    expect(labels(editor)).toEqual(['9.', '10.']);
+    expect(readView(editor.element.outerHTML)).toEqual([
+      ['five', 9],
+      ['six', 10],
+    ]);
+
+    editor.setDocument({ blocks: [item('a', 'five'), item('b', 'six')] });
+
+    expect(readView(editor.element.outerHTML)).toEqual([
+      ['five', 1],
+      ['six', 2],
+    ]);
+  });
+
+  test('a number the page wrote on a view block is read only as a whole number', () => {
+    const editor = mount([item('a', 'five', { start: 5 })]);
+
+    editor.element.querySelector('.neditor-block')?.setAttribute('data-list-number', '7x');
+
+    expect(readView(editor.element.outerHTML)).toEqual([['five', 1]]);
   });
 });

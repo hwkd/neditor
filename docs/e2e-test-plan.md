@@ -197,7 +197,8 @@ after the plan and have no section: `math.spec.ts` (formulas typed, clicked,
 stepped over and deleted, with and without a typesetter, `math=katex`; its
 IDs M1-M6, K1-K4 and V1-V5 collide with sections 01, 14 and 20 and should be
 renamed) and `pointer-select-trailing-space.spec.ts` (Firefox only, its own
-browser with a word-selection pref).
+browser with a word-selection pref). Sections 29 to 31 describe three more,
+added with the `onFiles`, `onKeyDown` and `setRenderMath` options.
 
 ### 01 · Mount & lifecycle — `mount.spec.ts` (P0)
 
@@ -507,7 +508,24 @@ Files from `packages/neditor/dist` served through `page.route`, so headers are c
 - PF2 Pasting 1 MB of HTML and a 1024-deep nested list completes within a budget, with no page crash.
 - PF3 Table at 1000 rows: Tab past the last cell lets focus leave instead of adding a row.
 
-**Size:** planned as ~28 spec files and ~230 cases; the suite is 30 spec files and about 620 `test(` call sites.
+### 29 · Files and inserted blocks — `insert-files.spec.ts` (P1)
+
+`onFiles` and `insertBlocks` in a real engine: a drop's point is read through `caretPositionFromPoint` / `caretRangeFromPoint`, which happy-dom lacks.
+
+- IF1 A file dropped on "Alpha one" at offset 5 is offered with `source: 'drop'` and `at: { blockId: 'p1', offset: 5 }`, and a hook that takes it inserts nothing. After the reader moves to another block, `insertBlocks` of an image at that `at` splits the paragraph there, one `Ctrl/⌘+Z` removes it.
+- IF2 A file pasted with a selected range in "Bravo two" is offered with `source: 'paste'` and the end of the range, the HTML on the same clipboard is not pasted, and the text is unchanged. Skipped in Firefox, which drops the files of a constructed `ClipboardEvent`.
+- IF3 A `dragover` with a file over the editor's bottom margin is not cancelled without an `onFiles`, and is with one; a file dropped in the margin, below the blocks or beside one, is offered where a press there puts the caret, and the document is unchanged.
+
+### 30 · A host's own keys — `key-hook.spec.ts` (P1)
+
+- KH1 `onKeyDown` takes `⌘/Ctrl+Enter` in a paragraph: the context is `{ blockId: 'p1', blockType: 'paragraph' }`, nothing is typed or split, no undo step; a plain Enter afterwards still splits.
+- KH2 The same hook declines in a to-do, and the editor's own `⌘/Ctrl+Enter` toggles the check.
+
+### 31 · A typesetter that arrives later — `set-render-math.spec.ts` (P1)
+
+- RM1 With the `math` fixture and no renderer, formulas show TeX source. `setRenderMath(renderKatex)` with the caret at offset 9 of the first paragraph draws both inline formulas and the display equation, marks a bad equation `data-rendered="false"` with its error visible, records no undo step and leaves the caret at 9, so the next letter typed lands there.
+
+**Size:** planned as ~28 spec files and ~230 cases; the suite is 33 spec files and about 620 `test(` call sites.
 
 ## 5. CI
 

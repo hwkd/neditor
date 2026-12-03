@@ -37,6 +37,9 @@ const ALL_TYPES: BlockType[] = [
   'heading1',
   'heading2',
   'heading3',
+  'heading4',
+  'heading5',
+  'heading6',
   'bulleted_list',
   'numbered_list',
   'todo',
@@ -236,6 +239,22 @@ function block(next: () => number, ids: string[]): unknown {
       () =>
         next() < 0.7
           ? pick(next, [0, 1, 5, MAX_LIST_START, MAX_LIST_START + 1, -1, 2.5])
+          : junk(next),
+    ],
+    [
+      'language',
+      () =>
+        next() < 0.8
+          ? pick(next, ['ts', 'c++', 'objective-c', '#', '.-', '', 'a b', 'x'.repeat(33), 'é'])
+          : junk(next),
+    ],
+    [
+      'align',
+      () =>
+        next() < 0.8
+          ? Array.from({ length: Math.floor(next() * (next() < 0.1 ? 80 : 6)) }, () =>
+              next() < 0.9 ? pick(next, ['left', 'center', 'right', null, 'middle']) : junk(next),
+            )
           : junk(next),
     ],
     ['icon', () => (next() < 0.8 ? text(next) : junk(next))],
@@ -483,6 +502,27 @@ describe('what it rejects, and where', () => {
       model.MAX_TABLE_COLUMNS,
     ]).toEqual([32, 999_999_999, 1_000, 64]);
   });
+});
+
+describe('normalizeDocument is a fixed point', () => {
+  test.each(['code', 'math'] as const)(
+    'a formula’s TeX holding a control character, made literal in a %s block, loses it on the first pass',
+    (type) => {
+      const once = normalizeDocument({
+        blocks: [
+          {
+            id: 'a',
+            type,
+            depth: 0,
+            content: [{ text: 'x' }, { text: MATH_ATOM, math: 'a\u0007b' }],
+          },
+        ],
+      });
+
+      expect(JSON.stringify(once.blocks[0]?.content)).not.toMatch(/\\u0007/);
+      expect(normalizeDocument(once)).toEqual(once);
+    },
+  );
 });
 
 describe('it is never stricter than the model', () => {
@@ -797,7 +837,7 @@ describe('it passes everything the editor makes', () => {
     for (let step = 0; step < 300; step += 1) {
       const blocks = editor.getDocument().blocks;
       const target = pick(next, blocks);
-      const action = Math.floor(next() * 7);
+      const action = Math.floor(next() * 9);
 
       if (action === 0) {
         editor.focus(target.id, 0);
@@ -827,6 +867,14 @@ describe('it passes everything the editor makes', () => {
         editor.setLink(url(next));
       } else if (action === 4) {
         editor.setCalloutIcon(target.id, text(next) || 'x');
+      } else if (action === 7) {
+        editor.setCodeLanguage(target.id, pick(next, ['ts', 'c++', null, '', 'a b']));
+      } else if (action === 8) {
+        editor.setTableAlign(
+          target.id,
+          Math.floor(next() * 4),
+          pick(next, ['left', 'center', 'right', null] as const),
+        );
       } else if (action === 5) {
         editor.focus(target.id, 0);
         editor.element

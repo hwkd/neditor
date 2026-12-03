@@ -221,6 +221,16 @@ export function isLiteralType(type: BlockType): boolean {
 }
 
 /**
+ * A formula's TeX as literal text holds it: with no control character but the
+ * tab, as any text (`normalizeControlCharacters`). A formula keeps its TeX as
+ * written, and a control character it carried into a code block or an
+ * equation was taken out only by the next `normalizeDocument`.
+ */
+function literalTex(tex: string | undefined): string {
+  return normalizeControlCharacters(tex ?? '');
+}
+
+/**
  * Content as a block of `type` can hold it.
  *
  * Literal text has no formatting, so marks and links go; an inline formula
@@ -236,7 +246,9 @@ export function contentForType(type: BlockType, content: readonly TextRun[]): Ri
 
   if (type === 'code') {
     return normalizeRuns(
-      content.map((run) => (isMathRun(run) ? { text: `$${run.math}$` } : { text: run.text })),
+      content.map((run) =>
+        isMathRun(run) ? { text: `$${literalTex(run.math)}$` } : { text: run.text },
+      ),
     );
   }
 
@@ -256,7 +268,7 @@ export function contentForType(type: BlockType, content: readonly TextRun[]): Ri
     // One character each side, never a pattern over the text built so far.
     const before = text.length > 0 && !/\s/.test(text.at(-1) ?? '') ? ' ' : '';
     const after = next && !/\s/.test(next.text[0] ?? '') ? ' ' : '';
-    text += `${before}${run.math ?? ''}${after}`;
+    text += `${before}${literalTex(run.math)}${after}`;
   });
 
   return richFromPlainText(text);
@@ -2588,7 +2600,7 @@ export function richToMarkdown(
     .join('');
 }
 
-/** Serializes the document to Markdown. Useful for copy/paste and export. */
+/** The block types written as Markdown list items. */
 const LIST_ITEM_TYPES = new Set<BlockType>(['bulleted_list', 'numbered_list', 'todo']);
 
 /**
@@ -2640,6 +2652,7 @@ function tightAfter(
   return (numbers.get(block.id) ?? 1) === 1;
 }
 
+/** Serializes the document to Markdown. Useful for copy/paste and export. */
 export function toMarkdown(doc: NEditorDocument): string {
   const numbers = computeListNumbers(doc.blocks);
   // Where the children of the latest block at each depth start. A child sits

@@ -1148,6 +1148,12 @@ export const NEDITOR_STYLES: string = `
   background: var(--neditor-hover);
 }
 
+/* A pressed alignment button, drawn as the format toolbar draws a mark. */
+.neditor-table-toolbar__button[aria-pressed='true'] {
+  color: var(--neditor-accent);
+  box-shadow: inset 0 -2px 0 var(--neditor-accent);
+}
+
 /* --------------------------------------------------------- image editor -- */
 
 .neditor-image-editor {
@@ -1403,7 +1409,8 @@ export const NEDITOR_STYLES: string = `
   }
 
   .neditor-slash-menu__item[data-active='true'],
-  .neditor-toolbar__button[data-active='true'] {
+  .neditor-toolbar__button[data-active='true'],
+  .neditor-table-toolbar__button[aria-pressed='true'] {
     outline: 2px solid Highlight;
   }
 

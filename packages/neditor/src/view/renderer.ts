@@ -1097,6 +1097,17 @@ export class Renderer {
       }
     }
 
+    // A numbered item's number on the block too, for the clipboard reader
+    // (`pushViewBlock`), which skips the marker as a part. Only a numbered
+    // item's root carries it: a change of type rebuilds the view (`viewKey`).
+    if (block.type === 'numbered_list') {
+      const number = String(listNumber ?? 1);
+
+      if (root.dataset.listNumber !== number) {
+        root.dataset.listNumber = number;
+      }
+    }
+
     if (block.type === 'image') {
       const image = root.querySelector('img');
 

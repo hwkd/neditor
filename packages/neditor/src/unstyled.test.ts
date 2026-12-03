@@ -8,7 +8,7 @@ import * as unstyled from './unstyled.ts';
  * `@neditor/core/unstyled` is the main entry less its stylesheet string: the
  * same API, an editor that never injects, and nothing in the module graph that
  * reaches `styles.ts` (that last half is the build's, pinned by the bundle
- * check in `scripts/check-dts.mjs` and measured in the PR).
+ * check in `scripts/emit-css.mjs` and measured in the PR).
  */
 const STYLE = 'style[data-neditor-styles]';
 

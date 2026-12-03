@@ -1418,6 +1418,22 @@ function columnsOf(line: string): number {
 const LIST_ITEM_START = /^\s*(?:[-*+]|\d+[.)])(?:\s|$)/;
 
 /**
+ * Whether a numbered item at `depth` would continue a list: the nearest block
+ * above it at that depth or shallower is a numbered item at that depth.
+ */
+function continuesNumberedList(blocks: readonly Block[], depth: number): boolean {
+  for (let index = blocks.length - 1; index >= 0; index--) {
+    const block = blocks[index]!;
+
+    if (block.depth <= depth) {
+      return block.type === 'numbered_list' && block.depth === depth;
+    }
+  }
+
+  return false;
+}
+
+/**
  * Reads a block's depth from its indentation, relative to the blocks above it.
  *
  * A line is a child of the nearest block above it whose own indentation is at
@@ -1716,11 +1732,18 @@ export function blocksFromMarkdown(text: string): Block[] {
 
   /** The paragraph the line just read made, while the next could underline it. */
   let plainParagraph: { block: Block; source: string; column: number } | null = null;
+  /**
+   * The depth of the numbered item the line just read hangs from: the item
+   * itself, or a line of prose in an unbroken run directly under it.
+   */
+  let itemRun: number | null = null;
 
   for (const raw of lines) {
     const trimmedStart = raw.trimStart();
     const above = plainParagraph;
     plainParagraph = null;
+    const hangsFrom: number | null = itemRun;
+    itemRun = null;
 
     // A display equation's lines are TeX, taken verbatim up to the closing
     // `$$` -- a row of `|` in a matrix is no table, and `\\` is no soft break.
@@ -1841,8 +1864,16 @@ export function blocksFromMarkdown(text: string): Block[] {
 
     // An ordered list interrupts a line of prose only from 1 (CommonMark), so
     // a dated line wrapped under a sentence -- `in\n1986. A great year` --
-    // is that prose's text, not a list from 1986.
-    if (prefix?.type === 'numbered_list' && above !== null && Number.parseInt(line, 10) !== 1) {
+    // is that prose's text, not a list from 1986. The rule is about starting
+    // a list: an item after a wrapped item's continuation line, indented or
+    // not, continues the list already open at its depth.
+    if (
+      prefix?.type === 'numbered_list' &&
+      above !== null &&
+      Number.parseInt(line, 10) !== 1 &&
+      hangsFrom !== depth &&
+      !continuesNumberedList(blocks, depth)
+    ) {
       prefix = null;
     }
 
@@ -1938,9 +1969,11 @@ export function blocksFromMarkdown(text: string): Block[] {
 
     if (!prefix && !inline) {
       plainParagraph = { block, source, column: columnsOf(raw) };
+      itemRun = hangsFrom;
     }
 
     if (type === 'numbered_list' && prefix) {
+      itemRun = depth;
       const marker = line.slice(0, line.length - prefix.rest.length);
       written.set(block, { marker, value: Number.parseInt(marker, 10) });
     }

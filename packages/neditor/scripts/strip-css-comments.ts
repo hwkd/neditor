@@ -8,10 +8,11 @@
  * as the package is built, so `dist` (and `dist/styles.css`, written from it)
  * holds the rules alone.
  *
- * Only comments go. A quoted string is copied as it is, so a `/*` inside one
- * (a `content` value, a data URL) is not taken for a comment, and a line the
- * comments leave blank is dropped. Nothing else is rewritten: the rules, their
- * order and their whitespace are the source's.
+ * Comments go, and a quoted string is copied as it is, so a `/*` inside one
+ * (a `content` value, a data URL) is not taken for a comment. Every line then
+ * loses its trailing whitespace, and every blank line but a first or last one
+ * is dropped, those the comments left and those the source had. Nothing else
+ * is rewritten: the rules, their order and their indentation are the source's.
  */
 export function stripCssComments(css: string): string {
   let out = '';

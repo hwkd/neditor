@@ -109,8 +109,8 @@ const markdown = toMarkdown(doc);
 ```
 
 `@neditor/core/model` is the document without the editor: the block model, rich
-text, tables, history types, the Markdown reader and writer, the input rules and
-the URL sanitisers. Use it from a worker, an edge function, a server rendering
+text, tables, history types, the Markdown reader and writer, the input rules,
+the URL sanitisers and `validateDocument`. Use it from a worker, an edge function, a server rendering
 stored documents, or a build step; use the main entry wherever there is a DOM
 to mount into.
 
@@ -163,8 +163,9 @@ download: the editor still holds the stylesheet string, about 4.5 KB gzipped,
 which only this entry leaves out of the bundle. `injectStyles: true` throws
 here, before anything is mounted, rather than draw an editor with no styles.
 
-The two entries share one editor. An `NEditor` from either is the other's type,
-and code written against one takes an editor made by the other.
+The two entries have the same editor methods and the same `NEditor` type, so
+code written against one takes an editor made by the other. `instanceof` is per
+entry: an editor is an instance of the `NEditor` of the entry that made it.
 
 Mount into an empty element. The editor does not clear it: anything already
 inside stays there, drawn between the blocks, and is what `destroy()` leaves
@@ -1454,27 +1455,28 @@ announcements, so a translation gives them one as well.
 
 The live-region announcements, and what stands in for one you leave out:
 
-| Label                                                        | Default                                                               | Left out by a host that translates the others  |
-| ------------------------------------------------------------ | --------------------------------------------------------------------- | ---------------------------------------------- |
-| `blockSelected` / `blocksSelected` / `noBlocksSelected`      | `1 block selected` / `{count} blocks selected` / `No blocks selected` | —                                              |
-| `blockSelectedNamed`                                         | `{type} selected, {text}`                                             | your `blockSelected`                           |
-| `emptyBlockSelectedNamed` — nothing in it                    | `{type} selected, empty`                                              | your `blockSelected`                           |
-| `textlessBlockSelectedNamed` — a divider, a picture, no text | `{type} selected`                                                     | your `blockSelected`                           |
-| `blockDeleted` / `blocksDeleted`                             | `Block deleted` / `{count} blocks deleted`                            | —                                              |
-| `blockCut` / `blocksCut`                                     | `Block cut` / `{count} blocks cut`                                    | `blockDeleted` / `blocksDeleted`, yours or not |
-| `blocksMovedUp` / `blocksMovedDown`                          | `Moved up` / `Moved down`                                             | nothing is announced                           |
-| `blocksIndented` / `blocksOutdented`                         | `Indented` / `Outdented`                                              | nothing is announced                           |
-| `blockDuplicated` / `blocksDuplicated`                       | `Block duplicated` / `{count} blocks duplicated`                      | the copies' selection alone                    |
+| Label                                                                                         | Default                                                                                               | Left out by a host that translates the others  |
+| --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| `blockSelected` / `blocksSelected` / `noBlocksSelected`                                       | `1 block selected` / `{count} blocks selected` / `No blocks selected`                                 | —                                              |
+| `blockSelectedNamed`                                                                          | `{type} selected, {text}`                                                                             | your `blockSelected`                           |
+| `emptyBlockSelectedNamed` — nothing in it                                                     | `{type} selected, empty`                                                                              | your `blockSelected`                           |
+| `textlessBlockSelectedNamed` — a divider, a picture, no text                                  | `{type} selected`                                                                                     | your `blockSelected`                           |
+| `blockDeleted` / `blocksDeleted`                                                              | `Block deleted` / `{count} blocks deleted`                                                            | —                                              |
+| `blockCut` / `blocksCut`                                                                      | `Block cut` / `{count} blocks cut`                                                                    | `blockDeleted` / `blocksDeleted`, yours or not |
+| `blocksMovedUp` / `blocksMovedDown`                                                           | `Moved up` / `Moved down`                                                                             | nothing is announced                           |
+| `blocksIndented` / `blocksOutdented`                                                          | `Indented` / `Outdented`                                                                              | nothing is announced                           |
+| `blockDuplicated` / `blocksDuplicated`                                                        | `Block duplicated` / `{count} blocks duplicated`                                                      | the copies' selection alone                    |
+| `columnAlignedLeft` / `columnAlignedCenter` / `columnAlignedRight` / `columnAlignmentCleared` | `Column aligned left` / `Column aligned centre` / `Column aligned right` / `Column alignment cleared` | nothing is announced                           |
 
 An image is named by its alt text (`Image selected, A blue gradient`), and its
 caption when it has none. The three named forms stand in only for a host that
 supplied `blockSelected` itself (its `{count}` written as `1`); a host that
 translated other announcements and not that one keeps their English defaults.
-For the last four rows, "translates the others" means supplies any
+For the last five rows, "translates the others" means supplies any
 live-region announcement older than these — `blockSelected`, `blocksDeleted`,
 `undone`, `toggleCollapsed`, a table's `rowInsertedAbove`, `leftEditor` and the
 rest of the live region's sentences, but not the ones introduced with these
-(the last four rows, `textlessBlockSelectedNamed` and `blockTypeNames`) — so a
+(the last five rows, `textlessBlockSelectedNamed` and `blockTypeNames`) — so a
 host that translated the live region before the newer sentences existed never
 has an English one read into it. Labels that are not announced do not count:
 a host that names the editor, rewords a placeholder or sets `bold` or `imageUrl`
@@ -1490,7 +1492,7 @@ English.
 
 The table toolbar's `⤫ row` and `⤫ column` **are** in `labels`, as
 `deleteRowGlyph` and `deleteColumnGlyph`, and so is the word printed in the
-corner of a code block, as `codeBlockLabel`.
+corner of a code block that names no language, as `codeBlockLabel`.
 
 Two other things are still missing, and you should decide whether they matter
 for your audience: list blocks are not wrapped in a real `<ul>`/`<ol>`, so the
@@ -1845,7 +1847,7 @@ the clipboard all keep treating a table as a single unit.
 Row 0 is always the header. Every operation keeps the grid rectangular and
 non-empty, so deleting the last row or column empties it rather than leaving a
 table with nothing in it. A table holds at most 1,000 rows and 64 columns
-(`MAX_TABLE_ROWS` and `MAX_TABLE_COLUMNS`, exported from both entries):
+(`MAX_TABLE_ROWS` and `MAX_TABLE_COLUMNS`, exported from every entry):
 `tableInsertRow` and `tableInsertColumn` return an equal grid at the cap, and
 `createTableRows` clamps its counts to it. `createTableRows()` is 3 by 3.
 Deleting row 0 makes the next row the header.
@@ -2184,7 +2186,7 @@ The last row means a field of your own on a block does not survive
 
 `normalizeDocument` repairs whatever it is given, which suits loading. A
 server deciding what to store wants to refuse instead, and say why.
-`validateDocument(value)` (in both entries, so it runs in a worker) does
+`validateDocument(value)` (in every entry, so it runs in a worker) does
 that, and is never stricter than the editor: every document
 `normalizeDocument` returns passes, and so does every document the editor
 makes. A validator of your own that is stricter than the editor refuses the
@@ -2627,9 +2629,10 @@ trailing double spaces do not.
   `[ ] ` / `[x] `; the typed shortcut `[] ` is a paragraph when pasted.
 - Three or more `-`, `*` or `_` alone on a line are a divider; the spaced forms
   (`- - -`) are not read as one.
-- A fence's info string (` ```js `) is not kept. A fence closes on a line of
-  the same character at least as long as its opener; one that never closes
-  takes the rest of the paste, and so does a `$$` line.
+- A fence's info string is kept as the block's `language` when its first word
+  passes `isCodeLanguage` (see [Code blocks](#code-blocks)). A fence closes on a
+  line of the same character at least as long as its opener; one that never
+  closes takes the rest of the paste, and so does a `$$` line.
 - A relative image path (`logo.png`, `./a.png`) names no host, so the image
   stays the text it was written; `/a.png` and absolute URLs are read.
 
@@ -2731,7 +2734,8 @@ caret is where a paste leaves it, and a block selection becomes the inserted
 blocks; inserted blocks with no text to put a caret in (an image after a
 block) are selected. `insertBlocks` answers `false`, changing nothing, in a
 read-only or destroyed editor, for an empty list, and where `at` names a block
-or cell the document does not have, or text hidden in a collapsed toggle.
+or cell the document does not have, or a block hidden in a collapsed toggle,
+with an offset or without.
 
 ### Files
 
@@ -2769,8 +2773,12 @@ const editor = createEditor({
   `onError` and counts as `false`.
 - **`context`** is `{ source: 'paste' | 'drop', at, data }`. `at` is read when
   the event happens, so an insert after an asynchronous read or upload still
-  goes there; for a paste over a range it is the range's end. It is `null` for
-  a drop on nothing of a block's. `data` is the event's `DataTransfer`: an
+  goes there; for a paste over a range it is the range's end. A drop in the
+  margin, beside or below the blocks, gives the place a press there puts the
+  caret: the nearest text, or below the last block, that block where it is an
+  empty text block, else the end of the document. `at` is `null` for a paste
+  with neither a caret nor a block selection in the editor, which the example
+  passes on as no `at`. `data` is the event's `DataTransfer`: an
   image copied from a web page often arrives as a file _and_ as HTML naming the
   original, and you may prefer the HTML.
 - With a hook set, a drag carrying files is accepted anywhere over the editor,
@@ -2956,14 +2964,16 @@ can read and write documents without a browser, through
 `blocksFromHtml` take a `Document`, so on the server they need a DOM shim
 (`happy-dom`, `jsdom`) passed in as the first argument.
 
-Every runtime export, by group. Both entries export them unless marked _main
-entry only_; signatures and doc comments are in the bundled type declarations.
+Every runtime export, by group. `@neditor/core/model` and the two editor entries
+(`@neditor/core`, `@neditor/core/unstyled`) export them unless marked _editor
+entries only_; `NEDITOR_STYLES` and `injectStyles` are `@neditor/core` only.
+Signatures and doc comments are in the bundled type declarations.
 
-- Editor (main entry only): `createEditor`, `NEditor`.
+- Editor (editor entries only): `createEditor`, `NEditor`.
 - Structural operations: `createBlock`, `createEmptyDocument`, `cloneBlock`,
   `cloneDocument`, `normalizeDocument`, `normalizeDepths`, `sameBlocks`,
   `blockText`, `blockIdRange`, `acceptsChildren`, `isLiteralType`,
-  `isTableType`, `DEFAULT_CALLOUT_ICON`, `computeListNumbers`, `descendantsOf`,
+  `isCodeLanguage`, `isTableType`, `DEFAULT_CALLOUT_ICON`, `computeListNumbers`, `descendantsOf`,
   `hiddenBlockIds`, `visibleBlocks`, `withHiddenDescendants`, `duplicateBlocks`,
   `indentBlocks`, `moveBlocks`, `moveVisibleBlocks`, `removeBlocks`,
   `sliceDocument`.
@@ -2979,21 +2989,21 @@ entry only_; signatures and doc comments are in the bundled type declarations.
 - Markdown and input rules: `toMarkdown`, `richToMarkdown`,
   `blocksFromMarkdown`, `parseInlineMarkdown`, `INPUT_RULES`, `matchInputRule`,
   `matchInlineRule`.
-- Rendering and clipboard (main entry only): `renderRichText`, `parseRichText`,
-  `parseRichTextFromHtml`, `blocksToHtml`, `blocksFromHtml`, `NEDITOR_STYLES`,
-  `injectStyles`.
-- Labels and commands (main entry only): `DEFAULT_LABELS`, `resolveLabels`,
+- Rendering and clipboard (editor entries only): `renderRichText`,
+  `parseRichText`, `parseRichTextFromHtml`, `blocksToHtml`, `blocksFromHtml`;
+  `NEDITOR_STYLES` and `injectStyles` (`@neditor/core` only).
+- Labels and commands (editor entries only): `DEFAULT_LABELS`, `resolveLabels`,
   `SLASH_COMMANDS`, `filterCommands`.
 - URL sanitisers: `sanitizeUrl`, `sanitizeImageUrl`.
 - Validation: `validateDocument`, and the limits it checks, `MAX_DEPTH`,
-  `MAX_LIST_START`, `MAX_TABLE_ROWS`, `MAX_TABLE_COLUMNS`.
+  `MAX_LIST_START`, `MAX_CODE_LANGUAGE_LENGTH`, `MAX_TABLE_ROWS`, `MAX_TABLE_COLUMNS`.
 
-Types, both entries: `Block`, `BlockType`, `NEditorDocument`, `HistoryEntry`,
+Types, every entry: `Block`, `BlockType`, `NEditorDocument`, `HistoryEntry`,
 `HistoryState`, `SelectionSnapshot`, `TableAlign`, `TableAlignment`,
 `TableRows`, `TableSize`, `Mark`,
 `RichText`, `TextRun`, `InputRule`, `InputRuleMatch`, `InlineRuleMatch`,
-`DocumentError`, `DocumentErrorCode`, `DocumentValidation`. Main
-entry only: `NEditorOptions`, `NEditorEvents`, `NEditorLabels`,
+`DocumentError`, `DocumentErrorCode`, `DocumentValidation`. Editor
+entries only: `NEditorOptions`, `NEditorEvents`, `NEditorLabels`,
 `SlashCommandLabel`, `NEditorTheme`, `SelectionState`, `OffsetRange`,
 `CellCoords`, `SlashCommand`, `MathRenderOptions`, `MathRenderer`,
 `RenderOptions`, `HtmlReadOptions`, `InsertPoint`, `InsertBlocksOptions`,
