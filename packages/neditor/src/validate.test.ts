@@ -273,10 +273,11 @@ function document_(next: () => number): unknown {
   return { blocks: Array.from({ length: Math.floor(next() * 8) }, () => block(next, ids)) };
 }
 
-const expectValid = (value: unknown, label: string): void => {
+/** Null where `value` passes; otherwise the error, beside what was being checked. */
+const problem = (value: unknown, label: string): { label: string; error: unknown } | null => {
   const result = validateDocument(value);
 
-  expect(result.ok ? null : result.error, label).toBeNull();
+  return result.ok ? null : { label, error: result.error };
 };
 
 describe('what it rejects, and where', () => {
@@ -465,7 +466,7 @@ describe('what it rejects, and where', () => {
     const result = validateDocument(value);
 
     expect(result.ok).toBe(true);
-    expect(result.ok && result.doc).toEqual(normalizeDocument(value as NEditorDocument));
+    expect(result.ok && result.doc).toEqual(normalizeDocument(value as unknown as NEditorDocument));
     const empty = validateDocument({ blocks: [] });
 
     expect(empty.ok && empty.doc.blocks.map((block) => [block.type, block.content])).toEqual([
@@ -489,39 +490,69 @@ describe('it is never stricter than the model', () => {
     for (let seed = 1; seed <= 4_000; seed += 1) {
       const normalized = normalizeDocument(document_(random(seed)) as NEditorDocument);
 
-      expectValid(normalized, `seed ${seed}`);
+      expect(problem(normalized, `seed ${seed}`)).toBeNull();
     }
   });
 
   test('a link or image the model keeps passes, read or typed, for 20,000 random URLs', () => {
     const next = random(7);
+    const documents: { candidate: string; doc: NEditorDocument }[] = [];
 
     for (let index = 0; index < 20_000; index += 1) {
       const candidate = url(next);
 
       for (const kept of [sanitizeReadUrl(candidate), sanitizeUrl(candidate)]) {
-        if (kept !== null) {
-          expectValid(
-            normalizeDocument({
-              blocks: [
-                { id: 'a', type: 'paragraph', depth: 0, content: [{ text: 'x', link: kept }] },
-              ],
-            }),
-            JSON.stringify(candidate),
-          );
-        }
+        documents.push(
+          ...(kept === null
+            ? []
+            : [
+                {
+                  candidate,
+                  doc: {
+                    blocks: [
+                      {
+                        id: 'a',
+                        type: 'paragraph' as const,
+                        depth: 0,
+                        content: [{ text: 'x', link: kept }],
+                      },
+                    ],
+                  },
+                },
+              ]),
+        );
       }
 
       for (const kept of [sanitizeReadImageUrl(candidate), sanitizeImageUrl(candidate)]) {
-        if (kept !== null) {
-          expectValid(
-            normalizeDocument({
-              blocks: [{ id: 'a', type: 'image', depth: 0, content: [], src: kept, alt: '' }],
-            }),
-            JSON.stringify(candidate),
-          );
-        }
+        documents.push(
+          ...(kept === null
+            ? []
+            : [
+                {
+                  candidate,
+                  doc: {
+                    blocks: [
+                      {
+                        id: 'a',
+                        type: 'image' as const,
+                        depth: 0,
+                        content: [],
+                        src: kept,
+                        alt: '',
+                      },
+                    ],
+                  },
+                },
+              ]),
+        );
       }
+    }
+
+    // Enough of them are kept for the run to mean something.
+    expect(documents.length).toBeGreaterThan(10_000);
+
+    for (const { candidate, doc } of documents) {
+      expect(problem(normalizeDocument(doc), JSON.stringify(candidate))).toBeNull();
     }
   });
 
@@ -589,7 +620,7 @@ describe('it is never stricter than the model', () => {
         })),
       },
     ]) {
-      expectValid(value, JSON.stringify(value).slice(0, 80));
+      expect(problem(value, JSON.stringify(value).slice(0, 80))).toBeNull();
     }
   });
 });
@@ -621,7 +652,9 @@ describe('it passes everything the readers make', () => {
   ];
 
   test.each(MARKDOWN)('Markdown %#, normalized', (markdown) => {
-    expectValid(normalizeDocument({ blocks: blocksFromMarkdown(markdown) }), markdown);
+    expect(
+      problem(normalizeDocument({ blocks: blocksFromMarkdown(markdown) }), markdown),
+    ).toBeNull();
   });
 
   test('a reader’s blocks are a document once normalizeDocument has clamped their depths', () => {
@@ -631,7 +664,7 @@ describe('it passes everything the readers make', () => {
     const raw = validateDocument({ blocks });
 
     expect(raw.ok ? null : raw.error.code).toBe('depth');
-    expectValid(normalizeDocument({ blocks }), 'normalized');
+    expect(problem(normalizeDocument({ blocks }), 'normalized')).toBeNull();
     expect(
       MARKDOWN.filter((markdown) => markdown !== MARKDOWN[9]).every(
         (markdown) => validateDocument({ blocks: blocksFromMarkdown(markdown) }).ok,
@@ -642,7 +675,7 @@ describe('it passes everything the readers make', () => {
   test.each(HTML)('HTML %#, normalized', (html) => {
     // `blocksFromHtml` returns depths as the HTML states them; a document is
     // what normalizeDocument makes of them (README: HTML becomes blocks).
-    expectValid(normalizeDocument({ blocks: blocksFromHtml(document, html) }), html);
+    expect(problem(normalizeDocument({ blocks: blocksFromHtml(document, html) }), html)).toBeNull();
   });
 
   test('random Markdown and HTML, normalized, for 1,500 seeds each', () => {
@@ -700,14 +733,18 @@ describe('it passes everything the readers make', () => {
         html += pick(next, htmlPieces);
       }
 
-      expectValid(
-        normalizeDocument({ blocks: blocksFromMarkdown(markdown) }),
-        JSON.stringify(markdown),
-      );
-      expectValid(
-        normalizeDocument({ blocks: blocksFromHtml(document, html) }),
-        JSON.stringify(html),
-      );
+      expect(
+        problem(
+          normalizeDocument({ blocks: blocksFromMarkdown(markdown) }),
+          JSON.stringify(markdown),
+        ),
+      ).toBeNull();
+      expect(
+        problem(
+          normalizeDocument({ blocks: blocksFromHtml(document, html) }),
+          JSON.stringify(html),
+        ),
+      ).toBeNull();
     }
   });
 });
@@ -798,7 +835,7 @@ describe('it passes everything the editor makes', () => {
           );
       }
 
-      expectValid(editor.getDocument(), `step ${step}`);
+      expect(problem(editor.getDocument(), `step ${step}`)).toBeNull();
     }
   }, 60_000);
 });
