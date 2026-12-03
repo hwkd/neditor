@@ -3614,6 +3614,32 @@ export class NEditor {
   }
 
   /**
+   * Replaces the `renderMath` the editor was created with, and draws every
+   * formula on screen again with it: inline formulas, display equations and
+   * an open equation popover's preview.
+   *
+   * For a typesetter that arrives after the editor, such as KaTeX fetched on
+   * first use: until then formulas show as TeX (pass nothing at creation, or
+   * a placeholder), and this draws them, flagging each display equation whose
+   * TeX the new renderer refuses. Only the pictures change: the document, the
+   * selection, undo history and `change` are untouched. `null` or `undefined`
+   * goes back to showing TeX. Does nothing once destroyed.
+   */
+  setRenderMath(renderer: MathRenderer | null | undefined): void {
+    if (this.#destroyed) {
+      return;
+    }
+
+    const next = typeof renderer === 'function' ? renderer : undefined;
+
+    this.#renderer.setRenderMath(next, this.#blocks);
+    this.#mathEditor.setRenderMath(next);
+    // A drawing is a different height from its TeX, so the gutter's block
+    // can have moved under it.
+    this.#refreshGutter();
+  }
+
+  /**
    * Converts a block to another type and puts the caret at its end.
    *
    * The slash menu's edit, but for three things: no image popover opens, the

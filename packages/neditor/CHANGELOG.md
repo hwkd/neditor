@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **`setRenderMath(renderer)`** replaces the `renderMath` the editor was
+  created with and draws every formula on screen again: inline formulas,
+  display equations (flagging TeX the new renderer refuses) and an open
+  equation popover's preview. For a typesetter fetched after the editor
+  mounts. The document, selection, history and `change` are untouched.
+
 ## 0.2.0 (2026-12-02)
 
 Found by the end-to-end suite (`apps/e2e`, `docs/e2e-progress.md`) and its audits. Behaviour
