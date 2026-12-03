@@ -69,6 +69,11 @@
   display equations (flagging TeX the new renderer refuses) and an open
   equation popover's preview. For a typesetter fetched after the editor
   mounts. The document, selection, history and `change` are untouched.
+- **`@neditor/core/unstyled`**: the main entry's API without the stylesheet
+  string, for a host that loads `@neditor/core/styles.css` itself. Its editor
+  never injects, and `injectStyles: true` throws. `injectStyles: false` on the
+  main entry stops the injection but still bundles the string; this entry
+  leaves it out (about 4.5 KB gzipped).
 
 ### Changed output
 
@@ -82,6 +87,13 @@
   forms the same; checked against CommonMark's and markdown-it's on 60,000
   random documents, the tight form never nests anything differently, and it
   now keeps an item nested in an empty one, which the blank line moved out.
+
+### Changed
+
+- **Smaller bundles.** The stylesheet string no longer carries its source
+  comments: 45 KB became 25 KB (11.9 KB gzipped became 4.5 KB), in every
+  bundle and in `dist/styles.css`. The rules are unchanged: compared parsed in
+  Chromium, Firefox and WebKit, they are identical.
 
 ## 0.2.0 (2026-12-02)
 

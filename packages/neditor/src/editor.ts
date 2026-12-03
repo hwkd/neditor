@@ -90,7 +90,6 @@ import {
 } from './model/rich-text.ts';
 import type { NEditorLabels } from './labels.ts';
 import { formatLabel, pluralLabel, resolveLabels } from './labels.ts';
-import { injectStyles } from './styles.ts';
 import { FormatToolbar } from './ui/format-toolbar.ts';
 import { Gutter } from './ui/gutter.ts';
 import { IconPicker } from './ui/icon-picker.ts';
@@ -162,7 +161,11 @@ export interface NEditorOptions {
   editable?: boolean;
   /** Focus the first block on mount. Defaults to false. */
   autofocus?: boolean;
-  /** Set false to supply your own stylesheet. Defaults to true. */
+  /**
+   * Set false to supply your own stylesheet. Defaults to true, except from
+   * `@neditor/core/unstyled`, which carries no stylesheet to inject and throws
+   * if this is set to true.
+   */
   injectStyles?: boolean;
   /** Defaults to `auto`, which follows `prefers-color-scheme`. */
   theme?: PortalTheme;
@@ -2062,6 +2065,14 @@ const MOUNTED = new WeakSet<HTMLElement>();
  * Plain DOM and plain classes: no framework, no virtual DOM, no runtime
  * dependencies. Mount it anywhere an `HTMLElement` exists.
  */
+/**
+ * How an entry point puts the stylesheet in, handed to the constructor. The
+ * main entry hands it `injectStyles`; `@neditor/core/unstyled` hands it
+ * nothing. The editor itself never imports the stylesheet, which is what keeps
+ * the string out of a bundle whose host loads `styles.css` instead.
+ */
+export type StyleInjector = (node: Document | ShadowRoot | Element, nonce?: string) => void;
+
 export class NEditor {
   readonly #root: HTMLElement;
   readonly #document: Document;
@@ -2330,7 +2341,15 @@ export class NEditor {
     frame: number | null;
   } | null = null;
 
-  constructor(options: NEditorOptions) {
+  constructor(options: NEditorOptions, styles?: StyleInjector) {
+    // Before anything is mounted: a host that asked for styles this entry
+    // cannot give would otherwise get an editor that renders as bare boxes.
+    if (!styles && options.injectStyles === true) {
+      throw new Error(
+        '[neditor] `injectStyles: true` needs the stylesheet, which `@neditor/core/unstyled` does not carry: import `@neditor/core/styles.css`, or create the editor from `@neditor/core`.',
+      );
+    }
+
     const element =
       typeof options.element === 'string'
         ? globalThis.document?.querySelector<HTMLElement>(options.element)
@@ -2368,13 +2387,13 @@ export class NEditor {
     // `portalContainer` says.
     this.#portalRoot = options.portalContainer ?? defaultPortalContainer(element);
 
-    if (options.injectStyles ?? true) {
+    if (styles && (options.injectStyles ?? true)) {
       // Resolved from the mount point, so an editor inside a shadow root gets
       // its styles in that tree rather than a document head it cannot see.
-      injectStyles(element, options.styleNonce);
+      styles(element, options.styleNonce);
       // And again for the portals' tree. `injectStyles` is idempotent per root,
       // so this is a no-op in the ordinary case where they are the same tree.
-      injectStyles(this.#portalRoot, options.styleNonce);
+      styles(this.#portalRoot, options.styleNonce);
     }
 
     const theme = options.theme ?? 'auto';

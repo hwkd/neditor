@@ -81,6 +81,7 @@ failures for this package:
 - `./model` does not resolve under `node10`, which is the floor above stated
   as a matrix cell. The main entry only resolves there because its `main` and
   `types` fields happen to predate the map.
+- `./unstyled` does not resolve under `node10` either, for the same reason.
 - `./styles.css` does not resolve as types under any setting, because it is a
   stylesheet: import it through a bundler that understands CSS, or read the
   file.
@@ -144,6 +145,27 @@ const editor = createEditor({
 That is the whole setup. Styles are injected on mount, so there is no stylesheet
 to import and no CSS loader to configure.
 
+### Loading the stylesheet yourself
+
+```js
+import '@neditor/core/styles.css';
+import { createEditor } from '@neditor/core/unstyled';
+
+const editor = createEditor({ element: '#editor' });
+```
+
+`@neditor/core/unstyled` exports everything the main entry does except
+`NEDITOR_STYLES` and `injectStyles`, and its editor never injects. Use it when
+the page loads `@neditor/core/styles.css` (or a stylesheet of its own), for
+instance under a `style-src` policy that refuses injected `<style>` elements.
+`injectStyles: false` on the main entry stops the injection but not the
+download: the editor still holds the stylesheet string, about 4.5 KB gzipped,
+which only this entry leaves out of the bundle. `injectStyles: true` throws
+here, before anything is mounted, rather than draw an editor with no styles.
+
+The two entries share one editor. An `NEditor` from either is the other's type,
+and code written against one takes an editor made by the other.
+
 Mount into an empty element. The editor does not clear it: anything already
 inside stays there, drawn between the blocks, and is what `destroy()` leaves
 behind.
@@ -164,7 +186,7 @@ Use a full, versioned path to `dist/index.mjs`:
 ```
 
 Not the bare `https://cdn.jsdelivr.net/npm/@neditor/core`. The ESM build is code
-split (`index.mjs` imports a sibling `./markdown-*.mjs`), and jsDelivr serves a
+split (`index.mjs` imports sibling chunks such as `./editor-*.mjs`), and jsDelivr serves a
 bare package URL with a 200 rather than a redirect, so the response URL stays at
 `/npm/@neditor/`, the relative specifier resolves against that, and the chunk
 404s. What works:
@@ -177,26 +199,26 @@ bare package URL with a 200 rather than a redirect, so the response URL stays at
 
 ## Options
 
-| Option            | Type                                       | Default              | Description                                                          |
-| ----------------- | ------------------------------------------ | -------------------- | -------------------------------------------------------------------- |
-| `element`         | `HTMLElement \| string`                    | —                    | Mount point, or a selector. Required.                                |
-| `doc`             | `NEditorDocument`                          | one empty paragraph  | Initial content.                                                     |
-| `editable`        | `boolean`                                  | `true`               | Set `false` for a read-only view.                                    |
-| `autofocus`       | `boolean`                                  | `false`              | Focus the first block that can hold a caret, on mount.               |
-| `injectStyles`    | `boolean`                                  | `true`               | Set `false` to supply your own CSS.                                  |
-| `theme`           | `'light' \| 'dark' \| 'auto'`              | `'auto'`             | `auto` follows `prefers-color-scheme`.                               |
-| `toolbar`         | `boolean`                                  | `true`               | Set `false` to suppress the selection toolbar.²                      |
-| `historyLimit`    | `number`                                   | `200`                | Undo steps retained; at least 1, so `0` keeps one.¹                  |
-| `dragHandles`     | `boolean`                                  | `true`               | Set `false` to suppress the hover gutter.²                           |
-| `onChange`        | `(doc) => void`                            | —                    | Shorthand for `editor.on('change', …)`.                              |
-| `onError`         | `(error) => void`                          | `console.error`      | Called when one of your listeners throws.                            |
-| `label`           | `string`                                   | `'Rich text editor'` | Accessible name. Ignored if the element already has one.³            |
-| `labels`          | `Partial<NEditorLabels>`                   | English              | Accessible names, placeholders, menu entries, announcements.         |
-| `portalContainer` | `HTMLElement \| ShadowRoot`                | the mount's root     | Where the floating UI goes. See [Floating panels](#floating-panels). |
-| `styleNonce`      | `string`                                   | —                    | `nonce` for the injected `<style>`, for a strict `style-src`.        |
-| `renderMath`      | `(tex, { displayMode }) => string \| Node` | —                    | Draws TeX. See [Math](#math). Without it, TeX is shown as source.    |
-| `onFiles`         | `(files, context) => boolean`              | —                    | Offered a paste's or a drop's files. See [Files](#files).            |
-| `onKeyDown`       | `(event, context) => boolean`              | —                    | Offered each key first. See [Your own keys](#your-own-keys).         |
+| Option            | Type                                       | Default              | Description                                                                                      |
+| ----------------- | ------------------------------------------ | -------------------- | ------------------------------------------------------------------------------------------------ |
+| `element`         | `HTMLElement \| string`                    | —                    | Mount point, or a selector. Required.                                                            |
+| `doc`             | `NEditorDocument`                          | one empty paragraph  | Initial content.                                                                                 |
+| `editable`        | `boolean`                                  | `true`               | Set `false` for a read-only view.                                                                |
+| `autofocus`       | `boolean`                                  | `false`              | Focus the first block that can hold a caret, on mount.                                           |
+| `injectStyles`    | `boolean`                                  | `true`               | Set `false` to supply your own CSS. `@neditor/core/unstyled` never injects and throws on `true`. |
+| `theme`           | `'light' \| 'dark' \| 'auto'`              | `'auto'`             | `auto` follows `prefers-color-scheme`.                                                           |
+| `toolbar`         | `boolean`                                  | `true`               | Set `false` to suppress the selection toolbar.²                                                  |
+| `historyLimit`    | `number`                                   | `200`                | Undo steps retained; at least 1, so `0` keeps one.¹                                              |
+| `dragHandles`     | `boolean`                                  | `true`               | Set `false` to suppress the hover gutter.²                                                       |
+| `onChange`        | `(doc) => void`                            | —                    | Shorthand for `editor.on('change', …)`.                                                          |
+| `onError`         | `(error) => void`                          | `console.error`      | Called when one of your listeners throws.                                                        |
+| `label`           | `string`                                   | `'Rich text editor'` | Accessible name. Ignored if the element already has one.³                                        |
+| `labels`          | `Partial<NEditorLabels>`                   | English              | Accessible names, placeholders, menu entries, announcements.                                     |
+| `portalContainer` | `HTMLElement \| ShadowRoot`                | the mount's root     | Where the floating UI goes. See [Floating panels](#floating-panels).                             |
+| `styleNonce`      | `string`                                   | —                    | `nonce` for the injected `<style>`, for a strict `style-src`.                                    |
+| `renderMath`      | `(tex, { displayMode }) => string \| Node` | —                    | Draws TeX. See [Math](#math). Without it, TeX is shown as source.                                |
+| `onFiles`         | `(files, context) => boolean`              | —                    | Offered a paste's or a drop's files. See [Files](#files).                                        |
+| `onKeyDown`       | `(event, context) => boolean`              | —                    | Offered each key first. See [Your own keys](#your-own-keys).                                     |
 
 ¹ A fraction is truncated, `Infinity` keeps every step, and `NaN` or a
 non-number takes the default.
