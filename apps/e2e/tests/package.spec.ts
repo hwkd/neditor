@@ -87,7 +87,10 @@ test.describe('26 · packaging & consumer paths', () => {
       </script>`,
     );
     await ready(page);
-    expect(requested.some((file) => /^markdown-.*\.mjs$/.test(file))).toBe(true);
+    // A shared chunk, whatever the bundler names it after (`name-hash.mjs`).
+    expect(requested.some((file) => /^(?!index\.|model\.)[\w-]+-[\w-]+\.mjs$/.test(file))).toBe(
+      true,
+    );
     await expect(page.getByRole('heading', { level: 1, name: 'From the CDN' })).toBeVisible();
 
     await page.evaluate(() => {

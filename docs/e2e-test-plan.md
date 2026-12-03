@@ -487,7 +487,7 @@ Raw touch via CDP `Input.dispatchTouchEvent`, time via `page.clock`.
 
 Files from `packages/neditor/dist` served through `page.route`, so headers are controllable.
 
-- PK1 CDN-style page importing `dist/index.mjs` directly: the code-split `markdown-*.mjs` chunk resolves, and an inline rule typed and `getMarkdown()` both work.
+- PK1 CDN-style page importing `dist/index.mjs` directly: the code-split shared chunk (`<name>-<hash>.mjs`) resolves, and an inline rule typed and `getMarkdown()` both work.
 - PK2 Strict CSP `style-src 'nonce-…'`: with `styleNonce` the editor is styled; without it the style is blocked; `injectStyles:false` + `dist/styles.css` renders the same as injected (computed-style comparison on a sample of elements).
 - PK3 `@neditor/core/model` works inside a Web Worker (no DOM): Markdown in, Markdown out.
 
