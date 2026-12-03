@@ -39,13 +39,17 @@ const shape = (blocks: readonly Block[]) =>
 const text = (cell: RichText | undefined) => richToPlainText(cell ?? []);
 const reread = (blocks: Block[]) => blocksFromMarkdown(toMarkdown({ blocks }));
 
-describe('MD-3: a heading deeper than three levels is read as a third-level one', () => {
-  test.each(['####', '#####', '######'])('%s', (hashes) => {
+describe('MD-3: a heading of four to six levels is read at its own level', () => {
+  test.each([
+    ['####', 'heading4'],
+    ['#####', 'heading5'],
+    ['######', 'heading6'],
+  ])('%s', (hashes, type) => {
     expect(shape(blocksFromMarkdown(`${hashes} Deep heading\n\nBody`))).toEqual([
-      ['heading3', 'Deep heading'],
+      [type, 'Deep heading'],
       ['paragraph', 'Body'],
     ]);
-    expect(shape(blocksFromMarkdown(hashes))).toEqual([['heading3', '']]);
+    expect(shape(blocksFromMarkdown(hashes))).toEqual([[type, '']]);
   });
 
   test('seven hashes, and hashes with no space after them, are text', () => {
@@ -68,7 +72,7 @@ describe('MD-4: an ATX closing sequence is not heading text', () => {
     ['## Title ##', 'heading2', 'Title'],
     ['# Title #', 'heading1', 'Title'],
     ['### Title ##########', 'heading3', 'Title'],
-    ['##### five ##', 'heading3', 'five'],
+    ['##### five ##', 'heading5', 'five'],
     ['# Title \t##', 'heading1', 'Title'],
     ['## ##', 'heading2', ''],
     ['# #', 'heading1', ''],

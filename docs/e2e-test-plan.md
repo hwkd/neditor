@@ -197,7 +197,8 @@ after the plan and have no section: `math.spec.ts` (formulas typed, clicked,
 stepped over and deleted, with and without a typesetter, `math=katex`; its
 IDs M1-M6, K1-K4 and V1-V5 collide with sections 01, 14 and 20 and should be
 renamed) and `pointer-select-trailing-space.spec.ts` (Firefox only, its own
-browser with a word-selection pref).
+browser with a word-selection pref). Sections 29 to 31 describe three more,
+added with the `onFiles`, `onKeyDown` and `setRenderMath` options.
 
 ### 01 · Mount & lifecycle — `mount.spec.ts` (P0)
 
@@ -232,7 +233,8 @@ browser with a word-selection pref).
 
 ### 04 · Markdown input rules — `input-rules.spec.ts` (P0, table-driven)
 
-- R1 Each block prefix typed into an empty paragraph: `# ` `## ` `### ` `- ` `* ` `+ ` `1. ` `1) ` `> ` `[] ` `[ ] ` `[x] ` ` ``` ` `---` `***` → expected type, prefix removed, caret at 0. `[x] ` yields a **checked** to-do (current behaviour, pin it).
+- R1 Each block prefix typed into an empty paragraph: `# ` `## ` `### ` `#### ` `##### ` `###### ` `- ` `* ` `+ ` `1. ` `1) ` `> ` `[] ` `[ ] ` `[x] ` ` ``` ` `---` `***` → expected type, prefix removed, caret at 0. `[x] ` yields a **checked** to-do (current behaviour, pin it).
+- R1c `#### `, `##### ` and `###### ` typed before text draw that text as an `<h4>`, `<h5>` and `<h6>` heading.
 - R2 `---` makes a divider **plus** a paragraph holding the rest, with the caret there.
 - R3 Rules fire only in paragraphs (`# ` in a quote stays literal) and never in table cells.
 - R4 **Deletion never fires a rule**: paragraph `# word`, Backspace ×4 → still a paragraph reading `# `.
@@ -327,6 +329,7 @@ and then pasted with a **real** Mod+V.
 - C9 Into a code block: our own copy ⇒ the block's text (no fences, no escape backslashes); plain text from another app ⇒ inserted verbatim.
 - C10 Into a table cell ⇒ flattened text, marks kept.
 - C11 **`<pre>` newline rule (real parser)**: a code block whose text starts with `\n` survives copy → paste unchanged.
+- C11b **Code language**: a code block naming `ts` keeps it through copy → paste into another editor, and both corners draw `ts`.
 - C12 Native text-mode copy of a partial, formatted range pastes back with its marks.
 - C13 A link copied from the editor and pasted back is a link with no underline mark (the editor writes its own text-range clipboard).
 - C14 A checked to-do's text copied and pasted over itself gains no strikethrough mark.
@@ -410,6 +413,8 @@ set in the source's `dragstart`.
 - TB7 Escape in a cell selects the table; Mod+A: cell, then all blocks.
 - TB8 `toolbar:false` still shows the table toolbar; a wide table scrolls horizontally without breaking the page.
 - TB9 Table Markdown is a GFM table. (Typing runs per cell for undo are covered by H2.)
+- TB15 The alignment buttons align the caret's column (computed `text-align`, `aria-pressed`, the announcement, the Markdown colons), give the caret back to its cell, and pressed again clear it.
+- TB16 A pasted table keeps its columns' alignment, from Markdown delimiter colons and from HTML `align` / `text-align`.
 
 ### 17 · Read-only — `read-only.spec.ts` (P0)
 
@@ -487,9 +492,10 @@ Raw touch via CDP `Input.dispatchTouchEvent`, time via `page.clock`.
 
 Files from `packages/neditor/dist` served through `page.route`, so headers are controllable.
 
-- PK1 CDN-style page importing `dist/index.mjs` directly: the code-split `markdown-*.mjs` chunk resolves, and an inline rule typed and `getMarkdown()` both work.
+- PK1 CDN-style page importing `dist/index.mjs` directly: the code-split shared chunk (`<name>-<hash>.mjs`) resolves, and an inline rule typed and `getMarkdown()` both work.
 - PK2 Strict CSP `style-src 'nonce-…'`: with `styleNonce` the editor is styled; without it the style is blocked; `injectStyles:false` + `dist/styles.css` renders the same as injected (computed-style comparison on a sample of elements).
 - PK3 `@neditor/core/model` works inside a Web Worker (no DOM): Markdown in, Markdown out.
+- PK4 `@neditor/core/unstyled` with `styles.css` linked computes the same styles as the injecting entry, puts no `<style>` in the page, never fetches `index.mjs` (the only file holding the stylesheet string), and types; `injectStyles: true` there throws before mounting.
 
 ### 27 · Demo site smoke — `demo.spec.ts` (P2)
 
@@ -502,7 +508,24 @@ Files from `packages/neditor/dist` served through `page.route`, so headers are c
 - PF2 Pasting 1 MB of HTML and a 1024-deep nested list completes within a budget, with no page crash.
 - PF3 Table at 1000 rows: Tab past the last cell lets focus leave instead of adding a row.
 
-**Size:** planned as ~28 spec files and ~230 cases; the suite is 30 spec files and about 620 `test(` call sites.
+### 29 · Files and inserted blocks — `insert-files.spec.ts` (P1)
+
+`onFiles` and `insertBlocks` in a real engine: a drop's point is read through `caretPositionFromPoint` / `caretRangeFromPoint`, which happy-dom lacks.
+
+- IF1 A file dropped on "Alpha one" at offset 5 is offered with `source: 'drop'` and `at: { blockId: 'p1', offset: 5 }`, and a hook that takes it inserts nothing. After the reader moves to another block, `insertBlocks` of an image at that `at` splits the paragraph there, one `Ctrl/⌘+Z` removes it.
+- IF2 A file pasted with a selected range in "Bravo two" is offered with `source: 'paste'` and the end of the range, the HTML on the same clipboard is not pasted, and the text is unchanged. Skipped in Firefox, which drops the files of a constructed `ClipboardEvent`.
+- IF3 A `dragover` with a file over the editor's bottom margin is not cancelled without an `onFiles`, and is with one; a file dropped in the margin, below the blocks or beside one, is offered where a press there puts the caret, and the document is unchanged.
+
+### 30 · A host's own keys — `key-hook.spec.ts` (P1)
+
+- KH1 `onKeyDown` takes `⌘/Ctrl+Enter` in a paragraph: the context is `{ blockId: 'p1', blockType: 'paragraph' }`, nothing is typed or split, no undo step; a plain Enter afterwards still splits.
+- KH2 The same hook declines in a to-do, and the editor's own `⌘/Ctrl+Enter` toggles the check.
+
+### 31 · A typesetter that arrives later — `set-render-math.spec.ts` (P1)
+
+- RM1 With the `math` fixture and no renderer, formulas show TeX source. `setRenderMath(renderKatex)` with the caret at offset 9 of the first paragraph draws both inline formulas and the display equation, marks a bad equation `data-rendered="false"` with its error visible, records no undo step and leaves the caret at 9, so the next letter typed lands there.
+
+**Size:** planned as ~28 spec files and ~230 cases; the suite is 33 spec files and about 620 `test(` call sites.
 
 ## 5. CI
 

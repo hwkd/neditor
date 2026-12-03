@@ -27,6 +27,9 @@ export type { Block, BlockType, NEditorDocument } from './model/document.ts';
 export type { HistoryEntry, HistoryState, SelectionSnapshot } from './model/history.ts';
 export {
   DEFAULT_CALLOUT_ICON,
+  MAX_CODE_LANGUAGE_LENGTH,
+  MAX_DEPTH,
+  MAX_LIST_START,
   acceptsChildren,
   blockIdRange,
   blockText,
@@ -39,6 +42,7 @@ export {
   duplicateBlocks,
   hiddenBlockIds,
   indentBlocks,
+  isCodeLanguage,
   isLiteralType,
   isTableType,
   moveBlocks,
@@ -54,12 +58,17 @@ export {
   withHiddenDescendants,
 } from './model/document.ts';
 
-export type { TableRows, TableSize } from './model/table.ts';
+export type { DocumentError, DocumentErrorCode, DocumentValidation } from './model/validate.ts';
+export { validateDocument } from './model/validate.ts';
+
+export type { TableAlign, TableAlignment, TableRows, TableSize } from './model/table.ts';
 export {
   MAX_TABLE_COLUMNS,
   MAX_TABLE_ROWS,
   createTableRows,
+  isTableAlign,
   normalizeTableRows,
+  tableAlignAfter,
   tableCell,
   tableDeleteColumn,
   tableDeleteRow,

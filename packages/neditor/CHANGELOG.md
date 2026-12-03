@@ -1,5 +1,100 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **A numbered list can start from any number.** A `numbered_list` item that
+  begins a list may carry `start` (a whole number from 0 to the new
+  `MAX_LIST_START`, 999,999,999); the list counts on from it. Markdown
+  `5. five` / `6. six` and HTML `<ol start="5">` are read as a list from 5,
+  where before they became paragraphs with the numbers as text, and
+  `toMarkdown` and `blocksToHtml` write the start back (`5.`,
+  `<ol start="5">`). As in CommonMark, only `1.` starts a list under a line of
+  prose. A host that validates stored documents itself must accept the new
+  field.
+- **`validateDocument(value)`**, in every entry: checks an untrusted
+  document and answers `{ ok: true, doc }` with the document normalized, or
+  `{ ok: false, error: { code, path, message } }` for the first problem. It
+  refuses wrong types, unknown fields, types and marks, bad ids, links and
+  image sources the editor would drop, and values past the limits, which are
+  exported beside it: `MAX_DEPTH` (new), `MAX_LIST_START`, `MAX_TABLE_ROWS`,
+  `MAX_TABLE_COLUMNS`. It is never stricter than the editor: every document
+  `normalizeDocument` returns passes.
+- **A code block can name its language.** `language` on a `code` block (1 to
+  `MAX_CODE_LANGUAGE_LENGTH`, 32, letters, digits and `_ + # . -`, tested by
+  the new `isCodeLanguage`) is read from a Markdown fence's info string
+  (` ```ts `) and from HTML (`<code class="language-ts">`, `lang-ts`,
+  `data-language`, GitHub's `highlight-source-ts`), written back the same
+  way, and shown in the block's corner in place of "code". The new
+  `editor.setCodeLanguage(id, language | null)` sets it. Nothing is
+  highlighted. A pasted fence that names a language used to lose it; now the
+  block keeps it, so a host that validates stored documents itself must accept
+  the new field, and `validateDocument` refuses a bad one with the new code
+  `language`.
+- **Table columns can be aligned.** A table may carry `align`, one entry per
+  column (`'left'`, `'center'`, `'right'` or `null`), physical as in Markdown
+  and HTML. The table toolbar has three buttons for the caret's column, and
+  `editor.setTableAlign(id, column, align)` does it from code. Markdown reads
+  and writes GFM's delimiter colons (`:---:`), where before they were dropped;
+  HTML reads and writes each cell's `text-align` (and reads the `align`
+  attribute). Column inserts and deletes move the alignment with the columns.
+  New exports: `isTableAlign`, `tableAlignAfter` (for hosts that drive the
+  grid operations themselves), and the types `TableAlign` and `TableAlignment`;
+  four new announcements (`columnAlignedLeft`, `columnAlignedCenter`,
+  `columnAlignedRight`, `columnAlignmentCleared`) and three button labels. A
+  host that validates stored documents itself must accept the new field.
+- **Headings of the fourth to sixth level**: block types `heading4`,
+  `heading5` and `heading6`, drawn as `<h4>` to `<h6>`, typed as `#### `,
+  `##### ` and `###### `, and read and written at their own level in Markdown
+  and HTML, where they used to be read as `heading3`. They are not in the
+  command menu. `BlockType` has three more members, so an exhaustive `switch`
+  over it in a host's code no longer compiles until it handles them, and a
+  host that validates stored documents itself must accept them.
+- **`insertBlocks(blocks, { at })`** inserts blocks of the host's own as one
+  undo step, landing as a paste of them would, through `normalizeDocument`
+  and with fresh ids. It never deletes: without `at` it goes at the caret, at
+  the end of a selected range, after a block selection, or at the end of the
+  document. New types: `InsertPoint`, `InsertBlocksOptions`.
+- **The `onFiles` option** is offered the files of a paste or a drop before the
+  editor reads it, with the place it would have landed (`FilesContext`).
+  Returning `true` takes them; with a hook set, a file drag is accepted
+  anywhere over the editor.
+- **The `onKeyDown` option** is offered every key pressed in the editor before
+  the editor acts on it, with the block it was pressed in (`KeyContext`).
+  Returning `true` takes the key. It runs inside the editor's own listener, so
+  a host binding no longer depends on listener order.
+- **`setRenderMath(renderer)`** replaces the `renderMath` the editor was
+  created with and draws every formula on screen again: inline formulas,
+  display equations (flagging TeX the new renderer refuses) and an open
+  equation popover's preview. For a typesetter fetched after the editor
+  mounts. The document, selection, history and `change` are untouched.
+- **`@neditor/core/unstyled`**: the main entry's API without the stylesheet
+  string, for a host that loads `@neditor/core/styles.css` itself. Its editor
+  never injects, and `injectStyles: true` throws. `injectStyles: false` on the
+  main entry stops the injection but still bundles the string; this entry
+  leaves it out (about 4.5 KB gzipped).
+
+### Changed output
+
+- **Markdown lists are written tight.** `toMarkdown` puts list items that
+  follow one another on consecutive lines (`- a` / `- b`), as most editors
+  write them, where it used to put a blank line between every block. A blank
+  line stays wherever another reader would otherwise run the item into the
+  block before it: after a paragraph, quote or picture nested under an item,
+  before an empty item, and before a numbered list that opens at a number
+  other than 1. Stored lists change on their next save. This reader takes both
+  forms the same; checked against CommonMark's and markdown-it's on 60,000
+  random documents, the tight form never nests anything differently, and it
+  now keeps an item nested in an empty one, which the blank line moved out.
+
+### Changed
+
+- **Smaller bundles.** The stylesheet string no longer carries its source
+  comments: 45 KB became 25 KB (11.9 KB gzipped became 4.5 KB), in every
+  bundle and in `dist/styles.css`. The rules are unchanged: compared parsed in
+  Chromium, Firefox and WebKit, they are identical.
+
 ## 0.2.0 (2026-12-02)
 
 Found by the end-to-end suite (`apps/e2e`, `docs/e2e-progress.md`) and its audits. Behaviour
@@ -153,7 +248,7 @@ that changes what you store or what other applications receive is listed first.
   labels. A long spaced run dense with escapes is written in a few pieces, not
   one per word.
 - **Tables are at most 1,000 rows by 64 columns** (`MAX_TABLE_ROWS`,
-  `MAX_TABLE_COLUMNS`, exported from both entries). `normalizeDocument` cuts a
+  `MAX_TABLE_COLUMNS`, exported from every entry). `normalizeDocument` cuts a
   stored table to them, drops a table's `content` (its text is in `rows`) and
   reads a cell stored as a string as its text. A pasted table of more than
   1,000 rows, Markdown or HTML, becomes consecutive table blocks of at most

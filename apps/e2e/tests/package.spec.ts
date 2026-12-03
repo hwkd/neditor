@@ -87,7 +87,10 @@ test.describe('26 · packaging & consumer paths', () => {
       </script>`,
     );
     await ready(page);
-    expect(requested.some((file) => /^markdown-.*\.mjs$/.test(file))).toBe(true);
+    // A shared chunk, whatever the bundler names it after (`name-hash.mjs`).
+    expect(requested.some((file) => /^(?!index\.|model\.)[\w-]+-[\w-]+\.mjs$/.test(file))).toBe(
+      true,
+    );
     await expect(page.getByRole('heading', { level: 1, name: 'From the CDN' })).toBeVisible();
 
     await page.evaluate(() => {
@@ -155,6 +158,58 @@ test.describe('26 · packaging & consumer paths', () => {
     await linkedPage.waitForFunction(() => document.styleSheets.length > 0);
     expect(await styled(linkedPage)).toEqual(injected);
     await linked.close();
+  });
+
+  test('PK4 @neditor/core/unstyled with styles.css is styled as the injected editor is, and loads no stylesheet string', async ({
+    page,
+    context,
+    browser,
+  }) => {
+    const page_ = (entry: string, options: string, head = '') =>
+      `<!doctype html><meta charset="utf-8">${head}<div id="editor"></div>
+      <script type="module">
+        import { createEditor, blocksFromMarkdown } from '${CDN}${entry}';
+        try {
+          window.editor = createEditor({ element: '#editor', doc: ${DOC}, ${options} });
+        } catch (error) {
+          window.thrown = String(error.message);
+        }
+        window.ready = true;
+      </script>`;
+
+    await serve(context, page_('index.mjs', ''));
+    await ready(page);
+    const injected = await styled(page);
+    expect(parseFloat(injected.padding)).toBeGreaterThan(20);
+
+    const bare = await browser.newContext();
+    const barePage = await bare.newPage();
+    const requested = await serve(
+      bare,
+      page_('unstyled.mjs', '', `<link rel="stylesheet" href="${CDN}styles.css">`),
+    );
+    await ready(barePage);
+    await barePage.waitForFunction(() => document.styleSheets.length > 0);
+    expect(await styled(barePage)).toEqual(injected);
+    expect(await barePage.locator('style').count()).toBe(0);
+    // The stylesheet string is in the main entry's file and nowhere else.
+    expect(requested).not.toContain('index.mjs');
+    const block = barePage.locator('.neditor-block__content').nth(1);
+    await block.click();
+    await barePage.keyboard.press('End');
+    await barePage.keyboard.type(' typed');
+    await expect(block).toHaveText('item typed');
+    await bare.close();
+
+    const refused = await browser.newContext();
+    const refusedPage = await refused.newPage();
+    await serve(refused, page_('unstyled.mjs', 'injectStyles: true'));
+    await ready(refusedPage);
+    expect(await refusedPage.evaluate(() => (window as { thrown?: string }).thrown)).toContain(
+      '@neditor/core/styles.css',
+    );
+    expect(await refusedPage.locator('#editor > *').count()).toBe(0);
+    await refused.close();
   });
 
   test('PK3 @neditor/core/model runs in a Web Worker, with no DOM', async ({ page, context }) => {

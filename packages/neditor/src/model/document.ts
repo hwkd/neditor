@@ -4,10 +4,12 @@ import type { Mark, RichText, TextRun } from './rich-text.ts';
 import { BARE_URL_START, INLINE_SPAN_LIMIT } from '../input/inline-rules.ts';
 import { normalizeControlCharacters } from '../input/line-breaks.ts';
 import { codePointEnd, codePointStart, firstGrapheme, graphemeStart } from '../util/grapheme.ts';
-import type { TableRows } from './table.ts';
+import type { TableAlign, TableAlignment, TableRows } from './table.ts';
 import {
   cloneTableRows,
   createTableRows,
+  isTableAlign,
+  normalizeTableAlign,
   normalizeTableRows,
   tableSetCell,
   tableSize,
@@ -38,6 +40,9 @@ export type BlockType =
   | 'heading1'
   | 'heading2'
   | 'heading3'
+  | 'heading4'
+  | 'heading5'
+  | 'heading6'
   | 'bulleted_list'
   | 'numbered_list'
   | 'todo'
@@ -60,6 +65,22 @@ export interface Block {
   depth: number;
   /** Only meaningful for `todo` blocks. */
   checked?: boolean;
+  /**
+   * Only meaningful for `numbered_list` blocks: the number the item is drawn
+   * with when it begins a list (no numbered item before it at its depth in
+   * the same run). On an item that continues a list it is ignored, and
+   * `normalizeDocument` drops it. A whole number from 0 to
+   * {@link MAX_LIST_START}; absent means 1.
+   */
+  start?: number;
+  /**
+   * Only meaningful for `code` blocks: the language its text is written in,
+   * as a Markdown fence's info string names it (`ts`, `c++`, `objective-c`).
+   * Letters, digits and `_ + # . -`, at most {@link MAX_CODE_LANGUAGE_LENGTH}
+   * characters ({@link isCodeLanguage}). Absent means none is named. The
+   * editor draws it and carries it; it highlights nothing.
+   */
+  language?: string;
   /** Only meaningful for `callout` blocks. One character as a reader sees it, usually an emoji. */
   icon?: string;
   /** Only meaningful for `toggle` blocks. Hides everything nested under it. */
@@ -73,6 +94,12 @@ export interface Block {
    * Row 0 is the header.
    */
   rows?: TableRows;
+  /**
+   * Only meaningful for `table` blocks: how each column's text is aligned,
+   * one entry per column, `null` for the default. Absent when no column is
+   * aligned. Physical, as Markdown and HTML have it.
+   */
+  align?: TableAlignment;
 }
 
 export interface NEditorDocument {
@@ -120,12 +147,46 @@ export const DEFAULT_CALLOUT_ICON = '\u{1F4A1}';
  */
 export const MAX_DEPTH = 32;
 
+/**
+ * The largest number a numbered list can start from: nine digits, the most an
+ * ordered list marker may have in CommonMark. Past it `1234567890. x` is no
+ * list item to any reader, so it is read as text.
+ */
+export const MAX_LIST_START = 999_999_999;
+
+/** Whether `value` is a number a numbered list can start from. */
+export function isListStart(value: unknown): value is number {
+  return Number.isInteger(value) && (value as number) >= 0 && (value as number) <= MAX_LIST_START;
+}
+
+/** The longest code-block language a document keeps. */
+export const MAX_CODE_LANGUAGE_LENGTH = 32;
+
+const CODE_LANGUAGE = /^[A-Za-z0-9_+#.-]+$/;
+
+/**
+ * Whether `value` is a language a code block can name: 1 to
+ * {@link MAX_CODE_LANGUAGE_LENGTH} letters, digits and `_ + # . -`. That is
+ * every identifier the common highlighters use, and nothing that needs
+ * escaping in a fence's info string, a class name or an attribute.
+ */
+export function isCodeLanguage(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length <= MAX_CODE_LANGUAGE_LENGTH &&
+    CODE_LANGUAGE.test(value)
+  );
+}
+
 /** Every type the editor can render. Anything else is coerced to a paragraph. */
 const BLOCK_TYPES = new Set<BlockType>([
   'paragraph',
   'heading1',
   'heading2',
   'heading3',
+  'heading4',
+  'heading5',
+  'heading6',
   'bulleted_list',
   'numbered_list',
   'todo',
@@ -160,6 +221,16 @@ export function isLiteralType(type: BlockType): boolean {
 }
 
 /**
+ * A formula's TeX as literal text holds it: with no control character but the
+ * tab, as any text (`normalizeControlCharacters`). A formula keeps its TeX as
+ * written, and a control character it carried into a code block or an
+ * equation was taken out only by the next `normalizeDocument`.
+ */
+function literalTex(tex: string | undefined): string {
+  return normalizeControlCharacters(tex ?? '');
+}
+
+/**
  * Content as a block of `type` can hold it.
  *
  * Literal text has no formatting, so marks and links go; an inline formula
@@ -175,7 +246,9 @@ export function contentForType(type: BlockType, content: readonly TextRun[]): Ri
 
   if (type === 'code') {
     return normalizeRuns(
-      content.map((run) => (isMathRun(run) ? { text: `$${run.math}$` } : { text: run.text })),
+      content.map((run) =>
+        isMathRun(run) ? { text: `$${literalTex(run.math)}$` } : { text: run.text },
+      ),
     );
   }
 
@@ -195,7 +268,7 @@ export function contentForType(type: BlockType, content: readonly TextRun[]): Ri
     // One character each side, never a pattern over the text built so far.
     const before = text.length > 0 && !/\s/.test(text.at(-1) ?? '') ? ' ' : '';
     const after = next && !/\s/.test(next.text[0] ?? '') ? ' ' : '';
-    text += `${before}${run.math ?? ''}${after}`;
+    text += `${before}${literalTex(run.math)}${after}`;
   });
 
   return richFromPlainText(text);
@@ -547,6 +620,10 @@ export function cloneBlock(block: Block): Block {
     copy.rows = cloneTableRows(block.rows);
   }
 
+  if (block.align) {
+    copy.align = [...block.align];
+  }
+
   return copy;
 }
 
@@ -716,6 +793,16 @@ export function normalizeDocument(doc: Partial<NEditorDocument> | undefined): NE
         normalized.checked = block.checked === true;
       }
 
+      // 1 is what an item with none is drawn from, so it is not kept: two
+      // lists that look the same stay deeply equal.
+      if (normalized.type === 'numbered_list' && isListStart(block.start) && block.start !== 1) {
+        normalized.start = block.start;
+      }
+
+      if (normalized.type === 'code' && isCodeLanguage(block.language)) {
+        normalized.language = block.language;
+      }
+
       if (normalized.type === 'callout') {
         normalized.icon = normalizeCalloutIcon(block.icon) ?? DEFAULT_CALLOUT_ICON;
       }
@@ -735,6 +822,12 @@ export function normalizeDocument(doc: Partial<NEditorDocument> | undefined): NE
         normalized.rows = normalizeTableRows(block.rows).map((row) =>
           row.map((cell) => normalizeRuns(withLineBreaks(cell))),
         );
+
+        const align = normalizeTableAlign(block.align, tableSize(normalized.rows).columns);
+
+        if (align) {
+          normalized.align = align;
+        }
       }
 
       return normalized;
@@ -742,7 +835,9 @@ export function normalizeDocument(doc: Partial<NEditorDocument> | undefined): NE
 
   // Imported documents have never been through the indent invariant that every
   // internal edit maintains, so establish it here rather than trusting it.
-  return blocks.length > 0 ? { blocks: normalizeDepths(blocks) } : createEmptyDocument();
+  return blocks.length > 0
+    ? { blocks: withoutIdleStarts(normalizeDepths(blocks)) }
+    : createEmptyDocument();
 }
 
 export function findBlockIndex(blocks: readonly Block[], id: string): number {
@@ -800,6 +895,27 @@ function sameFields(a: Block, b: Block): boolean {
   );
 }
 
+/**
+ * Names the language of the code block `id`, or with `null` names none. Any
+ * other block, and a language that is already the block's, is left as it is.
+ * The caller checks `language` with {@link isCodeLanguage}.
+ */
+export function setCodeLanguage(
+  blocks: readonly Block[],
+  id: string,
+  language: string | null,
+): Block[] {
+  return blocks.map((block) => {
+    if (block.id !== id || block.type !== 'code' || (block.language ?? null) === language) {
+      return block;
+    }
+
+    const { language: _old, ...rest } = block;
+
+    return language === null ? rest : { ...rest, language };
+  });
+}
+
 export function updateBlock(
   blocks: readonly Block[],
   id: string,
@@ -816,6 +932,59 @@ export function updateBlock(
   });
 }
 
+/**
+ * Aligns column `column` of the table `id`, or with `null` clears its
+ * alignment; anything else that is not a {@link TableAlign} clears it too.
+ * Hands back the very block where nothing changes: no such table, no such
+ * column, or the alignment it already has. A table left aligning nothing
+ * holds no `align` at all.
+ */
+export function setTableAlign(
+  blocks: readonly Block[],
+  id: string,
+  column: number,
+  align: TableAlign | null,
+): Block[] {
+  return blocks.map((block) => {
+    if (block.id !== id || block.type !== 'table' || !block.rows) {
+      return block;
+    }
+
+    const { columns } = tableSize(block.rows);
+    const wanted = isTableAlign(align) ? align : null;
+
+    if (
+      !(Number.isInteger(column) && column >= 0 && column < columns) ||
+      (block.align?.[column] ?? null) === wanted
+    ) {
+      return block;
+    }
+
+    return withTableAlign(
+      block,
+      normalizeTableAlign(
+        Array.from({ length: columns }, (_, index) =>
+          index === column ? wanted : (block.align?.[index] ?? null),
+        ),
+        columns,
+      ),
+    );
+  });
+}
+
+/** `block` holding `align`, or no `align` field at all for `undefined`. */
+export function withTableAlign(block: Block, align: TableAlignment | undefined): Block {
+  const next = { ...block };
+
+  if (align) {
+    next.align = align;
+  } else {
+    delete next.align;
+  }
+
+  return next;
+}
+
 /** Converts a block to another type, clearing state that does not apply. */
 export function setBlockType(blocks: readonly Block[], id: string, type: BlockType): Block[] {
   return blocks.map((block) => {
@@ -829,6 +998,14 @@ export function setBlockType(blocks: readonly Block[], id: string, type: BlockTy
       next.checked = block.checked ?? false;
     } else {
       delete next.checked;
+    }
+
+    if (type !== 'numbered_list') {
+      delete next.start;
+    }
+
+    if (type !== 'code') {
+      delete next.language;
     }
 
     if (type === 'callout') {
@@ -864,6 +1041,7 @@ export function setBlockType(blocks: readonly Block[], id: string, type: BlockTy
       }
     } else {
       delete next.rows;
+      delete next.align;
     }
 
     // `content` is the whole payload of a text block, and none of a grid's or a
@@ -949,7 +1127,8 @@ export function typeAfterSplit(type: BlockType): BlockType {
 
 /**
  * Numbers consecutive `numbered_list` blocks at the same depth, the way an
- * ordered list restarts once another block type interrupts it.
+ * ordered list restarts once another block type interrupts it. A list counts
+ * from its first item's `start`, or 1.
  */
 export function computeListNumbers(blocks: readonly Block[]): Map<string, number> {
   const numbers = new Map<string, number>();
@@ -975,12 +1154,44 @@ export function computeListNumbers(blocks: readonly Block[]): Map<string, number
       }
     }
 
-    const next = (counters.get(block.depth) ?? 0) + 1;
+    const counted = counters.get(block.depth);
+    const next = counted !== undefined ? counted + 1 : isListStart(block.start) ? block.start : 1;
     counters.set(block.depth, next);
     numbers.set(block.id, next);
   }
 
   return numbers;
+}
+
+/**
+ * `blocks` without the `start` of an item that continues a list, where nothing
+ * draws it. Blocks that change are copies.
+ */
+function withoutIdleStarts(blocks: Block[]): Block[] {
+  const numbered = new Set<number>();
+
+  return blocks.map((block) => {
+    for (const depth of [...numbered]) {
+      if (block.type === 'numbered_list' ? depth > block.depth : depth >= block.depth) {
+        numbered.delete(depth);
+      }
+    }
+
+    if (block.type !== 'numbered_list') {
+      return block;
+    }
+
+    const continues = numbered.has(block.depth);
+    numbered.add(block.depth);
+
+    if (!continues || block.start === undefined) {
+      return block;
+    }
+
+    const { start: _idle, ...rest } = block;
+
+    return rest;
+  });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -2204,7 +2415,19 @@ function tableToMarkdown(block: Block, indent: string): string {
   const line = (cells: readonly RichText[]): string =>
     `${indent}| ${cells.map(cellToMarkdown).join(' | ')} |`;
 
-  const divider = `${indent}| ${Array.from({ length: columns }, () => '---').join(' | ')} |`;
+  // GFM's alignment colons: `:---` left, `:---:` centre, `---:` right.
+  const marker = (column: number): string => {
+    const align = block.align?.[column];
+
+    return align === 'left'
+      ? ':---'
+      : align === 'center'
+        ? ':---:'
+        : align === 'right'
+          ? '---:'
+          : '---';
+  };
+  const divider = `${indent}| ${Array.from({ length: columns }, (_, column) => marker(column)).join(' | ')} |`;
   const [header, ...body] = rows;
 
   return header ? [line(header), divider, ...body.map(line)].join('\n') : `${indent}`;
@@ -2377,6 +2600,58 @@ export function richToMarkdown(
     .join('');
 }
 
+/** The block types written as Markdown list items. */
+const LIST_ITEM_TYPES = new Set<BlockType>(['bulleted_list', 'numbered_list', 'todo']);
+
+/**
+ * Whether the list item at `index` is written on the line right after the
+ * block before it, as a tight list, rather than after a blank line.
+ *
+ * Only where every CommonMark reader still starts the item there. The block
+ * before must be a list item too: after a paragraph, quote or picture nested
+ * under an item, the same line would be read as more of that block's text. And
+ * the item must be one that may interrupt a paragraph: a bullet or a to-do, or
+ * a numbered item that goes on with a list or opens one at 1 -- `5. x` right
+ * under `- a` is more of `a`'s text to every other reader. An empty item
+ * cannot interrupt one either, so it keeps its blank line.
+ */
+function tightAfter(
+  blocks: readonly Block[],
+  index: number,
+  numbers: ReadonlyMap<string, number>,
+): boolean {
+  const block = blocks[index]!;
+  const before = blocks[index - 1]!;
+
+  if (!LIST_ITEM_TYPES.has(block.type) || !LIST_ITEM_TYPES.has(before.type)) {
+    return false;
+  }
+
+  if (block.type !== 'todo' && isRichEmpty(block.content)) {
+    return false;
+  }
+
+  if (block.type !== 'numbered_list') {
+    return true;
+  }
+
+  // The nearest block above at this item's depth or shallower: a numbered
+  // item at the same depth means this one goes on with its list.
+  for (let at = index - 1; at >= 0; at -= 1) {
+    const above = blocks[at]!;
+
+    if (above.depth <= block.depth) {
+      if (above.depth === block.depth && above.type === 'numbered_list') {
+        return true;
+      }
+
+      break;
+    }
+  }
+
+  return (numbers.get(block.id) ?? 1) === 1;
+}
+
 /** Serializes the document to Markdown. Useful for copy/paste and export. */
 export function toMarkdown(doc: NEditorDocument): string {
   const numbers = computeListNumbers(doc.blocks);
@@ -2386,140 +2661,153 @@ export function toMarkdown(doc: NEditorDocument): string {
   // every other reader ended the list and left the child outside it.
   const columns: number[] = [];
 
-  return doc.blocks
-    .map((block) => {
-      let column = 0;
+  const written = doc.blocks.map((block) => {
+    let column = 0;
 
-      for (let level = 0; level < block.depth; level += 1) {
-        column = columns[level] ?? column + 2;
+    for (let level = 0; level < block.depth; level += 1) {
+      column = columns[level] ?? column + 2;
+    }
+
+    columns.length = block.depth;
+    columns[block.depth] =
+      column + (block.type === 'numbered_list' ? String(numbers.get(block.id) ?? 1).length + 2 : 2);
+
+    const indent = ' '.repeat(column);
+    // A code block is literal: its text must not be re-escaped as Markdown.
+    // Nor is a display equation's TeX.
+    const text = isLiteralType(block.type)
+      ? // Its carriage returns are line breaks too. One left at the end
+        // joined the newline before the closing fence into a single CRLF.
+        blockText(block).replace(/\r\n?/g, '\n')
+      : protectEdgeWhitespace(escapeContinuations(richToMarkdown(block.content)));
+    // An empty block is a bare marker. The space after it is what makes the
+    // marker readable, not what makes it a marker, and trailing whitespace
+    // does not survive the trip back — ours trims it, and so does every other
+    // tool the text passes through.
+    const marked = (marker: string, body: string = text): string =>
+      body.length === 0 ? `${indent}${marker}` : `${indent}${marker} ${body}`;
+
+    switch (block.type) {
+      // To this reader only a paragraph can be mistaken for another block by
+      // its first characters. Every other reader also starts a block at a
+      // marker inside a list item or a quote (`- 1. x` is a nested list,
+      // `> # x` a heading), so their text is escaped the same way below.
+      case 'paragraph':
+        return `${indent}${escapeLeadingMarker(text)}`;
+      // An ATX heading is one line in every reader, so a break inside one is
+      // `<br>`, which they all render as one -- written as `\` + newline it
+      // ended the heading there, and a span across it left its delimiters on
+      // both sides. (Splitting each span at the break kept the delimiters
+      // whole but lost the break's own mark, and other readers still showed
+      // the backslash and a paragraph.)
+      case 'heading1':
+        return marked('#', escapeClosingSequence(oneLineBreaks(text)));
+      case 'heading2':
+        return marked('##', escapeClosingSequence(oneLineBreaks(text)));
+      case 'heading3':
+        return marked('###', escapeClosingSequence(oneLineBreaks(text)));
+      case 'heading4':
+        return marked('####', escapeClosingSequence(oneLineBreaks(text)));
+      case 'heading5':
+        return marked('#####', escapeClosingSequence(oneLineBreaks(text)));
+      case 'heading6':
+        return marked('######', escapeClosingSequence(oneLineBreaks(text)));
+      // A bullet is the one block whose text can still be misread, because a
+      // toggle is written as a bullet led by a triangle. Escaped here and
+      // nowhere else: `\▾` is not an escape any CommonMark reader honours,
+      // so escaping the triangle in ordinary prose would put a literal
+      // backslash into everyone else's rendering of "press ▾ to expand".
+      case 'bulleted_list':
+        // Anchored at the very start: a triangle behind whitespace or a line
+        // break needs nothing, because `protectEdgeWhitespace` has already
+        // written what precedes it as references, and `- &#32;▾ x` is not a
+        // toggle to the reader. (This used to skip leading whitespace and
+        // escaped breaks itself, from before the edge was protected.)
+        return marked('-', escapeLeadingMarker(text.replace(/^([\u25B8\u25BE])/, '\\$1')));
+      case 'numbered_list':
+        return marked(`${numbers.get(block.id) ?? 1}.`, escapeLeadingMarker(text));
+      case 'todo':
+        return marked(`- [${block.checked ? 'x' : ' '}]`);
+      // A quote whose text opens with a link labelled `!…` would read as a
+      // callout's `[!icon]`; the `!` is escaped inside the label.
+      case 'quote':
+        return marked('>', escapeLeadingMarker(text).replace(/^\[!/, '[\\!'));
+      // The icon is bracketed rather than merely leading, so a quote that
+      // starts with an emoji stays a quote and an icon that is not an emoji
+      // still names a callout. `[` is escaped in text, so the two can never
+      // collide.
+      case 'callout':
+        return marked(`> [!${escapeMarkdownLabel(block.icon ?? DEFAULT_CALLOUT_ICON)}]`);
+      // Markdown has no toggle; the marker degrades to a readable bullet.
+      case 'toggle':
+        return marked(`- ${block.collapsed ? '\u25B8' : '\u25BE'}`);
+      case 'code': {
+        const fence = fenceFor(text);
+
+        // The body is indented as far as the fence. Under a list item, a
+        // line at the margin ends the item in every other reader, which then
+        // saw an empty code block and the body as a paragraph outside the
+        // list. The reader strips up to the fence's indentation again.
+        const body = indent
+          ? text
+              .split('\n')
+              .map((line) => (line === '' ? line : `${indent}${line}`))
+              .join('\n')
+          : text;
+
+        // The language is the info string; `isCodeLanguage` holds no
+        // backtick, space or anything else a fence's info string reads.
+        return `${indent}${fence}${block.language ?? ''}\n${body}\n${indent}${fence}`;
       }
+      // A display equation is fenced by `$$` lines, which Pandoc, GitHub and
+      // KaTeX's auto-render all read, and indented under a list item for the
+      // reason a code block's body is. Its TeX goes between them as it
+      // stands; the reader takes the lines back verbatim, as it does a code
+      // fence's. A line of the TeX that is itself `$$` would close the fence
+      // early -- in TeX it would end display math there too.
+      case 'math': {
+        const body = indent
+          ? text
+              .split('\n')
+              .map((line) => (line === '' ? line : `${indent}${line}`))
+              .join('\n')
+          : text;
 
-      columns.length = block.depth;
-      columns[block.depth] =
-        column +
-        (block.type === 'numbered_list' ? String(numbers.get(block.id) ?? 1).length + 2 : 2);
-
-      const indent = ' '.repeat(column);
-      // A code block is literal: its text must not be re-escaped as Markdown.
-      // Nor is a display equation's TeX.
-      const text = isLiteralType(block.type)
-        ? // Its carriage returns are line breaks too. One left at the end
-          // joined the newline before the closing fence into a single CRLF.
-          blockText(block).replace(/\r\n?/g, '\n')
-        : protectEdgeWhitespace(escapeContinuations(richToMarkdown(block.content)));
-      // An empty block is a bare marker. The space after it is what makes the
-      // marker readable, not what makes it a marker, and trailing whitespace
-      // does not survive the trip back — ours trims it, and so does every other
-      // tool the text passes through.
-      const marked = (marker: string, body: string = text): string =>
-        body.length === 0 ? `${indent}${marker}` : `${indent}${marker} ${body}`;
-
-      switch (block.type) {
-        // To this reader only a paragraph can be mistaken for another block by
-        // its first characters. Every other reader also starts a block at a
-        // marker inside a list item or a quote (`- 1. x` is a nested list,
-        // `> # x` a heading), so their text is escaped the same way below.
-        case 'paragraph':
-          return `${indent}${escapeLeadingMarker(text)}`;
-        // An ATX heading is one line in every reader, so a break inside one is
-        // `<br>`, which they all render as one -- written as `\` + newline it
-        // ended the heading there, and a span across it left its delimiters on
-        // both sides. (Splitting each span at the break kept the delimiters
-        // whole but lost the break's own mark, and other readers still showed
-        // the backslash and a paragraph.)
-        case 'heading1':
-          return marked('#', escapeClosingSequence(oneLineBreaks(text)));
-        case 'heading2':
-          return marked('##', escapeClosingSequence(oneLineBreaks(text)));
-        case 'heading3':
-          return marked('###', escapeClosingSequence(oneLineBreaks(text)));
-        // A bullet is the one block whose text can still be misread, because a
-        // toggle is written as a bullet led by a triangle. Escaped here and
-        // nowhere else: `\▾` is not an escape any CommonMark reader honours,
-        // so escaping the triangle in ordinary prose would put a literal
-        // backslash into everyone else's rendering of "press ▾ to expand".
-        case 'bulleted_list':
-          // Anchored at the very start: a triangle behind whitespace or a line
-          // break needs nothing, because `protectEdgeWhitespace` has already
-          // written what precedes it as references, and `- &#32;▾ x` is not a
-          // toggle to the reader. (This used to skip leading whitespace and
-          // escaped breaks itself, from before the edge was protected.)
-          return marked('-', escapeLeadingMarker(text.replace(/^([\u25B8\u25BE])/, '\\$1')));
-        case 'numbered_list':
-          return marked(`${numbers.get(block.id) ?? 1}.`, escapeLeadingMarker(text));
-        case 'todo':
-          return marked(`- [${block.checked ? 'x' : ' '}]`);
-        // A quote whose text opens with a link labelled `!…` would read as a
-        // callout's `[!icon]`; the `!` is escaped inside the label.
-        case 'quote':
-          return marked('>', escapeLeadingMarker(text).replace(/^\[!/, '[\\!'));
-        // The icon is bracketed rather than merely leading, so a quote that
-        // starts with an emoji stays a quote and an icon that is not an emoji
-        // still names a callout. `[` is escaped in text, so the two can never
-        // collide.
-        case 'callout':
-          return marked(`> [!${escapeMarkdownLabel(block.icon ?? DEFAULT_CALLOUT_ICON)}]`);
-        // Markdown has no toggle; the marker degrades to a readable bullet.
-        case 'toggle':
-          return marked(`- ${block.collapsed ? '\u25B8' : '\u25BE'}`);
-        case 'code': {
-          const fence = fenceFor(text);
-
-          // The body is indented as far as the fence. Under a list item, a
-          // line at the margin ends the item in every other reader, which then
-          // saw an empty code block and the body as a paragraph outside the
-          // list. The reader strips up to the fence's indentation again.
-          const body = indent
-            ? text
-                .split('\n')
-                .map((line) => (line === '' ? line : `${indent}${line}`))
-                .join('\n')
-            : text;
-
-          return `${indent}${fence}\n${body}\n${indent}${fence}`;
-        }
-        // A display equation is fenced by `$$` lines, which Pandoc, GitHub and
-        // KaTeX's auto-render all read, and indented under a list item for the
-        // reason a code block's body is. Its TeX goes between them as it
-        // stands; the reader takes the lines back verbatim, as it does a code
-        // fence's. A line of the TeX that is itself `$$` would close the fence
-        // early -- in TeX it would end display math there too.
-        case 'math': {
-          const body = indent
-            ? text
-                .split('\n')
-                .map((line) => (line === '' ? line : `${indent}${line}`))
-                .join('\n')
-            : text;
-
-          return `${indent}$$\n${body}\n${indent}$$`;
-        }
-        // The caption follows after a hard break: every other reader shows the
-        // picture with the caption beneath it, and this one reads it back.
-        case 'image': {
-          const image = `${indent}![${escapeMarkdownLabel(block.alt ?? '')}](${destinationToMarkdown(
-            block.src ?? '',
-          )})`;
-
-          // The caption's first line follows a break too, so its marker is
-          // escaped -- and a `=` or a `:-`, as on any continuation line: `===`
-          // under the image line made the image a heading in every other
-          // reader, and `:---` made it a table header in GFM ones.
-          return text.length === 0
-            ? image
-            : `${image}\\\n${escapeLeadingMarker(text)
-                .replace(/^=/, '\\=')
-                .replace(/^:(?=-)/, ':\\')}`;
-        }
-        case 'table':
-          return tableToMarkdown(block, indent);
-        case 'divider':
-          return `${indent}---`;
-        default:
-          return `${indent}${text}`;
+        return `${indent}$$\n${body}\n${indent}$$`;
       }
-    })
-    .join('\n\n');
+      // The caption follows after a hard break: every other reader shows the
+      // picture with the caption beneath it, and this one reads it back.
+      case 'image': {
+        const image = `${indent}![${escapeMarkdownLabel(block.alt ?? '')}](${destinationToMarkdown(
+          block.src ?? '',
+        )})`;
+
+        // The caption's first line follows a break too, so its marker is
+        // escaped -- and a `=` or a `:-`, as on any continuation line: `===`
+        // under the image line made the image a heading in every other
+        // reader, and `:---` made it a table header in GFM ones.
+        return text.length === 0
+          ? image
+          : `${image}\\\n${escapeLeadingMarker(text)
+              .replace(/^=/, '\\=')
+              .replace(/^:(?=-)/, ':\\')}`;
+      }
+      case 'table':
+        return tableToMarkdown(block, indent);
+      case 'divider':
+        return `${indent}---`;
+      default:
+        return `${indent}${text}`;
+    }
+  });
+
+  return written.reduce(
+    (markdown, line, index) =>
+      index === 0
+        ? line
+        : `${markdown}${tightAfter(doc.blocks, index, numbers) ? '\n' : '\n\n'}${line}`,
+    '',
+  );
 }
 
 export { isRichEmpty };

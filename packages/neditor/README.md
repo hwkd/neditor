@@ -81,6 +81,7 @@ failures for this package:
 - `./model` does not resolve under `node10`, which is the floor above stated
   as a matrix cell. The main entry only resolves there because its `main` and
   `types` fields happen to predate the map.
+- `./unstyled` does not resolve under `node10` either, for the same reason.
 - `./styles.css` does not resolve as types under any setting, because it is a
   stylesheet: import it through a bundler that understands CSS, or read the
   file.
@@ -108,8 +109,8 @@ const markdown = toMarkdown(doc);
 ```
 
 `@neditor/core/model` is the document without the editor: the block model, rich
-text, tables, history types, the Markdown reader and writer, the input rules and
-the URL sanitisers. Use it from a worker, an edge function, a server rendering
+text, tables, history types, the Markdown reader and writer, the input rules,
+the URL sanitisers and `validateDocument`. Use it from a worker, an edge function, a server rendering
 stored documents, or a build step; use the main entry wherever there is a DOM
 to mount into.
 
@@ -144,6 +145,28 @@ const editor = createEditor({
 That is the whole setup. Styles are injected on mount, so there is no stylesheet
 to import and no CSS loader to configure.
 
+### Loading the stylesheet yourself
+
+```js
+import '@neditor/core/styles.css';
+import { createEditor } from '@neditor/core/unstyled';
+
+const editor = createEditor({ element: '#editor' });
+```
+
+`@neditor/core/unstyled` exports everything the main entry does except
+`NEDITOR_STYLES` and `injectStyles`, and its editor never injects. Use it when
+the page loads `@neditor/core/styles.css` (or a stylesheet of its own), for
+instance under a `style-src` policy that refuses injected `<style>` elements.
+`injectStyles: false` on the main entry stops the injection but not the
+download: the editor still holds the stylesheet string, about 4.5 KB gzipped,
+which only this entry leaves out of the bundle. `injectStyles: true` throws
+here, before anything is mounted, rather than draw an editor with no styles.
+
+The two entries have the same editor methods and the same `NEditor` type, so
+code written against one takes an editor made by the other. `instanceof` is per
+entry: an editor is an instance of the `NEditor` of the entry that made it.
+
 Mount into an empty element. The editor does not clear it: anything already
 inside stays there, drawn between the blocks, and is what `destroy()` leaves
 behind.
@@ -164,7 +187,7 @@ Use a full, versioned path to `dist/index.mjs`:
 ```
 
 Not the bare `https://cdn.jsdelivr.net/npm/@neditor/core`. The ESM build is code
-split (`index.mjs` imports a sibling `./markdown-*.mjs`), and jsDelivr serves a
+split (`index.mjs` imports sibling chunks such as `./editor-*.mjs`), and jsDelivr serves a
 bare package URL with a 200 rather than a redirect, so the response URL stays at
 `/npm/@neditor/`, the relative specifier resolves against that, and the chunk
 404s. What works:
@@ -177,24 +200,26 @@ bare package URL with a 200 rather than a redirect, so the response URL stays at
 
 ## Options
 
-| Option            | Type                                       | Default              | Description                                                          |
-| ----------------- | ------------------------------------------ | -------------------- | -------------------------------------------------------------------- |
-| `element`         | `HTMLElement \| string`                    | —                    | Mount point, or a selector. Required.                                |
-| `doc`             | `NEditorDocument`                          | one empty paragraph  | Initial content.                                                     |
-| `editable`        | `boolean`                                  | `true`               | Set `false` for a read-only view.                                    |
-| `autofocus`       | `boolean`                                  | `false`              | Focus the first block that can hold a caret, on mount.               |
-| `injectStyles`    | `boolean`                                  | `true`               | Set `false` to supply your own CSS.                                  |
-| `theme`           | `'light' \| 'dark' \| 'auto'`              | `'auto'`             | `auto` follows `prefers-color-scheme`.                               |
-| `toolbar`         | `boolean`                                  | `true`               | Set `false` to suppress the selection toolbar.²                      |
-| `historyLimit`    | `number`                                   | `200`                | Undo steps retained; at least 1, so `0` keeps one.¹                  |
-| `dragHandles`     | `boolean`                                  | `true`               | Set `false` to suppress the hover gutter.²                           |
-| `onChange`        | `(doc) => void`                            | —                    | Shorthand for `editor.on('change', …)`.                              |
-| `onError`         | `(error) => void`                          | `console.error`      | Called when one of your listeners throws.                            |
-| `label`           | `string`                                   | `'Rich text editor'` | Accessible name. Ignored if the element already has one.³            |
-| `labels`          | `Partial<NEditorLabels>`                   | English              | Accessible names, placeholders, menu entries, announcements.         |
-| `portalContainer` | `HTMLElement \| ShadowRoot`                | the mount's root     | Where the floating UI goes. See [Floating panels](#floating-panels). |
-| `styleNonce`      | `string`                                   | —                    | `nonce` for the injected `<style>`, for a strict `style-src`.        |
-| `renderMath`      | `(tex, { displayMode }) => string \| Node` | —                    | Draws TeX. See [Math](#math). Without it, TeX is shown as source.    |
+| Option            | Type                                       | Default              | Description                                                                                      |
+| ----------------- | ------------------------------------------ | -------------------- | ------------------------------------------------------------------------------------------------ |
+| `element`         | `HTMLElement \| string`                    | —                    | Mount point, or a selector. Required.                                                            |
+| `doc`             | `NEditorDocument`                          | one empty paragraph  | Initial content.                                                                                 |
+| `editable`        | `boolean`                                  | `true`               | Set `false` for a read-only view.                                                                |
+| `autofocus`       | `boolean`                                  | `false`              | Focus the first block that can hold a caret, on mount.                                           |
+| `injectStyles`    | `boolean`                                  | `true`               | Set `false` to supply your own CSS. `@neditor/core/unstyled` never injects and throws on `true`. |
+| `theme`           | `'light' \| 'dark' \| 'auto'`              | `'auto'`             | `auto` follows `prefers-color-scheme`.                                                           |
+| `toolbar`         | `boolean`                                  | `true`               | Set `false` to suppress the selection toolbar.²                                                  |
+| `historyLimit`    | `number`                                   | `200`                | Undo steps retained; at least 1, so `0` keeps one.¹                                              |
+| `dragHandles`     | `boolean`                                  | `true`               | Set `false` to suppress the hover gutter.²                                                       |
+| `onChange`        | `(doc) => void`                            | —                    | Shorthand for `editor.on('change', …)`.                                                          |
+| `onError`         | `(error) => void`                          | `console.error`      | Called when one of your listeners throws.                                                        |
+| `label`           | `string`                                   | `'Rich text editor'` | Accessible name. Ignored if the element already has one.³                                        |
+| `labels`          | `Partial<NEditorLabels>`                   | English              | Accessible names, placeholders, menu entries, announcements.                                     |
+| `portalContainer` | `HTMLElement \| ShadowRoot`                | the mount's root     | Where the floating UI goes. See [Floating panels](#floating-panels).                             |
+| `styleNonce`      | `string`                                   | —                    | `nonce` for the injected `<style>`, for a strict `style-src`.                                    |
+| `renderMath`      | `(tex, { displayMode }) => string \| Node` | —                    | Draws TeX. See [Math](#math). Without it, TeX is shown as source.                                |
+| `onFiles`         | `(files, context) => boolean`              | —                    | Offered a paste's or a drop's files. See [Files](#files).                                        |
+| `onKeyDown`       | `(event, context) => boolean`              | —                    | Offered each key first. See [Your own keys](#your-own-keys).                                     |
 
 ¹ A fraction is truncated, `Infinity` keeps every step, and `NaN` or a
 non-number takes the default.
@@ -231,6 +256,7 @@ editor.toggleMark(mark): void           // 'bold' | 'italic' | 'underline' | …
 editor.setLink(href | null): boolean    // false if refused: unsafe URL, no range, code or an equation, read-only
 editor.openLinkEditor(): void
 editor.openMathEditor(): void           // edit or insert an inline formula (Mod+Shift+E)
+editor.setRenderMath(renderer | null): void // draw every formula again with it; see Math
 editor.getSelectionState(): SelectionState | null
 
 editor.undo(): boolean                  // false when there is nothing to undo, or read-only; takes focus
@@ -244,9 +270,12 @@ editor.selectBlocks(ids): void          // pass [] to return to text editing
 editor.clearBlockSelection(): void      // same thing: the caret comes back, to the first of them that holds one
 
 editor.setBlockType(id, type): void
+editor.insertBlocks(blocks, { at }?): boolean // as a paste of them; see Inserting blocks
 editor.toggleTodo(id): void
 editor.toggleCollapsed(id): void        // see Callouts and toggles
 editor.setCalloutIcon(id, icon): void
+editor.setCodeLanguage(id, language | null): boolean // see Code blocks; false if refused
+editor.setTableAlign(id, column, align): boolean  // see Tables
 editor.focus(id?, offset?): boolean      // false when nothing there took the caret
 editor.focusRange(id, start, end, cell?): boolean
 editor.setEditable(editable): void
@@ -820,7 +849,7 @@ URL are no longer protected.
 
 Typing these at the start of a paragraph converts the block:
 
-`# ` `## ` `### ` `- ` `* ` `+ ` `1. ` `1) ` `> ` `[] ` `[ ] ` `[x] ` ` ``` ` `$$` `---` `*** `
+`# ` `## ` `### ` `#### ` `##### ` `###### ` `- ` `* ` `+ ` `1. ` `1) ` `> ` `[] ` `[ ] ` `[x] ` ` ``` ` `$$` `---` `*** `
 
 `[x] ` (or `[X] `) makes a to-do that starts checked. `---` becomes a divider
 the moment the third dash is typed; `***` waits for the space after it, because
@@ -829,9 +858,10 @@ the moment the third dash is typed; `***` waits for the space after it, because
 - **A block rule fires only in a paragraph**, never in a heading, a list item,
   a quote or a table cell. So a to-do is typed `[] `, `[ ] ` or `[x] `, not
   `- [ ] `: the `- ` has already made a bullet.
-- `1. ` stands for any number: typing `1986. ` makes a numbered item too, and
-  it is drawn `1.`, unlike a paste, which keeps `1986. A great year` as a
-  paragraph.
+- `1. ` stands for any number: typing `1986. ` makes a numbered item too,
+  numbered on from the list it joins or from 1. Typing sets no start number;
+  a paste of `1986. A great year` keeps it (see
+  [Plain text is Markdown](#plain-text-is-markdown)).
 - A prefix typed in front of existing text converts the block and keeps the
   text. `---` makes the divider and moves the text into a paragraph after it;
   `$$` and ` ``` ` take it as the block's literal text.
@@ -860,6 +890,8 @@ retype the block.
 
 - It lists, in order: Text, Heading 1 to 3, Bulleted list, Numbered list, To-do
   list, Quote, Code, Equation, Callout, Toggle list, Image, Table, Divider.
+  Headings 4 to 6 are not in it: they are typed (`#### `), pasted or set with
+  `setBlockType`.
 - What follows the `/` filters the list, case-insensitively: an entry stays
   while its `label` contains the query or one of its `keywords` starts with it.
   A query that matches nothing closes the menu and leaves the text as typed; so
@@ -1417,31 +1449,34 @@ called by its slash-menu label, and the one default entry (`paragraph:
 'Paragraph'`, since the menu's "Text" is an instruction rather than a name) gives
 way to your own `label` for the paragraph command when you supply one.
 `changedTo` takes the slash-menu label, not `blockTypeNames`, so a paragraph is
-"Changed to Text".
+"Changed to Text". `slashCommands` has entries for `heading4` to `heading6`
+too, though the menu does not list them: their labels name those types in
+announcements, so a translation gives them one as well.
 
 The live-region announcements, and what stands in for one you leave out:
 
-| Label                                                        | Default                                                               | Left out by a host that translates the others  |
-| ------------------------------------------------------------ | --------------------------------------------------------------------- | ---------------------------------------------- |
-| `blockSelected` / `blocksSelected` / `noBlocksSelected`      | `1 block selected` / `{count} blocks selected` / `No blocks selected` | —                                              |
-| `blockSelectedNamed`                                         | `{type} selected, {text}`                                             | your `blockSelected`                           |
-| `emptyBlockSelectedNamed` — nothing in it                    | `{type} selected, empty`                                              | your `blockSelected`                           |
-| `textlessBlockSelectedNamed` — a divider, a picture, no text | `{type} selected`                                                     | your `blockSelected`                           |
-| `blockDeleted` / `blocksDeleted`                             | `Block deleted` / `{count} blocks deleted`                            | —                                              |
-| `blockCut` / `blocksCut`                                     | `Block cut` / `{count} blocks cut`                                    | `blockDeleted` / `blocksDeleted`, yours or not |
-| `blocksMovedUp` / `blocksMovedDown`                          | `Moved up` / `Moved down`                                             | nothing is announced                           |
-| `blocksIndented` / `blocksOutdented`                         | `Indented` / `Outdented`                                              | nothing is announced                           |
-| `blockDuplicated` / `blocksDuplicated`                       | `Block duplicated` / `{count} blocks duplicated`                      | the copies' selection alone                    |
+| Label                                                                                         | Default                                                                                               | Left out by a host that translates the others  |
+| --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| `blockSelected` / `blocksSelected` / `noBlocksSelected`                                       | `1 block selected` / `{count} blocks selected` / `No blocks selected`                                 | —                                              |
+| `blockSelectedNamed`                                                                          | `{type} selected, {text}`                                                                             | your `blockSelected`                           |
+| `emptyBlockSelectedNamed` — nothing in it                                                     | `{type} selected, empty`                                                                              | your `blockSelected`                           |
+| `textlessBlockSelectedNamed` — a divider, a picture, no text                                  | `{type} selected`                                                                                     | your `blockSelected`                           |
+| `blockDeleted` / `blocksDeleted`                                                              | `Block deleted` / `{count} blocks deleted`                                                            | —                                              |
+| `blockCut` / `blocksCut`                                                                      | `Block cut` / `{count} blocks cut`                                                                    | `blockDeleted` / `blocksDeleted`, yours or not |
+| `blocksMovedUp` / `blocksMovedDown`                                                           | `Moved up` / `Moved down`                                                                             | nothing is announced                           |
+| `blocksIndented` / `blocksOutdented`                                                          | `Indented` / `Outdented`                                                                              | nothing is announced                           |
+| `blockDuplicated` / `blocksDuplicated`                                                        | `Block duplicated` / `{count} blocks duplicated`                                                      | the copies' selection alone                    |
+| `columnAlignedLeft` / `columnAlignedCenter` / `columnAlignedRight` / `columnAlignmentCleared` | `Column aligned left` / `Column aligned centre` / `Column aligned right` / `Column alignment cleared` | nothing is announced                           |
 
 An image is named by its alt text (`Image selected, A blue gradient`), and its
 caption when it has none. The three named forms stand in only for a host that
 supplied `blockSelected` itself (its `{count}` written as `1`); a host that
 translated other announcements and not that one keeps their English defaults.
-For the last four rows, "translates the others" means supplies any
+For the last five rows, "translates the others" means supplies any
 live-region announcement older than these — `blockSelected`, `blocksDeleted`,
 `undone`, `toggleCollapsed`, a table's `rowInsertedAbove`, `leftEditor` and the
 rest of the live region's sentences, but not the ones introduced with these
-(the last four rows, `textlessBlockSelectedNamed` and `blockTypeNames`) — so a
+(the last five rows, `textlessBlockSelectedNamed` and `blockTypeNames`) — so a
 host that translated the live region before the newer sentences existed never
 has an English one read into it. Labels that are not announced do not count:
 a host that names the editor, rewords a placeholder or sets `bold` or `imageUrl`
@@ -1457,7 +1492,7 @@ English.
 
 The table toolbar's `⤫ row` and `⤫ column` **are** in `labels`, as
 `deleteRowGlyph` and `deleteColumnGlyph`, and so is the word printed in the
-corner of a code block, as `codeBlockLabel`.
+corner of a code block that names no language, as `codeBlockLabel`.
 
 Two other things are still missing, and you should decide whether they matter
 for your audience: list blocks are not wrapped in a real `<ul>`/`<ol>`, so the
@@ -1644,9 +1679,47 @@ and Safari and bold in Firefox. For that character the editor cancels the
 browser's `beforeinput` and no `input` event follows; `change` fires as for any
 other edit. A composition is never taken over.
 
+### Your own keys
+
+The `onKeyDown` option is offered every key pressed in the editor before the
+editor acts on it, inside the editor's own `keydown` listener, so a binding of
+yours never depends on which listener was added first:
+
+```js
+const editor = createEditor({
+  element: '#editor',
+  onKeyDown(event, { blockType }) {
+    // ⌘/Ctrl+Enter saves, except in a to-do, where it toggles the check.
+    if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || event.isComposing)
+      return false;
+    if (blockType === 'todo') return false;
+    event.preventDefault();
+    save();
+    return true;
+  },
+});
+```
+
+- **Return `true`** to take the key: the editor does nothing with it, the
+  slash menu included. Cancelling it is yours: a key you take and do not
+  `preventDefault` still gets the browser's own action. Anything else, and the
+  editor handles the key as usual. A hook that throws is reported to `onError`
+  and counts as `false`.
+- **`context`** is `{ blockId, blockType, cell? }`: the block holding the caret
+  or range, or the block whose control (a to-do's checkbox, a toggle's chevron)
+  holds focus, and in a table the cell. Over a block selection both are `null`;
+  `getSelectedBlocks()` names the blocks.
+- **Every key is offered**, keys an IME is composing with (`event.isComposing`)
+  and keys in a read-only view included. Not offered: keys in the editor's own
+  panels (the link editor, the equation popover and the like), and the few the
+  editor takes in the document's capture phase before any element hears them:
+  `Escape` during a pointer gesture, the `Tab` out after `Escape` twice, and a
+  `Backspace` that would go back in history.
+
 ## Block types
 
-`paragraph`, `heading1`, `heading2`, `heading3`, `bulleted_list`,
+`paragraph`, `heading1`, `heading2`, `heading3`, `heading4`, `heading5`,
+`heading6`, `bulleted_list`,
 `numbered_list`, `todo`, `quote`, `code`, `math`, `callout`, `toggle`, `image`,
 `table`, `divider`
 
@@ -1655,8 +1728,8 @@ above, a divider or an image included. Toggles and callouts are the two that
 own their children (below).
 
 **Converting a block** (`setBlockType`, the command menu) keeps its text where
-the new type can hold it, and nothing else of the old type: `checked`, `icon`,
-`collapsed`, `src`, `alt` and `rows` are dropped unless the new type holds
+the new type can hold it, and nothing else of the old type: `checked`, `start`,
+`language`, `icon`, `collapsed`, `src`, `alt`, `rows` and `align` are dropped unless the new type holds
 them, and are not remembered (a to-do made a paragraph and a to-do again is
 unchecked).
 
@@ -1671,6 +1744,33 @@ unchecked).
 - From a table, the cells that hold text are joined by a space within a row and
   a line break between rows.
 - A collapsed toggle converted to anything else shows its children.
+
+### Code blocks
+
+A code block's text is literal: no marks, links or formulas, and no
+spellcheck. It can name the language that text is written in, as `language`:
+1 to `MAX_CODE_LANGUAGE_LENGTH` (32) letters, digits and `_ + # . -`, which
+`isCodeLanguage` tests (`ts`, `c++`, `objective-c`). The block's corner shows
+the language, or `labels.codeBlockLabel` where it names none. The editor
+highlights nothing; a host that wants colour reads `language` from the
+document, or `data-code-language` from the block's element.
+
+```js
+editor.setCodeLanguage(id, 'ts'); // true
+editor.setCodeLanguage(id, null); // names none again; '' does the same
+```
+
+`setCodeLanguage` returns `false` and changes nothing for a block that is not
+a code block, a name `isCodeLanguage` refuses, or a read-only view. Setting the
+language a block already names records no undo step and fires no `change`.
+
+In Markdown the language is the fence's info string, ` ```ts `, both ways;
+only its first word is read, and one that is no such name (`{.ts}`) names
+none. In HTML it is a `language-ts` class on the `<code>`; the reader also
+takes `lang-ts`, a `data-language` attribute, and GitHub's
+`highlight-source-ts` on the element around the `<pre>`. Typed, ` ``` `
+converts at once (see [Block Markdown](#block-markdown)), so a
+language is named by pasting a fence or through `setCodeLanguage`.
 
 ### Callouts and toggles
 
@@ -1747,14 +1847,14 @@ the clipboard all keep treating a table as a single unit.
 Row 0 is always the header. Every operation keeps the grid rectangular and
 non-empty, so deleting the last row or column empties it rather than leaving a
 table with nothing in it. A table holds at most 1,000 rows and 64 columns
-(`MAX_TABLE_ROWS` and `MAX_TABLE_COLUMNS`, exported from both entries):
+(`MAX_TABLE_ROWS` and `MAX_TABLE_COLUMNS`, exported from every entry):
 `tableInsertRow` and `tableInsertColumn` return an equal grid at the cap, and
 `createTableRows` clamps its counts to it. `createTableRows()` is 3 by 3.
 Deleting row 0 makes the next row the header.
 
 With the caret in a cell, a toolbar offers insert and delete for the current row
 and column: insert row above, insert row below, delete row, insert column left,
-insert column right, delete column. An insert refused at the table's size limit
+insert column right, delete column, and the alignment buttons (below). An insert refused at the table's size limit
 changes nothing. `Tab` and `Shift`+`Tab` walk the cells in reading order, and `Tab`
 past the last cell appends a row — while the last row has something in it; past
 an empty last row, `Tab` moves focus on. `Enter` breaks the line inside a cell;
@@ -1763,13 +1863,30 @@ its edges, and `←`/`→` at a cell's edge go on to the next or previous cell. 
 `Shift` or `⌘`/`Ctrl`+`Shift` held, the arrows act on the table as a block:
 extending into block selection, or moving it.
 
+**Alignment.** A table can align each column's text: `align` holds one entry
+per column, `'left'`, `'center'`, `'right'` or `null` for the default, and is
+absent while no column is aligned. It is physical, as Markdown and HTML have
+it: `'left'` is left in a right-to-left table too. Three more buttons on the
+toolbar align the caret's column left, centre or right; the one already
+pressed clears it. `editor.setTableAlign(id, column, align)` does the same from
+your own code (`column` from 0, `null` to clear), as one undo step; it returns
+`false`, changing nothing, for a block that is no table, a column it does not
+have, any other value, or a read-only editor. An inserted column is not
+aligned, a deleted one takes its alignment with it, and a row command leaves
+it alone. Markdown writes it as GFM's delimiter colons (`:---`, `:---:`,
+`---:`), and HTML as each cell's `text-align`.
+
 The grid operations are exported and pure, if you would rather drive them
 yourself: `createTableRows`, `tableInsertRow`, `tableDeleteRow`,
 `tableInsertColumn`, `tableDeleteColumn`, `tableSetCell`, `tableSize`,
 `tableStep`. `tableDeleteRow` and `tableDeleteColumn` with an index that names
 no row or column return an equal grid, as does `tableSetCell` at a cell that
 does not exist; `tableInsertRow` and `tableInsertColumn` clamp their index.
-"An equal grid" is always a new array, never the same reference.
+"An equal grid" is always a new array, never the same reference. The grid
+operations leave `align` alone: after a column insert or delete of your own,
+`tableAlignAfter(align, columns, 'insert' | 'delete', at)` gives the alignment
+that goes with it (`columns` is the width before), and `isTableAlign` tests one
+entry.
 
 ## Math
 
@@ -1813,6 +1930,33 @@ is marked invalid. With `throwOnError: false` KaTeX draws the error itself, in
 red, and nothing tells a screen reader. Invalid TeX is not refused: applying it
 writes the formula, shown as its source, and the message is announced once as
 the popover closes.
+
+**A typesetter that arrives later.** KaTeX is about as large as the editor, so
+you may fetch it on first use. `renderMath` is called synchronously, so create
+the editor without one (formulas show as TeX) and hand it over when it
+arrives:
+
+```js
+const editor = createEditor({ element: '#editor' });
+
+editor.element.addEventListener(
+  'focusin',
+  async () => {
+    const { default: katex } = await import('katex');
+    editor.setRenderMath((tex, { displayMode }) =>
+      katex.renderToString(tex, { displayMode, throwOnError: true }),
+    );
+  },
+  { once: true },
+);
+```
+
+`setRenderMath(renderer)` draws every formula on screen again with it -- inline
+formulas, display equations and an open equation popover's preview -- and
+everything drawn from then on. Each equation whose TeX it refuses is flagged as
+above, which a placeholder drawn while it was loading could not do. Only the
+pictures change: the document, the caret, undo history and `change` are
+untouched. `null` goes back to showing TeX.
 
 In a shadow root the page's stylesheets do not apply, so KaTeX's CSS has to be
 added to the shadow root as well (a `<link>` or an adopted stylesheet there);
@@ -1996,9 +2140,19 @@ A block nests at most 32 levels deep. `normalizeDocument` and `normalizeDepths`
 flatten a deeper chain onto level 32, and an indent that would take a block, or
 a block it carries, past it does not happen.
 
-A numbered list counts from 1 and goes on until a block of another type at its
-depth or shallower; blocks nested under an item do not interrupt it. No start
-number is stored.
+A numbered list goes on until a block of another type at its depth or
+shallower; blocks nested under an item do not interrupt it. It counts from 1,
+or from the `start` of the item that begins it: a whole number from 0 to
+`MAX_LIST_START` (999,999,999, the nine digits CommonMark allows). An item
+that continues a list ignores its own `start`, and `normalizeDocument` drops
+it there, along with a `start` of 1. The number goes with its item: moved,
+the item takes it along, and with the first item deleted the list counts from
+1 again. Enter at the start of the first item gives the number to the line it
+opens above.
+
+```json
+{ "id": "…", "type": "numbered_list", "content": [{ "text": "five" }], "depth": 0, "start": 5 }
+```
 
 `normalizeDocument()` fills in missing fields, drops unknown marks, and migrates
 the pre-rich-text `text: string` shape, so content from a database or an older
@@ -2009,21 +2163,75 @@ a table's `content` (its text is in `rows`); reads a cell stored as a string as
 its text; and reads a callout's `icon` by the rule in
 [Callouts and toggles](#callouts-and-toggles).
 
-| Stored                                            | Read as                                                                 |
-| ------------------------------------------------- | ----------------------------------------------------------------------- |
-| `blocks` that is no array, or has no usable entry | one empty paragraph                                                     |
-| an unknown `type`                                 | `paragraph`, content kept                                               |
-| a missing, empty or repeated `id`                 | a fresh id (the first holder keeps a repeated one)                      |
-| a `depth` that is not a whole number from 0       | 0 for a non-number or a negative, a fraction truncated; then re-clamped |
-| `checked`, `collapsed`                            | true only for the boolean `true`                                        |
-| a refused image `src`                             | `''`: the block stays, an empty image                                   |
-| a table with no usable `rows`                     | an empty 3 by 3; ragged rows are padded to the widest                   |
-| a link the read rule refuses (`example.com`)      | no link; `//a.b` becomes `https://a.b/`                                 |
-| marks, links and formulas in `code` or `math`     | plain text, a formula as its TeX                                        |
-| a field the block's type does not hold            | dropped                                                                 |
+| Stored                                                                                       | Read as                                                                 |
+| -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `blocks` that is no array, or has no usable entry                                            | one empty paragraph                                                     |
+| an unknown `type`                                                                            | `paragraph`, content kept                                               |
+| a missing, empty or repeated `id`                                                            | a fresh id (the first holder keeps a repeated one)                      |
+| a `depth` that is not a whole number from 0                                                  | 0 for a non-number or a negative, a fraction truncated; then re-clamped |
+| `checked`, `collapsed`                                                                       | true only for the boolean `true`                                        |
+| a `start` that is not a whole number from 0 to `MAX_LIST_START`, or that no list begins with | dropped                                                                 |
+| a code block's `language` that `isCodeLanguage` refuses                                      | dropped                                                                 |
+| a refused image `src`                                                                        | `''`: the block stays, an empty image                                   |
+| a table with no usable `rows`                                                                | an empty 3 by 3; ragged rows are padded to the widest                   |
+| a table's `align`                                                                            | cut or padded to the width, other values `null`; dropped if none is set |
+| a link the read rule refuses (`example.com`)                                                 | no link; `//a.b` becomes `https://a.b/`                                 |
+| marks, links and formulas in `code` or `math`                                                | plain text, a formula as its TeX                                        |
+| a field the block's type does not hold                                                       | dropped                                                                 |
 
 The last row means a field of your own on a block does not survive
 `setDocument`: keep such data beside the document, keyed by block id.
+
+### Validating a stored document
+
+`normalizeDocument` repairs whatever it is given, which suits loading. A
+server deciding what to store wants to refuse instead, and say why.
+`validateDocument(value)` (in every entry, so it runs in a worker) does
+that, and is never stricter than the editor: every document
+`normalizeDocument` returns passes, and so does every document the editor
+makes. A validator of your own that is stricter than the editor refuses the
+whole document, so a note the reader can open and edit can never be saved
+again.
+
+```ts
+import { validateDocument } from '@neditor/core/model';
+
+const result = validateDocument(JSON.parse(body));
+
+if (!result.ok) {
+  // { code: 'url', path: ['blocks', 3, 'content', 0, 'link'], message: '…' }
+  return reject(result.error);
+}
+
+store(result.doc); // normalized: canonical, and a copy
+```
+
+It returns the first problem it finds, as a `code`, a `path` of keys from
+the document and a `message` in English. It refuses:
+
+| `code`          | what                                                                                                      |
+| --------------- | --------------------------------------------------------------------------------------------------------- |
+| `type`          | a value of the wrong kind, or a missing `content`; a table cell that is a string                          |
+| `unknown_field` | a field the model does not have (`text` from before rich text too), or one the block's type does not hold |
+| `block_type`    | a missing `type`, or one this version does not have                                                       |
+| `mark`          | a mark not in `MARKS`                                                                                     |
+| `id`            | a missing or empty `id`, or one an earlier block has                                                      |
+| `depth`         | a missing `depth`, or one that is not a whole number from 0 to `MAX_DEPTH` (32)                           |
+| `start`         | a `start` that is not a whole number from 0 to `MAX_LIST_START`                                           |
+| `language`      | a code block's `language` that `isCodeLanguage` refuses                                                   |
+| `align`         | a table's `align` that is not a list of `'left'`, `'center'`, `'right'` and `null`                        |
+| `url`           | a link or an image source the editor would drop (`javascript:`, a bare host)                              |
+| `table_size`    | more than `MAX_TABLE_ROWS` (1,000) rows, or more than `MAX_TABLE_COLUMNS` (64) cells in a row             |
+
+Everything else `normalizeDocument` would tidy is accepted, and comes back
+tidied in `doc`: sorted marks, merged runs, `\r` and control characters,
+depths more than one level below the block above, a ragged table, an `align`
+longer or shorter than the table is wide, a callout
+icon longer than one character, a `start` no list begins with, text on a
+divider. It sets no limit on size: how much text, how many blocks or how
+large an image a host stores is the host's to bound. The readers' blocks are
+not a document until `normalizeDocument` has clamped their depths, so
+validate what it returns, or what the editor's `getDocument` returns.
 
 The rich-text operations are exported if you want to build content
 programmatically: `richFromPlainText`, `richSlice`, `richSplit`, `richConcat`,
@@ -2388,8 +2596,8 @@ the drag outside the `<details>` takes only the selection.
 
 When the clipboard carries no HTML, the plain text is parsed as **Markdown** —
 `# `, `- `, `1. `, `> `, `- [x] `, `---`, fenced code and `$$` equations, plus the
-inline rules. `####` to `######` are read as a third-level heading, as `<h4>` to
-`<h6>` are from HTML, though typing converts only `# `, `## ` and `### `. An ATX
+inline rules. `####` to `######` are headings of the fourth to sixth level, as
+`<h4>` to `<h6>` are from HTML. An ATX
 closing sequence is dropped (`## Title ##` is the heading "Title"), while
 `Title#` and `Title \#` keep their hashes; seven `#`, or `#a` with no space, is
 a paragraph.
@@ -2404,10 +2612,15 @@ destination the link rule refuses, such as a bare `b`, it stays text). Indented 
 reference links and footnotes are read as text. Indentation is nesting: a line
 indented under another becomes its child, so a pasted line's leading spaces
 become its depth: two columns make a level (a tab counts as two), for every
-kind of block. A numbered list whose first item is not written `1.` or `1)` --
-`5. five`, `<ol start="5">`, a lone `1986. A great year` -- is read as
-paragraphs that keep their numbers as text, because the model numbers a list
-from 1.
+kind of block. A numbered list starts from the number its first item is
+written with -- `5. five`, `<ol start="5">`, a lone `1986. A great year` --
+and the items after it count on from there, as CommonMark reads them. Under a
+line of prose only `1.` starts a list, so `in\n1986. A great year` stays
+text. A number the model cannot start from (ten digits, a negative `start`)
+or an `<ol>` straight after another, which the model draws as one list, is
+read as paragraphs that keep their numbers as text. A numbered item pasted
+into the middle of text keeps a number of its own (`5. `) in front of its
+text.
 One line becomes one block, so soft-wrapped prose arrives as several paragraphs.
 A line ending in a single backslash continues into the next as a line break;
 trailing double spaces do not.
@@ -2416,9 +2629,10 @@ trailing double spaces do not.
   `[ ] ` / `[x] `; the typed shortcut `[] ` is a paragraph when pasted.
 - Three or more `-`, `*` or `_` alone on a line are a divider; the spaced forms
   (`- - -`) are not read as one.
-- A fence's info string (` ```js `) is not kept. A fence closes on a line of
-  the same character at least as long as its opener; one that never closes
-  takes the rest of the paste, and so does a `$$` line.
+- A fence's info string is kept as the block's `language` when its first word
+  passes `isCodeLanguage` (see [Code blocks](#code-blocks)). A fence closes on a
+  line of the same character at least as long as its opener; one that never
+  closes takes the rest of the paste, and so does a `$$` line.
 - A relative image path (`logo.png`, `./a.png`) names no host, so the image
   stays the text it was written; `/a.png` and absolute URLs are read.
 
@@ -2495,6 +2709,83 @@ Where the paste lands depends on its shape:
 
 Either way it is a single undo step.
 
+### Inserting blocks
+
+`editor.insertBlocks(blocks, { at })` puts blocks of your own into the
+document as a paste of them would, as one undo step. They go through
+`normalizeDocument` first, so an unsafe link or image source is dropped as it
+would be from a stored document, and each block gets a fresh id.
+
+`at` is an `InsertPoint`, `{ blockId, offset?, cell? }`:
+
+- **With `offset`**, the blocks go into the block's text there (a table's
+  through `cell`, as `getSelectionState()` names it), landing exactly as a
+  paste there lands ([above](#where-a-paste-lands)): a lone paragraph joins
+  the text, an image splits the paragraph, a code block or a table cell takes
+  their text. An offset past the text is its end.
+- **Without one**, and in a divider or a table with no `cell`, they go after
+  the block and everything nested under it, at its depth.
+- **Without `at`**, they go where a paste would: at the caret, or at the end of
+  a selected range; after a block selection; with neither, at the end of the
+  document, in place of an empty last paragraph.
+
+Nothing is deleted to make room, a selected range included. Afterwards the
+caret is where a paste leaves it, and a block selection becomes the inserted
+blocks; inserted blocks with no text to put a caret in (an image after a
+block) are selected. `insertBlocks` answers `false`, changing nothing, in a
+read-only or destroyed editor, for an empty list, and where `at` names a block
+or cell the document does not have, or a block hidden in a collapsed toggle,
+with an offset or without.
+
+### Files
+
+Only `text/html` and `text/plain` are read from a paste or a drop. The
+`onFiles` option is offered the files first, with the place the paste or drop
+would have put its content:
+
+```js
+const editor = createEditor({
+  element: '#editor',
+  onFiles(files, { at }) {
+    const image = files.find((file) => file.type.startsWith('image/'));
+
+    if (!image) return false; // the editor reads the paste as usual
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      editor.insertBlocks(
+        [{ id: '', type: 'image', depth: 0, content: [], src: reader.result, alt: '' }],
+        {
+          at: at ?? undefined,
+        },
+      );
+    };
+    reader.readAsDataURL(image);
+
+    return true; // taken: the editor inserts nothing of this paste
+  },
+});
+```
+
+- **Return `true`** to take them: the editor inserts nothing of that paste or
+  drop. Anything else, and it carries on as if there were no hook, reading the
+  HTML and plain text beside the files. A hook that throws is reported to
+  `onError` and counts as `false`.
+- **`context`** is `{ source: 'paste' | 'drop', at, data }`. `at` is read when
+  the event happens, so an insert after an asynchronous read or upload still
+  goes there; for a paste over a range it is the range's end. A drop in the
+  margin, beside or below the blocks, gives the place a press there puts the
+  caret: the nearest text, or below the last block, that block where it is an
+  empty text block, else the end of the document. `at` is `null` for a paste
+  with neither a caret nor a block selection in the editor, which the example
+  passes on as no `at`. `data` is the event's `DataTransfer`: an
+  image copied from a web page often arrives as a file _and_ as HTML naming the
+  original, and you may prefer the HTML.
+- With a hook set, a drag carrying files is accepted anywhere over the editor,
+  so a file let go of in the margin reaches the hook rather than the browser,
+  which would open it in place of the page. In a read-only editor the hook is
+  never called.
+
 ### Copying
 
 Copying selected blocks writes Markdown to `text/plain` and HTML to `text/html`,
@@ -2548,6 +2839,13 @@ readable that still parses back:
 | To-do                    | `- [ ] text` / `- [x] text`                      | `☐ ` / `☑ ` and the text, state in `data-neditor-checked` |
 | Depth outside a list     | indentation                                      | `data-neditor-depth` (a margin is drawn too)              |
 
+List items that follow one another are written on consecutive lines (a tight
+list); every other block is separated by a blank line. A blank line also stays
+before a list item wherever another Markdown reader would otherwise run it into
+the block above: after a paragraph, quote or picture nested under an item,
+before an empty item, and before a numbered list that opens at a number other
+than 1, which CommonMark lets interrupt nothing. Both forms read back the same.
+
 Elsewhere a callout still reads as a quote and a toggle as a list item; a
 `<details>` pasted from anywhere else becomes a toggle, open when it says
 `open`, with its body nested one level under it. The callout's icon is bracketed rather than merely leading so
@@ -2569,8 +2867,9 @@ Markdown or HTML, becomes consecutive table blocks of at most 1,000 rows each,
 at the same depth: no row is lost, no header row is made up for the later
 ones, and a cell spanning rows across the cut still holds its column in the next
 table; columns past 64 are dropped. The delimiter row is read as GFM defines it, so `| - | - |`
-works as well as `| --- | --- |`, with or without alignment colons; alignment
-is not kept. `\|` is a literal pipe and `<br>` a line break inside a cell. In
+works as well as `| --- | --- |`, with or without alignment colons, which are
+kept as the column's `align`. In HTML a column's alignment is its first body
+cell's `text-align` (or `align` attribute), else its header cell's. `\|` is a literal pipe and `<br>` a line break inside a cell. In
 HTML, a `<caption>` becomes a paragraph above the table; a cell holds text, so
 its paragraphs and list items become lines, a table nested in it its text, and
 its pictures image blocks after the table.
@@ -2665,14 +2964,16 @@ can read and write documents without a browser, through
 `blocksFromHtml` take a `Document`, so on the server they need a DOM shim
 (`happy-dom`, `jsdom`) passed in as the first argument.
 
-Every runtime export, by group. Both entries export them unless marked _main
-entry only_; signatures and doc comments are in the bundled type declarations.
+Every runtime export, by group. `@neditor/core/model` and the two editor entries
+(`@neditor/core`, `@neditor/core/unstyled`) export them unless marked _editor
+entries only_; `NEDITOR_STYLES` and `injectStyles` are `@neditor/core` only.
+Signatures and doc comments are in the bundled type declarations.
 
-- Editor (main entry only): `createEditor`, `NEditor`.
+- Editor (editor entries only): `createEditor`, `NEditor`.
 - Structural operations: `createBlock`, `createEmptyDocument`, `cloneBlock`,
   `cloneDocument`, `normalizeDocument`, `normalizeDepths`, `sameBlocks`,
   `blockText`, `blockIdRange`, `acceptsChildren`, `isLiteralType`,
-  `isTableType`, `DEFAULT_CALLOUT_ICON`, `computeListNumbers`, `descendantsOf`,
+  `isCodeLanguage`, `isTableType`, `DEFAULT_CALLOUT_ICON`, `computeListNumbers`, `descendantsOf`,
   `hiddenBlockIds`, `visibleBlocks`, `withHiddenDescendants`, `duplicateBlocks`,
   `indentBlocks`, `moveBlocks`, `moveVisibleBlocks`, `removeBlocks`,
   `sliceDocument`.
@@ -2682,26 +2983,31 @@ entry only_; signatures and doc comments are in the bundled type declarations.
   `richSetMark`, `richSlice`, `richSplit`, `richToPlainText`,
   `richToSourceText`, `richToggleMark`.
 - Tables: `MAX_TABLE_ROWS`, `MAX_TABLE_COLUMNS`, `createTableRows`,
-  `normalizeTableRows`, `tableCell`, `tableDeleteColumn`, `tableDeleteRow`,
-  `tableInsertColumn`, `tableInsertRow`, `tableSetCell`, `tableSize`,
-  `tableStep`.
+  `isTableAlign`, `normalizeTableRows`, `tableAlignAfter`, `tableCell`,
+  `tableDeleteColumn`, `tableDeleteRow`, `tableInsertColumn`, `tableInsertRow`,
+  `tableSetCell`, `tableSize`, `tableStep`.
 - Markdown and input rules: `toMarkdown`, `richToMarkdown`,
   `blocksFromMarkdown`, `parseInlineMarkdown`, `INPUT_RULES`, `matchInputRule`,
   `matchInlineRule`.
-- Rendering and clipboard (main entry only): `renderRichText`, `parseRichText`,
-  `parseRichTextFromHtml`, `blocksToHtml`, `blocksFromHtml`, `NEDITOR_STYLES`,
-  `injectStyles`.
-- Labels and commands (main entry only): `DEFAULT_LABELS`, `resolveLabels`,
+- Rendering and clipboard (editor entries only): `renderRichText`,
+  `parseRichText`, `parseRichTextFromHtml`, `blocksToHtml`, `blocksFromHtml`;
+  `NEDITOR_STYLES` and `injectStyles` (`@neditor/core` only).
+- Labels and commands (editor entries only): `DEFAULT_LABELS`, `resolveLabels`,
   `SLASH_COMMANDS`, `filterCommands`.
 - URL sanitisers: `sanitizeUrl`, `sanitizeImageUrl`.
+- Validation: `validateDocument`, and the limits it checks, `MAX_DEPTH`,
+  `MAX_LIST_START`, `MAX_CODE_LANGUAGE_LENGTH`, `MAX_TABLE_ROWS`, `MAX_TABLE_COLUMNS`.
 
-Types, both entries: `Block`, `BlockType`, `NEditorDocument`, `HistoryEntry`,
-`HistoryState`, `SelectionSnapshot`, `TableRows`, `TableSize`, `Mark`,
-`RichText`, `TextRun`, `InputRule`, `InputRuleMatch`, `InlineRuleMatch`. Main
-entry only: `NEditorOptions`, `NEditorEvents`, `NEditorLabels`,
+Types, every entry: `Block`, `BlockType`, `NEditorDocument`, `HistoryEntry`,
+`HistoryState`, `SelectionSnapshot`, `TableAlign`, `TableAlignment`,
+`TableRows`, `TableSize`, `Mark`,
+`RichText`, `TextRun`, `InputRule`, `InputRuleMatch`, `InlineRuleMatch`,
+`DocumentError`, `DocumentErrorCode`, `DocumentValidation`. Editor
+entries only: `NEditorOptions`, `NEditorEvents`, `NEditorLabels`,
 `SlashCommandLabel`, `NEditorTheme`, `SelectionState`, `OffsetRange`,
 `CellCoords`, `SlashCommand`, `MathRenderOptions`, `MathRenderer`,
-`RenderOptions`, `HtmlReadOptions`.
+`RenderOptions`, `HtmlReadOptions`, `InsertPoint`, `InsertBlocksOptions`,
+`FilesContext`, `KeyContext`.
 
 `blocksFromHtml` returns the blocks as the HTML states them: a depth may exceed
 the limit or skip a level. Pass them through `normalizeDocument` (as

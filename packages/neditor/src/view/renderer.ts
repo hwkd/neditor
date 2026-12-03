@@ -16,7 +16,7 @@ import type { RenderOptions } from './rich-dom.ts';
 import { renderRichText } from './rich-dom.ts';
 import { readSelection } from './selection.ts';
 import type { MathRenderer } from './math.ts';
-import { drawMath } from './math.ts';
+import { MATH_ATTR, drawMath } from './math.ts';
 
 /**
  * The view layer.
@@ -115,6 +115,12 @@ function contentTagFor(type: BlockType): string {
       return 'h2';
     case 'heading3':
       return 'h3';
+    case 'heading4':
+      return 'h4';
+    case 'heading5':
+      return 'h5';
+    case 'heading6':
+      return 'h6';
     case 'quote':
       return 'blockquote';
     case 'code':
@@ -138,11 +144,11 @@ export class Renderer {
   readonly #labels: NEditorLabels;
 
   /** How rich text is drawn here: for editing, with the host's math renderer. */
-  readonly #richOptions: RenderOptions;
-  readonly #renderMath: MathRenderer | undefined;
+  #richOptions: RenderOptions;
+  #renderMath: MathRenderer | undefined;
 
   /** The TeX each display equation's preview was last drawn from. */
-  readonly #previews = new WeakMap<HTMLElement, string>();
+  #previews = new WeakMap<HTMLElement, string>();
 
   /** Distinguishes this editor's DOM ids from every other editor's on the page. */
   readonly #instance: number;
@@ -167,6 +173,35 @@ export class Renderer {
     this.#renderMath = options.renderMath;
     this.#richOptions = { editing: true, renderMath: options.renderMath };
     this.#instance = nextId('renderer');
+  }
+
+  /**
+   * Draws every formula on screen again with `renderer`, and every one drawn
+   * from now on.
+   *
+   * Only the pictures: a formula's TeX is in its attribute and its offset is
+   * one atom whatever it draws, so no host's text, caret or selection moves.
+   * A display equation's preview is drawn afresh and says again whether its
+   * TeX is invalid, which a renderer that arrived late (or a placeholder that
+   * drew everything) could not say. `blocks` is the document shown, for each
+   * equation's TeX.
+   */
+  setRenderMath(renderer: MathRenderer | undefined, blocks: readonly Block[]): void {
+    this.#renderMath = renderer;
+    this.#richOptions = { ...this.#richOptions, renderMath: renderer };
+    this.#previews = new WeakMap();
+
+    for (const formula of this.#root.querySelectorAll<HTMLElement>(`.neditor-math[${MATH_ATTR}]`)) {
+      drawMath(formula, formula.getAttribute(MATH_ATTR) ?? '', false, renderer);
+    }
+
+    for (const block of blocks) {
+      const view = block.type === 'math' ? this.#views.get(block.id) : undefined;
+
+      if (view) {
+        this.#updateMathPreview(view, block.content);
+      }
+    }
   }
 
   /**
@@ -647,8 +682,8 @@ export class Renderer {
     if (block.type === 'code') {
       const pre = doc.createElement('pre');
       pre.className = 'neditor-block__pre';
-      // The corner label the stylesheet prints, so `labels` reaches it.
-      pre.dataset.neditorCodeLabel = this.#labels.codeBlockLabel;
+      // The corner label the stylesheet prints, so `labels` reaches it. Set
+      // in `#updateView`, which names the language there when there is one.
       pre.append(content);
       root.append(pre);
     } else if (block.type === 'math') {
@@ -1033,6 +1068,25 @@ export class Renderer {
       }
     }
 
+    if (block.type === 'code') {
+      const pre = root.querySelector<HTMLElement>('.neditor-block__pre');
+      // The language in the corner, where the block names one: it is what a
+      // reader wants to know there, and "code" is what the box already says.
+      const label = block.language ?? this.#labels.codeBlockLabel;
+
+      if (pre && pre.dataset.neditorCodeLabel !== label) {
+        pre.dataset.neditorCodeLabel = label;
+      }
+
+      // On the block too, beside its type and depth, for the clipboard
+      // reader: a corner label is drawn by the stylesheet, and in no copy.
+      if (block.language === undefined) {
+        delete root.dataset.codeLanguage;
+      } else if (root.dataset.codeLanguage !== block.language) {
+        root.dataset.codeLanguage = block.language;
+      }
+    }
+
     const marker = root.querySelector<HTMLElement>('.neditor-block__marker');
 
     if (marker) {
@@ -1040,6 +1094,17 @@ export class Renderer {
 
       if (marker.textContent !== label) {
         marker.textContent = label;
+      }
+    }
+
+    // A numbered item's number on the block too, for the clipboard reader
+    // (`pushViewBlock`), which skips the marker as a part. Only a numbered
+    // item's root carries it: a change of type rebuilds the view (`viewKey`).
+    if (block.type === 'numbered_list') {
+      const number = String(listNumber ?? 1);
+
+      if (root.dataset.listNumber !== number) {
+        root.dataset.listNumber = number;
       }
     }
 
@@ -1059,6 +1124,7 @@ export class Renderer {
 
     if (block.type === 'table' && view.cells && view.cellKeys) {
       this.#updateCells(view, block.rows ?? []);
+      this.#alignCells(view, block);
     }
 
     if (content && !isVoidType(block.type) && block.type !== 'table') {
@@ -1076,6 +1142,24 @@ export class Renderer {
 
     if (block.type === 'math') {
       this.#updateMathPreview(view, block.content);
+    }
+  }
+
+  /**
+   * Each column's alignment, on its `<th>` and `<td>`s: a style the
+   * stylesheet does not have to know, and which a copy of the view carries
+   * to the clipboard reader.
+   */
+  #alignCells(view: BlockView, block: Block): void {
+    for (const row of view.cells ?? []) {
+      row.forEach((host, column) => {
+        const cell = host.parentElement;
+        const align = block.align?.[column] ?? '';
+
+        if (cell && cell.style.textAlign !== align) {
+          cell.style.textAlign = align;
+        }
+      });
     }
   }
 

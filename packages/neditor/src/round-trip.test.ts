@@ -471,6 +471,36 @@ const CORPUS: Record<string, Block[]> = {
   'display TeX holding a $$ line': [b({ type: 'math', content: t('a\n$$\nb') })],
   'inline formula longer than the reader reaches': [b({ content: [m('x'.repeat(2100))] })],
   'link longer than the reader reaches': [b({ content: t('see', { link: LONG_URL }) })],
+  // The fields a block carries beside its text.
+  heading4: [b({ type: 'heading4', content: t('Four') })],
+  heading5: [b({ type: 'heading5', content: t('Five') })],
+  heading6: [b({ type: 'heading6', content: t('Six') })],
+  'numbered list from 5': [
+    b({ type: 'numbered_list', content: t('five'), start: 5 }),
+    b({ type: 'numbered_list', content: t('six') }),
+  ],
+  'numbered list from 0, nested under one from 3': [
+    b({ type: 'numbered_list', content: t('three'), start: 3 }),
+    b({ type: 'numbered_list', content: t('zero'), depth: 1, start: 0 }),
+    b({ type: 'numbered_list', content: t('four') }),
+  ],
+  'two numbered lists apart, the second from 7': [
+    b({ type: 'numbered_list', content: t('one') }),
+    b({ content: t('between') }),
+    b({ type: 'numbered_list', content: t('seven'), start: 7 }),
+  ],
+  'code block naming its language': [b({ type: 'code', content: t('let a;'), language: 'ts' })],
+  'code block naming c++': [b({ type: 'code', content: t('int a;'), language: 'c++' })],
+  'table with aligned columns': [
+    b({
+      type: 'table',
+      rows: [
+        [t('h1'), t('h2'), t('h3')],
+        [t('a'), t('b'), t('c')],
+      ],
+      align: ['center', null, 'right'],
+    }),
+  ],
 };
 
 /** Currently broken through `toMarkdown` -> `blocksFromMarkdown`. */
@@ -520,6 +550,9 @@ function shape(blocks: readonly Block[]): unknown {
     icon: block.icon ?? '',
     checked: block.checked ?? null,
     rows: block.rows ?? null,
+    start: block.start ?? null,
+    language: block.language ?? null,
+    align: block.align ?? null,
   }));
 }
 
@@ -675,6 +708,11 @@ describe('round-trip coverage is not silently shrinking', () => {
     for (const type of [
       'paragraph',
       'heading1',
+      'heading2',
+      'heading3',
+      'heading4',
+      'heading5',
+      'heading6',
       'quote',
       'code',
       'bulleted_list',
@@ -688,6 +726,17 @@ describe('round-trip coverage is not silently shrinking', () => {
       'math',
     ]) {
       expect(covered, `no round-trip case covers "${type}"`).toContain(type);
+    }
+  });
+
+  test('the corpus still covers every field a block carries beside its text', () => {
+    const blocks = Object.values(CORPUS).flat();
+
+    for (const field of ['start', 'language', 'align', 'checked', 'icon', 'src', 'rows'] as const) {
+      expect(
+        blocks.some((block) => block[field] !== undefined),
+        `no round-trip case covers "${field}"`,
+      ).toBe(true);
     }
   });
 
@@ -2419,7 +2468,7 @@ describe('open items', () => {
       b({ type: 'bulleted_list', depth: 1, content: t('q') }),
       b({ type: 'code', depth: 2, content: t('a\n  b') }),
     ];
-    expect(toMarkdown({ blocks })).toBe('- p\n\n  - q\n\n    ```\n    a\n      b\n    ```');
+    expect(toMarkdown({ blocks })).toBe('- p\n  - q\n\n    ```\n    a\n      b\n    ```');
     expect(shape(throughMarkdown(blocks))).toEqual(shape(start(blocks)));
   });
 

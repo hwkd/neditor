@@ -54,6 +54,16 @@
         "default": "./dist/model.cjs"
       }
     },
+    "./unstyled": {
+      "import": {
+        "types": "./dist/unstyled.d.mts",
+        "default": "./dist/unstyled.mjs"
+      },
+      "require": {
+        "types": "./dist/unstyled.d.cts",
+        "default": "./dist/unstyled.cjs"
+      }
+    },
     "./styles.css": "./dist/styles.css",
     "./package.json": "./package.json"
   },

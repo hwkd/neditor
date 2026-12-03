@@ -5,6 +5,7 @@ import {
   computeListNumbers,
   createBlock,
   isBlockType,
+  isCodeLanguage,
   normalizeCalloutIcon,
 } from '../model/document.ts';
 import type { Mark, RichText, TextRun } from '../model/rich-text.ts';
@@ -17,8 +18,14 @@ import {
   richLength,
   richToPlainText,
 } from '../model/rich-text.ts';
-import type { TableRows } from '../model/table.ts';
-import { MAX_TABLE_COLUMNS, splitTableRows } from '../model/table.ts';
+import type { TableAlign, TableAlignment, TableRows } from '../model/table.ts';
+import {
+  MAX_TABLE_COLUMNS,
+  isTableAlign,
+  normalizeTableAlign,
+  splitTableRows,
+  tableSize,
+} from '../model/table.ts';
 import { normalizeControlCharacters } from '../input/line-breaks.ts';
 import { sanitizeReadImageUrl, sanitizeReadUrl, sanitizeUrl } from '../util/url.ts';
 import type { MathRenderer } from './math.ts';
@@ -1212,6 +1219,72 @@ function subtreeText(node: Node): string {
   return text;
 }
 
+/** A class that names a code block's language, as the common highlighters write one. */
+const LANGUAGE_CLASS = /^(?:language|lang|highlight-source)-(.+)$/;
+
+/** GitHub's class for the language, on the `<div>` around its `<pre>`. */
+const WRAPPER_LANGUAGE_CLASS = /^highlight-source-(.+)$/;
+
+/**
+ * The language a `<pre>` names for its code, or undefined. Asked of the
+ * `<pre>` and of a `<code>` that is its first element, in that order: a
+ * `data-language` attribute (rehype-pretty-code), else a class `language-ts`
+ * (Prism, highlight.js, the writer here), `lang-ts` or `highlight-source-ts`.
+ * The element around the `<pre>` is asked only for `highlight-source-ts`
+ * (GitHub's): a page's wrapper uses `lang-*` and `data-language` for its
+ * locale, and every code block in a `<div class="lang-ko">` was named "ko".
+ * Only a name `isCodeLanguage` accepts is taken; the page's markup is
+ * untrusted.
+ */
+function codeLanguageOf(pre: Element): string | undefined {
+  const first = pre.firstElementChild;
+  const code = first?.tagName === 'CODE' ? first : null;
+
+  for (const element of [pre, code]) {
+    if (!element) {
+      continue;
+    }
+
+    const declared = element.getAttribute('data-language');
+
+    if (isCodeLanguage(declared)) {
+      return declared;
+    }
+
+    const named = languageClass(element, LANGUAGE_CLASS);
+
+    if (named !== undefined) {
+      return named;
+    }
+  }
+
+  return pre.parentElement ? languageClass(pre.parentElement, WRAPPER_LANGUAGE_CLASS) : undefined;
+}
+
+/** The first of an element's classes `pattern` takes a language from that `isCodeLanguage` accepts. */
+function languageClass(element: Element, pattern: RegExp): string | undefined {
+  for (const name of Array.from(element.classList)) {
+    const named = pattern.exec(name)?.[1];
+
+    if (isCodeLanguage(named)) {
+      return named;
+    }
+  }
+
+  return undefined;
+}
+
+/** A code block read from the page, naming the language it names. */
+function codeBlockOf(text: string, depth: number, language: string | null | undefined): Block {
+  const block = createBlock('code', text, depth);
+
+  if (isCodeLanguage(language)) {
+    block.language = language;
+  }
+
+  return block;
+}
+
 /**
  * A code block's text: `subtreeText`, except that a block inside it -- a
  * `<div>` per line, or a flex or grid item (see `startsLine`) -- is a line of
@@ -1804,6 +1877,9 @@ const BLOCK_TAGS_OUT: Readonly<Record<BlockType, string>> = {
   heading1: 'h1',
   heading2: 'h2',
   heading3: 'h3',
+  heading4: 'h4',
+  heading5: 'h5',
+  heading6: 'h6',
   bulleted_list: 'li',
   numbered_list: 'li',
   todo: 'li',
@@ -1839,7 +1915,11 @@ const LIST_ATTR = 'data-neditor-list';
 const TODO_ATTR = 'data-neditor-checked';
 
 /** `<thead>` for the header row, `<tbody>` for the rest. */
-function tableSections(doc: Document, rows: TableRows): HTMLElement[] {
+function tableSections(
+  doc: Document,
+  rows: TableRows,
+  align: TableAlignment | undefined,
+): HTMLElement[] {
   const [header, ...body] = rows;
 
   if (!header) {
@@ -1849,9 +1929,18 @@ function tableSections(doc: Document, rows: TableRows): HTMLElement[] {
   const buildRow = (cells: readonly RichText[], tag: string): HTMLElement => {
     const tr = doc.createElement('tr');
 
-    for (const cell of cells) {
+    for (const [column, cell] of cells.entries()) {
       const container = doc.createElement(tag);
       container.style.whiteSpace = 'pre-wrap';
+
+      // On every cell of the column, as GFM writes it, and as a style: an
+      // `align` attribute is obsolete, and a page's own `td` rule beats it.
+      const aligned = align?.[column];
+
+      if (aligned) {
+        container.style.textAlign = aligned;
+      }
+
       container.append(renderRichText(doc, cell, { breaks: true }));
       tr.append(container);
     }
@@ -1954,7 +2043,7 @@ export function blocksToHtml(doc: Document, blocks: readonly Block[]): string {
       }
 
       if (block.type === 'table') {
-        element.append(...tableSections(doc, block.rows ?? []));
+        element.append(...tableSections(doc, block.rows ?? [], block.align));
         host.append(element);
         continue;
       }
@@ -1999,6 +2088,12 @@ export function blocksToHtml(doc: Document, blocks: readonly Block[]): string {
           // under the DOM this package is tested against, which does not
           // implement that rule.
           const code = doc.createElement('code');
+
+          // The class the highlighters and the reader here all read.
+          if (block.language) {
+            code.className = `language-${block.language}`;
+          }
+
           code.append(renderRichText(doc, block.content));
           element.append(code);
           // Every block this writer emits declares `white-space`, the block
@@ -2094,10 +2189,9 @@ const HEADING_TYPES: Readonly<Record<string, BlockType>> = {
   H1: 'heading1',
   H2: 'heading2',
   H3: 'heading3',
-  // Nothing deeper exists yet; collapsing beats discarding the structure.
-  H4: 'heading3',
-  H5: 'heading3',
-  H6: 'heading3',
+  H4: 'heading4',
+  H5: 'heading5',
+  H6: 'heading6',
 };
 
 /** Wrappers that carry no meaning of their own; their children are the blocks. */
@@ -5613,7 +5707,10 @@ function viewBlockPart(element: Element, type: BlockType): Element | null {
  * the picture's own text, like anything else a range's edge left. A callout's icon is the one its root
  * carries (`data-callout-icon`): its button is not selectable, so no browser's own
  * copy holds it; a root that carries none is read from the
- * button where it is there, and else takes the default. A collapsed toggle's
+ * button where it is there, and else takes the default. A numbered item's
+ * number is the one its root carries (`data-list-number`, the number it is
+ * drawn with), kept by `keepWrittenNumbers` as a Markdown list's is: a copy
+ * of items 7 and 8 pastes as 7 and 8. A collapsed toggle's
  * children are not in the view at all.
  */
 function pushViewBlock(
@@ -5654,7 +5751,11 @@ function pushViewBlock(
     const literal = normalizeControlCharacters(codeText(part));
 
     passPlain(literal);
-    out.push(createBlock(type, literal, depth));
+    out.push(
+      type === 'code'
+        ? codeBlockOf(literal, depth, element.getAttribute('data-code-language'))
+        : createBlock(type, literal, depth),
+    );
 
     return;
   }
@@ -5678,6 +5779,14 @@ function pushViewBlock(
     const text = element.getAttribute('data-callout-icon') ?? (icon ? subtreeText(icon) : '');
 
     block.icon = normalizeCalloutIcon(text) ?? DEFAULT_CALLOUT_ICON;
+  } else if (type === 'numbered_list') {
+    const drawn = element.getAttribute('data-list-number');
+
+    if (drawn !== null && /^\d{1,10}$/.test(drawn)) {
+      const value = Number(drawn);
+
+      writtenNumbers.set(block, { marker: `${value}. `, value });
+    }
   }
 }
 
@@ -5913,6 +6022,23 @@ function spanOf(cell: Element, name: 'colspan' | 'rowspan', most: number): numbe
 }
 
 /**
+ * How a pasted cell aligns its text: its inline `text-align`, else its
+ * (obsolete, still written) `align` attribute, where either is one of the
+ * three a table can hold. `start`, `end` and `justify` are none of them.
+ */
+function alignOf(cell: Element): TableAlign | null {
+  const styled = (cell as HTMLElement).style?.textAlign?.trim().toLowerCase();
+
+  if (styled) {
+    return isTableAlign(styled) ? styled : null;
+  }
+
+  const attribute = cell.getAttribute('align')?.trim().toLowerCase();
+
+  return isTableAlign(attribute) ? attribute : null;
+}
+
+/**
  * Reads a `<table>` into a grid, each cell in the column and row the page
  * drew it in; `splitTableRows` squares off ragged rows, and makes a further
  * table block of every `MAX_TABLE_ROWS` rows past the first.
@@ -6053,6 +6179,13 @@ function pushTable(out: Block[], element: Element, depth: number): void {
     return true;
   };
 
+  // Each column's alignment, by the column a cell starts in: its first body
+  // cell's, else its first header cell's. A body cell first, because a
+  // browser's own copy can write a header cell's centring, which is only the
+  // stylesheet's default for one.
+  const bodyAlign = new Map<number, TableAlign | null>();
+  const headerAlign = new Map<number, TableAlign | null>();
+
   for (const [rowIndex, row] of rowElements.entries()) {
     const cells: Array<readonly [number, RichText]> = [];
     const added: Covered[] = [];
@@ -6100,6 +6233,12 @@ function pushTable(out: Block[], element: Element, depth: number): void {
 
         if (keeps(at)) {
           cells.push([at, text]);
+
+          const aligns = tag === 'TD' ? bodyAlign : headerAlign;
+
+          if (!aligns.has(at)) {
+            aligns.set(at, alignOf(cell));
+          }
 
           if (until > rowIndex + 1) {
             added.push({ from: at, to, until });
@@ -6154,10 +6293,19 @@ function pushTable(out: Block[], element: Element, depth: number): void {
   // rest was in no block. The rows were placed above as one table, so a cell
   // spanning rows across the cut still covers its column past it.
   const tableDepth = depthOf(element, depth);
+  const align = kept.map((column) =>
+    bodyAlign.has(column) ? bodyAlign.get(column)! : (headerAlign.get(column) ?? null),
+  );
   const tables = splitTableRows(rows).map((grid) => {
     const block = createBlock('table', [], tableDepth);
 
     block.rows = grid;
+
+    const aligned = normalizeTableAlign(align, tableSize(grid).columns);
+
+    if (aligned) {
+      block.align = aligned;
+    }
 
     return block;
   });
@@ -8539,7 +8687,7 @@ function visitBlocksInner(
       const code = normalizeControlCharacters(codeText(element));
 
       passPlain(code);
-      out.push(createBlock('code', code, depthOf(element, depth)));
+      out.push(codeBlockOf(code, depthOf(element, depth), codeLanguageOf(element)));
       continue;
     }
 

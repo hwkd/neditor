@@ -3,10 +3,12 @@ import {
   DEFAULT_CALLOUT_ICON,
   MAX_DEPTH,
   createBlock,
+  isCodeLanguage,
+  isListStart,
   normalizeCalloutIcon,
 } from '../model/document.ts';
-import type { TableRows } from '../model/table.ts';
-import { splitTableRows } from '../model/table.ts';
+import type { TableAlign, TableAlignment, TableRows } from '../model/table.ts';
+import { normalizeTableAlign, splitTableRows, tableSize } from '../model/table.ts';
 import { sanitizeReadImageUrl, sanitizeReadUrl } from '../util/url.ts';
 import type { RichText } from '../model/rich-text.ts';
 import {
@@ -54,12 +56,11 @@ export { normalizeLineBreaks };
  * marker that any trailing-whitespace trim silently turns into a paragraph.
  */
 const BLOCK_PREFIXES: ReadonlyArray<readonly [RegExp, BlockType]> = [
-  // Nothing deeper than a third level exists, and the HTML reader reads
-  // `<h4>` to `<h6>` as one: collapsing beats discarding the structure. Read
-  // as text, `#### Title` kept its hashes, which the writer then escaped for
-  // good. Seven are no heading to any reader. (Typing converts at `### ` at
-  // the latest, so the typed rule stops there.)
-  [/^#{3,6}(?:\s+|$)/, 'heading3'],
+  // Longest first. Seven are no heading to any reader, so `#######` is text.
+  [/^######(?:\s+|$)/, 'heading6'],
+  [/^#####(?:\s+|$)/, 'heading5'],
+  [/^####(?:\s+|$)/, 'heading4'],
+  [/^###(?:\s+|$)/, 'heading3'],
   [/^##(?:\s+|$)/, 'heading2'],
   [/^#(?:\s+|$)/, 'heading1'],
   // A to-do is a list item whose marker is a checkbox, so it wins over the list.
@@ -259,6 +260,19 @@ function isAlignmentLine(line: string | undefined): boolean {
   return cells.length > 0 && cells.every((cell) => TABLE_DIVIDER_CELL.test(cell));
 }
 
+/** A delimiter cell's alignment: GFM's colons, `:---` left, `:---:` centre, `---:` right. */
+function cellAlign(cell: string): TableAlign | null {
+  const left = cell.startsWith(':');
+  const right = cell.length > 1 && cell.endsWith(':');
+
+  return left && right ? 'center' : left ? 'left' : right ? 'right' : null;
+}
+
+/** The alignment a table's delimiter row (its second line) gives each column. */
+function parseTableAlign(lines: readonly string[]): TableAlignment {
+  return splitTableRow(lines[1] ?? '').map(cellAlign);
+}
+
 function parseTableLines(lines: readonly string[]): TableRows {
   // A table is a header, a delimiter row, then the body. Without the delimiter
   // directly under the header these are just pipe characters in a paragraph,
@@ -310,6 +324,29 @@ function fenceOpening(line: string): string | null {
   const match = FENCE_OPEN.exec(line);
 
   return match?.[1] ?? match?.[2] ?? null;
+}
+
+/**
+ * The language a fence's info string names: its first word, without its
+ * backslash escapes, where that is one a code block can hold
+ * (`isCodeLanguage`). Anything else in the info string, and a first word
+ * that is no such language (`{.ts}`, a word past 32 characters), names none.
+ */
+function fenceLanguage(line: string, opening: string): string | undefined {
+  const word = stripEscapes(line.slice(opening.length).trim().split(/\s/, 1)[0] ?? '');
+
+  return isCodeLanguage(word) ? word : undefined;
+}
+
+/** A code block, naming its language where its fence did. */
+function codeBlock(body: string, depth: number, language: string | undefined): Block {
+  const block = createBlock('code', body, depth);
+
+  if (language !== undefined) {
+    block.language = language;
+  }
+
+  return block;
 }
 
 const CHECKED = /\[[xX]\]/;
@@ -1381,6 +1418,22 @@ function columnsOf(line: string): number {
 const LIST_ITEM_START = /^\s*(?:[-*+]|\d+[.)])(?:\s|$)/;
 
 /**
+ * Whether a numbered item at `depth` would continue a list: the nearest block
+ * above it at that depth or shallower is a numbered item at that depth.
+ */
+function continuesNumberedList(blocks: readonly Block[], depth: number): boolean {
+  for (let index = blocks.length - 1; index >= 0; index--) {
+    const block = blocks[index]!;
+
+    if (block.depth <= depth) {
+      return block.type === 'numbered_list' && block.depth === depth;
+    }
+  }
+
+  return false;
+}
+
+/**
  * Reads a block's depth from its indentation, relative to the blocks above it.
  *
  * A line is a child of the nearest block above it whose own indentation is at
@@ -1506,10 +1559,9 @@ function trimRich(content: RichText, start: boolean, end: boolean): RichText {
 }
 
 /**
- * The number a Markdown or HTML ordered list's item was written with, which
- * the model cannot hold: it numbers consecutive items from 1
- * (`computeListNumbers`). `first` marks the first item of an HTML `<ol>`; a
- * Markdown list starts wherever the numbering does.
+ * The number a Markdown or HTML ordered list's item was written with.
+ * `first` marks the first item of an HTML `<ol>`; a Markdown list starts
+ * wherever the numbering does.
  */
 export interface WrittenNumber {
   readonly marker: string;
@@ -1518,15 +1570,15 @@ export interface WrittenNumber {
 }
 
 /**
- * Keeps the numbers a list was written with where the model would draw
- * others: every item of a list whose first item it would not draw with its
- * written number -- `5. five` / `6. six`, `<ol start="5">`, `1986. A great
- * year` -- becomes a paragraph that keeps its number as text, in place.
- * Renumbered, "step 5" after a note became "1.", and a dated line pasted into
- * a sentence lost its year. A list drawn as written -- from 1, or the writer's
- * `start`, which is the number it was drawn with -- stays a list. In place,
- * since a kept list is a run of paragraphs, which restart the numbering
- * after it as a list's own end does.
+ * Draws each list with the numbers it was written with. A list that begins
+ * the model's run -- `5. five` / `6. six`, `<ol start="5">` -- keeps its first
+ * number as the item's `start`. Where the model cannot draw the written
+ * number, every item of that list becomes a paragraph that keeps its number
+ * as text, in place: a start past `MAX_LIST_START` or below 0, or an `<ol>`
+ * whose items would continue the list before it (`<ol>…</ol><ol start="5">`
+ * draws one run). Renumbered, "step 5" after a note became "1.". In place,
+ * since a kept list is a run of paragraphs, which restart the numbering after
+ * it as a list's own end does.
  */
 export function keepWrittenNumbers(
   blocks: Block[],
@@ -1554,8 +1606,17 @@ export function keepWrittenNumbers(
     let counter = counters.get(block.depth);
 
     if (counter === undefined || number?.first === true) {
-      const drawn = (counter !== undefined && !counter.keep ? counter.count : 0) + 1;
-      counter = { count: drawn, keep: number !== undefined && number.value !== drawn };
+      // After a kept list the model's run begins here: its items are paragraphs.
+      const begins = counter === undefined || counter.keep;
+
+      if (begins && number !== undefined && number.value !== 1 && isListStart(number.value)) {
+        block.start = number.value;
+        counter = { count: number.value, keep: false };
+      } else {
+        const drawn = (begins ? 0 : counter!.count) + 1;
+        counter = { count: drawn, keep: number !== undefined && number.value !== drawn };
+      }
+
       counters.set(block.depth, counter);
     } else {
       counter.count += 1;
@@ -1621,6 +1682,7 @@ export function blocksFromMarkdown(text: string): Block[] {
   /** The run that opened the fence: what closes it is the same, as long or longer. */
   let fenceOpen = '';
   let fenceIndent = '';
+  let fenceLanguageName: string | undefined;
   /** The lines of an open `$$` display equation, as a code fence collects its own. */
   let math: string[] | null = null;
   let mathDepth = 0;
@@ -1643,9 +1705,18 @@ export function blocksFromMarkdown(text: string): Block[] {
     if (rows.length > 0) {
       // One block per grid: a table longer than a block may hold goes on in
       // the next one, where it used to be cut at the cap.
+      const align = parseTableAlign(collected);
+
       for (const grid of splitTableRows(rows)) {
         const block = createBlock('table', [], tableDepth);
         block.rows = grid;
+
+        const aligned = normalizeTableAlign(align, tableSize(grid).columns);
+
+        if (aligned) {
+          block.align = aligned;
+        }
+
         blocks.push(block);
       }
 
@@ -1661,11 +1732,18 @@ export function blocksFromMarkdown(text: string): Block[] {
 
   /** The paragraph the line just read made, while the next could underline it. */
   let plainParagraph: { block: Block; source: string; column: number } | null = null;
+  /**
+   * The depth of the numbered item the line just read hangs from: the item
+   * itself, or a line of prose in an unbroken run directly under it.
+   */
+  let itemRun: number | null = null;
 
   for (const raw of lines) {
     const trimmedStart = raw.trimStart();
     const above = plainParagraph;
     plainParagraph = null;
+    const hangsFrom: number | null = itemRun;
+    itemRun = null;
 
     // A display equation's lines are TeX, taken verbatim up to the closing
     // `$$` -- a row of `|` in a matrix is no table, and `\\` is no soft break.
@@ -1705,7 +1783,7 @@ export function blocksFromMarkdown(text: string): Block[] {
       // Only a fence at least as long as the opening one closes the block; a
       // shorter one, or one carrying an info string, is code.
       if (closingFenceLength(trimmedStart, fenceOpen) >= fenceOpen.length) {
-        blocks.push(createBlock('code', unindentBody(fence, fenceIndent), fenceDepth));
+        blocks.push(codeBlock(unindentBody(fence, fenceIndent), fenceDepth, fenceLanguageName));
         fence = null;
       } else {
         fence.push(raw);
@@ -1719,6 +1797,7 @@ export function blocksFromMarkdown(text: string): Block[] {
     if (opening !== null) {
       fence = [];
       fenceOpen = opening;
+      fenceLanguageName = fenceLanguage(trimmedStart, opening);
       fenceDepth = depthOf(raw);
       fenceIndent = raw.slice(0, raw.length - trimmedStart.length);
       continue;
@@ -1781,7 +1860,23 @@ export function blocksFromMarkdown(text: string): Block[] {
       continue;
     }
 
-    const prefix = matchBlockPrefix(line);
+    let prefix = matchBlockPrefix(line);
+
+    // An ordered list interrupts a line of prose only from 1 (CommonMark), so
+    // a dated line wrapped under a sentence -- `in\n1986. A great year` --
+    // is that prose's text, not a list from 1986. The rule is about starting
+    // a list: an item after a wrapped item's continuation line, indented or
+    // not, continues the list already open at its depth.
+    if (
+      prefix?.type === 'numbered_list' &&
+      above !== null &&
+      Number.parseInt(line, 10) !== 1 &&
+      hangsFrom !== depth &&
+      !continuesNumberedList(blocks, depth)
+    ) {
+      prefix = null;
+    }
+
     let type = prefix?.type ?? 'paragraph';
     let rest = prefix?.rest ?? line;
     let icon: string | undefined;
@@ -1874,9 +1969,11 @@ export function blocksFromMarkdown(text: string): Block[] {
 
     if (!prefix && !inline) {
       plainParagraph = { block, source, column: columnsOf(raw) };
+      itemRun = hangsFrom;
     }
 
     if (type === 'numbered_list' && prefix) {
+      itemRun = depth;
       const marker = line.slice(0, line.length - prefix.rest.length);
       written.set(block, { marker, value: Number.parseInt(marker, 10) });
     }
@@ -1907,7 +2004,7 @@ export function blocksFromMarkdown(text: string): Block[] {
 
   // An unterminated fence still yields its content.
   if (fence && fence.length > 0) {
-    blocks.push(createBlock('code', unindentBody(fence, fenceIndent), fenceDepth));
+    blocks.push(codeBlock(unindentBody(fence, fenceIndent), fenceDepth, fenceLanguageName));
   }
 
   // So does an unterminated equation -- and an empty one is still the

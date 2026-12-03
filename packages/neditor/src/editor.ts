@@ -23,6 +23,7 @@ import {
   insertBlockAfter,
   insertBlockAt,
   isBlockType,
+  isCodeLanguage,
   isContinuingType,
   isLiteralType,
   isRichEmpty,
@@ -38,15 +39,21 @@ import {
   sameBlocks,
   sliceDocument,
   setBlockType,
+  setCodeLanguage,
+  setTableAlign,
+  withTableAlign,
   toMarkdown,
   typeAfterSplit,
   updateBlock,
   visibleBlocks,
   withHiddenDescendants,
 } from './model/document.ts';
+import { createBlockId } from './model/ids.ts';
 import type { HistoryEntry, HistoryState, SelectionSnapshot } from './model/history.ts';
-import type { TableRows } from './model/table.ts';
+import type { TableAlign, TableAlignment, TableRows } from './model/table.ts';
 import {
+  isTableAlign,
+  tableAlignAfter,
   tableDeleteColumn,
   tableDeleteRow,
   tableInsertColumn,
@@ -83,7 +90,6 @@ import {
 } from './model/rich-text.ts';
 import type { NEditorLabels } from './labels.ts';
 import { formatLabel, pluralLabel, resolveLabels } from './labels.ts';
-import { injectStyles } from './styles.ts';
 import { FormatToolbar } from './ui/format-toolbar.ts';
 import { Gutter } from './ui/gutter.ts';
 import { IconPicker } from './ui/icon-picker.ts';
@@ -94,8 +100,8 @@ import type { AnchorRect, PortalTheme } from './ui/portal.ts';
 import { PORTAL_GAP_PX, holdsFocus, pinAnchor, setAnchorBand, setAnchorView } from './ui/portal.ts';
 import type { SlashCommand } from './ui/slash-menu.ts';
 import { SlashMenu } from './ui/slash-menu.ts';
-import type { TableCommand } from './ui/table-toolbar.ts';
-import { TableToolbar } from './ui/table-toolbar.ts';
+import type { TableAlignCommand, TableCommand } from './ui/table-toolbar.ts';
+import { ALIGN_COMMANDS, TableToolbar, isAlignCommand } from './ui/table-toolbar.ts';
 import type { MathRenderer } from './view/math.ts';
 import { Renderer, type BlockView } from './view/renderer.ts';
 import {
@@ -155,7 +161,11 @@ export interface NEditorOptions {
   editable?: boolean;
   /** Focus the first block on mount. Defaults to false. */
   autofocus?: boolean;
-  /** Set false to supply your own stylesheet. Defaults to true. */
+  /**
+   * Set false to supply your own stylesheet. Defaults to true, except from
+   * `@neditor/core/unstyled`, which carries no stylesheet to inject and throws
+   * if this is set to true.
+   */
   injectStyles?: boolean;
   /** Defaults to `auto`, which follows `prefers-color-scheme`. */
   theme?: PortalTheme;
@@ -210,6 +220,101 @@ export interface NEditorOptions {
    * any input (KaTeX does unless its `trust` option is enabled).
    */
   renderMath?: MathRenderer;
+  /**
+   * Offered the files a paste or a drop carries, before the editor reads it.
+   *
+   * Return `true` to take them: the editor then inserts nothing of that paste
+   * or drop, and the host inserts what it makes of the files, typically with
+   * {@link NEditor.insertBlocks} at `context.at` once an image is read or
+   * uploaded. Return anything else and the editor goes on as if there were no
+   * hook: it reads the HTML and plain text beside the files, and inserts
+   * nothing for the files themselves.
+   *
+   * Called only in an editable editor, and only when there are files. With a
+   * hook set, a drag carrying files is accepted anywhere over the editor, so a
+   * file let go of in its margin reaches the hook rather than the browser,
+   * which would open it in place of the page. An image copied from a web page
+   * often arrives as a file *and* as HTML naming the original; read `data`
+   * to choose. A hook that throws is reported to `onError` and counts as
+   * `false`.
+   */
+  onFiles?: (files: readonly File[], context: FilesContext) => boolean | void;
+  /**
+   * Offered every key pressed in the editor before the editor acts on it.
+   *
+   * Return `true` to take the key: the editor then does nothing with it, not
+   * even the slash menu's handling, and leaves `preventDefault` to you (the
+   * browser still types a character you did not cancel). Anything else and
+   * the editor handles the key as usual. It runs inside the editor's own
+   * `keydown` listener, so it does not depend on the order listeners were
+   * added in.
+   *
+   * It is offered keys an IME is composing with too (`event.isComposing`),
+   * and keys in a read-only view. Not offered: keys in the editor's own panels
+   * (the link editor, the equation popover and the like), nor the few the
+   * editor takes in the document's capture phase before any element hears
+   * them -- Escape during a pointer gesture, the Tab out after Escape twice,
+   * and a Backspace that would go back in history. A hook that throws is
+   * reported to `onError` and counts as `false`.
+   */
+  onKeyDown?: (event: KeyboardEvent, context: KeyContext) => boolean | void;
+}
+
+/** Where a key handed to {@link NEditorOptions.onKeyDown} was pressed. */
+export interface KeyContext {
+  /**
+   * The block holding the caret or range, or the block whose control (a
+   * to-do's checkbox, a toggle's chevron) holds focus. Null over a block
+   * selection, which {@link NEditor.getSelectedBlocks} names.
+   */
+  readonly blockId: string | null;
+  /** That block's type, or null with it. */
+  readonly blockType: BlockType | null;
+  /** In a table, the cell the caret is in. */
+  readonly cell?: CellCoords;
+}
+
+/** What {@link NEditorOptions.onFiles} is told about the files it is offered. */
+export interface FilesContext {
+  readonly source: 'paste' | 'drop';
+  /**
+   * Where the paste or drop would have put its content, to pass to
+   * {@link NEditor.insertBlocks} as `at` -- read when the event happened, so
+   * an insert after an asynchronous read still goes there. A range selected
+   * when a paste happened gives its end: `insertBlocks` never deletes. A
+   * drop in the margin, beside or below the blocks, gives the place a press
+   * there puts the caret: the nearest text, or below the last block, that
+   * block where it is an empty text block, else the end of the document.
+   * Null for a paste with neither a caret nor a block selection here.
+   */
+  readonly at: InsertPoint | null;
+  /** The paste's clipboard data or the drop's drag data, files and all. */
+  readonly data: DataTransfer;
+}
+
+/**
+ * A place in the document, for {@link NEditor.insertBlocks}.
+ *
+ * With `offset`, a place in the block's text -- in a table, the text of the
+ * cell `cell` names -- where the blocks go as a paste there would put them.
+ * Without one, or in a block that holds no text there (a divider, a table
+ * with no `cell`), the blocks go after the block and everything nested under
+ * it, at its depth.
+ */
+export interface InsertPoint {
+  readonly blockId: string;
+  readonly offset?: number;
+  readonly cell?: CellCoords;
+}
+
+/** Options for {@link NEditor.insertBlocks}. */
+export interface InsertBlocksOptions {
+  /**
+   * Where the blocks go. Without it: the reader's caret, or the end of a
+   * range they selected; after the last block of a block selection; with
+   * neither, the end of the document, in place of an empty paragraph there.
+   */
+  readonly at?: InsertPoint;
 }
 
 /** Where a table cell sits, row-major, as `data-cell="row:column"` carries it. */
@@ -765,7 +870,9 @@ type StringLabel = {
   [K in keyof NEditorLabels]: NEditorLabels[K] extends string ? K : never;
 }[keyof NEditorLabels];
 
-const TABLE_COMMAND_ANNOUNCEMENTS: Readonly<Record<TableCommand, StringLabel>> = {
+const TABLE_COMMAND_ANNOUNCEMENTS: Readonly<
+  Record<Exclude<TableCommand, TableAlignCommand>, StringLabel>
+> = {
   insertRowAbove: 'rowInsertedAbove',
   insertRowBelow: 'rowInsertedBelow',
   deleteRow: 'rowDeleted',
@@ -774,10 +881,42 @@ const TABLE_COMMAND_ANNOUNCEMENTS: Readonly<Record<TableCommand, StringLabel>> =
   deleteColumn: 'columnDeleted',
 };
 
+/** What each alignment announces, by the alignment a column is left with. */
+const ALIGN_ANNOUNCEMENTS: Readonly<Record<TableAlign | 'none', StringLabel>> = {
+  left: 'columnAlignedLeft',
+  center: 'columnAlignedCenter',
+  right: 'columnAlignedRight',
+  none: 'columnAlignmentCleared',
+};
+
+/**
+ * A table's alignment after a row or column command: a row command keeps it,
+ * a column command moves it with the columns ({@link tableAlignAfter}).
+ */
+function alignAfterTableCommand(
+  align: TableAlignment | undefined,
+  rows: TableRows,
+  command: Exclude<TableCommand, TableAlignCommand>,
+  column: number,
+): TableAlignment | undefined {
+  const { columns } = tableSize(rows);
+
+  switch (command) {
+    case 'insertColumnLeft':
+      return tableAlignAfter(align, columns, 'insert', column);
+    case 'insertColumnRight':
+      return tableAlignAfter(align, columns, 'insert', column + 1);
+    case 'deleteColumn':
+      return tableAlignAfter(align, columns, 'delete', column);
+    default:
+      return align;
+  }
+}
+
 /** Applies a row or column command to a grid. */
 function applyTableCommand(
   rows: TableRows,
-  command: TableCommand,
+  command: Exclude<TableCommand, TableAlignCommand>,
   row: number,
   column: number,
 ): TableRows {
@@ -995,6 +1134,18 @@ function edgeStep(clientY: number, top: number, bottom: number): number {
   }
 
   return 0;
+}
+
+/**
+ * A pasted block's text as it joins text already in a block. A numbered item
+ * that starts from a number of its own keeps that number as text, since the
+ * item's number goes with the block: `1986. A great year` pasted into a
+ * sentence lost its year.
+ */
+function textToJoin(block: Block): RichText {
+  return block.type === 'numbered_list' && block.start !== undefined
+    ? richConcat(richFromPlainText(`${block.start}. `), block.content)
+    : block.content;
 }
 
 /** The depth of the shallowest of some blocks: a fold, never a spread. */
@@ -1912,6 +2063,14 @@ function keepVisible(
 const MOUNTED = new WeakSet<HTMLElement>();
 
 /**
+ * How an entry point puts the stylesheet in, handed to the constructor. The
+ * main entry hands it `injectStyles`; `@neditor/core/unstyled` hands it
+ * nothing. The editor itself never imports the stylesheet, which is what keeps
+ * the string out of a bundle whose host loads `styles.css` instead.
+ */
+export type StyleInjector = (node: Document | ShadowRoot | Element, nonce?: string) => void;
+
+/**
  * A block-based rich-text editor.
  *
  * Plain DOM and plain classes: no framework, no virtual DOM, no runtime
@@ -1928,6 +2087,11 @@ export class NEditor {
   readonly #linkEditor: LinkEditor;
   readonly #mathEditor: MathEditor;
   readonly #emitter = new Emitter<NEditorEvents>();
+
+  /** The host's `onFiles`, offered the files of a paste or a drop. */
+  readonly #onFiles: NEditorOptions['onFiles'];
+  /** The host's `onKeyDown`, offered each key first. */
+  readonly #onKeyDown: NEditorOptions['onKeyDown'];
   readonly #useToolbar: boolean;
   readonly #history: History;
   readonly #labels: NEditorLabels;
@@ -2180,7 +2344,15 @@ export class NEditor {
     frame: number | null;
   } | null = null;
 
-  constructor(options: NEditorOptions) {
+  constructor(options: NEditorOptions, styles?: StyleInjector) {
+    // Before anything is mounted: a host that asked for styles this entry
+    // cannot give would otherwise get an editor that renders as bare boxes.
+    if (!styles && options.injectStyles === true) {
+      throw new Error(
+        '[neditor] `injectStyles: true` needs the stylesheet, which `@neditor/core/unstyled` does not carry: import `@neditor/core/styles.css`, or create the editor from `@neditor/core`.',
+      );
+    }
+
     const element =
       typeof options.element === 'string'
         ? globalThis.document?.querySelector<HTMLElement>(options.element)
@@ -2218,13 +2390,13 @@ export class NEditor {
     // `portalContainer` says.
     this.#portalRoot = options.portalContainer ?? defaultPortalContainer(element);
 
-    if (options.injectStyles ?? true) {
+    if (styles && (options.injectStyles ?? true)) {
       // Resolved from the mount point, so an editor inside a shadow root gets
       // its styles in that tree rather than a document head it cannot see.
-      injectStyles(element, options.styleNonce);
+      styles(element, options.styleNonce);
       // And again for the portals' tree. `injectStyles` is idempotent per root,
       // so this is a no-op in the ordinary case where they are the same tree.
-      injectStyles(this.#portalRoot, options.styleNonce);
+      styles(this.#portalRoot, options.styleNonce);
     }
 
     const theme = options.theme ?? 'auto';
@@ -2521,6 +2693,9 @@ export class NEditor {
     if (options.onError) {
       this.#emitter.setErrorHandler(options.onError);
     }
+
+    this.#onFiles = options.onFiles;
+    this.#onKeyDown = options.onKeyDown;
 
     if (options.onChange) {
       this.#emitter.on('change', options.onChange);
@@ -3614,6 +3789,212 @@ export class NEditor {
   }
 
   /**
+   * Inserts blocks as one undoable edit, as a paste of them would.
+   *
+   * The blocks go through `normalizeDocument`, so they are held to the same
+   * rules as a stored document -- an unsafe link or image source is dropped --
+   * and each gets a fresh id. Where they go is `options.at`
+   * ({@link InsertPoint}), or else the reader's caret, or the end of a range
+   * they selected, or after a block selection, or the end of the document;
+   * nothing is ever deleted to make room, not even a selected range. In text
+   * they land as a paste lands: a lone paragraph joins the text, others split
+   * the block, and a table cell or a code block takes their text. The caret
+   * then goes where a paste leaves it, so a host calling this after an
+   * asynchronous read moves the reader's caret.
+   *
+   * Returns `false`, changing nothing, in a read-only or destroyed editor,
+   * for an empty list, or where `at` names a block (or a cell) the document
+   * does not have, or a block the reader cannot see (inside a collapsed
+   * toggle), with an offset or without.
+   */
+  insertBlocks(blocks: readonly Block[], options: InsertBlocksOptions = {}): boolean {
+    if (!this.#canEdit() || !Array.isArray(blocks) || blocks.length === 0) {
+      return false;
+    }
+
+    const inserted = normalizeDocument({ blocks: [...blocks] }).blocks.map((block) => ({
+      ...block,
+      id: createBlockId(),
+    }));
+    const before = this.#blocks;
+    const at = options.at ?? this.#insertionPoint();
+
+    if (!at) {
+      this.#insertAtEnd(inserted);
+      return this.#blocks !== before;
+    }
+
+    const block = findBlock(this.#blocks, at.blockId);
+
+    // Not into a collapsed toggle, after a block or in its text: the reader
+    // would see nothing land, and their next undo would take back an edit
+    // they never saw.
+    if (!block || !this.#visible().some((visible) => visible.id === block.id)) {
+      return false;
+    }
+
+    const cell = isTableType(block.type) ? at.cell : undefined;
+
+    if (at.offset === undefined || isVoidType(block.type) || (isTableType(block.type) && !cell)) {
+      this.#insertAfter(block, inserted);
+      return this.#blocks !== before;
+    }
+
+    const target = this.#targetFor(block.id, cell);
+
+    if (!target) {
+      return false;
+    }
+
+    const length = richLength(this.#contentOf(target));
+    const offset = Number.isFinite(at.offset)
+      ? Math.min(Math.max(Math.trunc(at.offset), 0), length)
+      : length;
+
+    this.#insertForeignContent(target, '', '', undefined, false, inserted, {
+      start: offset,
+      end: offset,
+    });
+
+    return this.#blocks !== before;
+  }
+
+  /**
+   * Where a paste would go now, as an {@link InsertPoint}: after the last
+   * block of a block selection, or the end of the reader's caret or range in
+   * one of this editor's hosts. Null where there is neither.
+   */
+  #insertionPoint(): InsertPoint | null {
+    const last = this.#orderedSelection().at(-1);
+
+    if (last !== undefined) {
+      return { blockId: last };
+    }
+
+    const target = this.#selectionTarget();
+
+    return target
+      ? {
+          blockId: target.block.id,
+          offset: target.range.end,
+          ...(target.cell ? { cell: target.cell } : {}),
+        }
+      : null;
+  }
+
+  /**
+   * `insertBlocks` with nowhere named: as if the reader pressed below the
+   * last block and pasted -- into the last block where it is an empty
+   * paragraph on screen, else after everything, at depth 0.
+   */
+  #insertAtEnd(inserted: Block[]): void {
+    const last = this.#blocks.at(-1);
+    const target =
+      last?.type === 'paragraph' && last.depth === 0 && isRichEmpty(last.content)
+        ? this.#targetFor(last.id)
+        : null;
+
+    if (target) {
+      this.#insertForeignContent(target, '', '', undefined, false, inserted, { start: 0, end: 0 });
+      return;
+    }
+
+    this.#insertAfter(null, inserted);
+  }
+
+  /**
+   * Puts blocks directly after `anchor` and everything nested under it, at
+   * its depth, or at the end of the document at depth 0 where there is none.
+   *
+   * Afterwards, as a paste leaves it: what was a block selection selects the
+   * inserted blocks; otherwise the caret goes to the end of the last inserted
+   * block that holds text, or, with none, the inserted blocks are selected.
+   */
+  #insertAfter(anchor: Block | null, inserted: Block[]): void {
+    const index = anchor
+      ? findBlockIndex(this.#blocks, anchor.id) + 1 + descendantsOf(this.#blocks, anchor.id).length
+      : this.#blocks.length;
+    const depths = pastedDepths(inserted, anchor?.depth ?? 0);
+    const created = inserted.map((block, at) => ({ ...block, depth: depths[at]! }));
+    const ids = new Set(created.map((block) => block.id));
+    const blocks = keepVisible(
+      this.#blocks,
+      openPastedFolds(
+        normalizeDepths(this.#blocks.slice(0, index).concat(created, this.#blocks.slice(index))),
+        ids,
+        [this.#blocks[index]?.id],
+      ),
+    );
+    const blockMode = this.#selected.size > 0;
+
+    this.#commit(blocks);
+
+    // By id, as every landing after a commit: a `change` listener may have
+    // renamed the document under it.
+    const shown = this.#visible().filter((block) => ids.has(block.id));
+    const landing = blockMode
+      ? undefined
+      : [...shown].reverse().find((block) => canMergeText(block.type) && !isVoidType(block.type));
+
+    if (landing && this.focus(landing.id, CARET_END)) {
+      return;
+    }
+
+    if (shown.length > 0) {
+      this.#setBlockSelection(shown.map((block) => block.id));
+    } else if (blockMode) {
+      this.#clearBlockSelection();
+      this.#letGo();
+    }
+  }
+
+  /**
+   * Offers a paste's or a drop's files to the host's `onFiles`, and answers
+   * whether it took them.
+   */
+  #offerFiles(data: DataTransfer, source: 'paste' | 'drop', at: () => InsertPoint | null): boolean {
+    const hook = this.#onFiles;
+    const files = hook ? Array.from(data.files ?? []) : [];
+
+    if (!hook || files.length === 0) {
+      return false;
+    }
+
+    try {
+      return hook(files, { source, at: at(), data }) === true;
+    } catch (error) {
+      this.#emitter.report(error);
+      return false;
+    }
+  }
+
+  /**
+   * Replaces the `renderMath` the editor was created with, and draws every
+   * formula on screen again with it: inline formulas, display equations and
+   * an open equation popover's preview.
+   *
+   * For a typesetter that arrives after the editor, such as KaTeX fetched on
+   * first use: until then formulas show as TeX (pass nothing at creation, or
+   * a placeholder), and this draws them, flagging each display equation whose
+   * TeX the new renderer refuses. Only the pictures change: the document, the
+   * selection, undo history and `change` are untouched. `null` or `undefined`
+   * goes back to showing TeX. Does nothing once destroyed.
+   */
+  setRenderMath(renderer: MathRenderer | null | undefined): void {
+    if (this.#destroyed) {
+      return;
+    }
+
+    const next = typeof renderer === 'function' ? renderer : undefined;
+
+    this.#renderer.setRenderMath(next, this.#blocks);
+    this.#mathEditor.setRenderMath(next);
+    // A drawing is a different height from its TeX, so the gutter's block
+    // can have moved under it.
+    this.#refreshGutter();
+  }
+
+  /**
    * Converts a block to another type and puts the caret at its end.
    *
    * The slash menu's edit, but for three things: no image popover opens, the
@@ -3797,6 +4178,61 @@ export class NEditor {
     }
 
     this.#commit(updateBlock(this.#blocks, id, { icon: first }));
+  }
+
+  /**
+   * Names the language of the code block `id` (`'ts'`, `'c++'`), or with
+   * `null` or `''` names none. Returns `false`, changing nothing, for a block
+   * that is no code block, a language `isCodeLanguage` refuses, or an editor
+   * that cannot edit; `true` once the block names what was asked. One undo
+   * step, and a `change`, only where the language changes.
+   */
+  setCodeLanguage(id: string, language: string | null): boolean {
+    const block = findBlock(this.#blocks, id);
+    const named = language === '' ? null : language;
+
+    if (
+      !block ||
+      block.type !== 'code' ||
+      (named !== null && !isCodeLanguage(named)) ||
+      !this.#canEdit()
+    ) {
+      return false;
+    }
+
+    this.#commit(setCodeLanguage(this.#blocks, id, named));
+
+    return true;
+  }
+
+  /**
+   * Aligns column `column` (from 0, in the table's own order) of the table
+   * `id`: `'left'`, `'center'` or `'right'`, or `null` for the default.
+   * Returns `false`, changing nothing, for a block that is no table, a column
+   * it does not have, any other alignment, or an editor that cannot edit;
+   * `true` once the column is aligned as asked. One undo step, and a
+   * `change`, only where the alignment changes.
+   */
+  setTableAlign(id: string, column: number, align: TableAlign | null): boolean {
+    const block = findBlock(this.#blocks, id);
+
+    if (
+      !block?.rows ||
+      block.type !== 'table' ||
+      !(Number.isInteger(column) && column >= 0 && column < tableSize(block.rows).columns) ||
+      (align !== null && !isTableAlign(align)) ||
+      !this.#canEdit()
+    ) {
+      return false;
+    }
+
+    this.#commit(setTableAlign(this.#blocks, id, column, align));
+
+    if (this.#activeCell?.blockId === id && this.#activeCell.column === column) {
+      this.#tableToolbar.setAlign(align);
+    }
+
+    return true;
   }
 
   toggleTodo(id: string): void {
@@ -3994,7 +4430,6 @@ export class NEditor {
     this.#root.append(this.#liveRegion);
   }
 
-  /** Applies a new block array, re-renders, and notifies listeners. */
   /** The blocks a reader can see: everything not inside a collapsed toggle. */
   #visible(): Block[] {
     return visibleBlocks(this.#shown());
@@ -4018,6 +4453,7 @@ export class NEditor {
     });
   }
 
+  /** Applies a new block array, re-renders, and notifies listeners. */
   #applyBlocks(blocks: Block[]): void {
     // A handle drag aims at a gap by its index into the document it started
     // over. Once that document is gone -- an undo, a redo, any other commit
@@ -6326,9 +6762,7 @@ export class NEditor {
     this.#tableToolbarScrolledAway = false;
     this.#activeCell = { blockId: target.block.id, ...target.cell };
     this.#syncPortalDirection();
-    this.#tableToolbar.show((height) =>
-      this.#tableToolbarAnchor(view.root, target.content, height),
-    );
+    this.#showTableToolbar((height) => this.#tableToolbarAnchor(view.root, target.content, height));
   }
 
   /** Draws the table toolbar against `cell` of table `blockId`; false when either is gone. */
@@ -6339,8 +6773,17 @@ export class NEditor {
       return false;
     }
 
-    this.#tableToolbar.show((height) => this.#tableToolbarAnchor(view.root, cell, height));
+    this.#showTableToolbar((height) => this.#tableToolbarAnchor(view.root, cell, height));
     return true;
+  }
+
+  /** Shows the table toolbar with the active column's alignment pressed. */
+  #showTableToolbar(anchor: Parameters<TableToolbar['show']>[0]): void {
+    const active = this.#activeCell;
+    const block = active ? findBlock(this.#blocks, active.blockId) : undefined;
+
+    this.#tableToolbar.setAlign((active && block?.align?.[active.column]) ?? null);
+    this.#tableToolbar.show(anchor);
   }
 
   /**
@@ -6438,6 +6881,21 @@ export class NEditor {
       return;
     }
 
+    // Alignment is physical, as the glyphs are: no swap in a right-to-left
+    // table. Pressed for the alignment the column already has, the button
+    // clears it, and the caret goes home as for every other command.
+    if (isAlignCommand(command)) {
+      const wanted = ALIGN_COMMANDS[command];
+      const align = (block.align?.[active.column] ?? null) === wanted ? null : wanted;
+
+      this.#commit(setTableAlign(this.#blocks, block.id, active.column, align));
+      this.#announce(this.#labels[ALIGN_ANNOUNCEMENTS[align ?? 'none']]);
+      // Going home redraws the toolbar, pressed state and all.
+      this.#focusCell(block.id, active.row, active.column, CARET_END);
+
+      return;
+    }
+
     // The toolbar's left and right are what the reader sees. Columns run right
     // to left in an RTL table, so the visual left of a cell is the logical
     // index after it: inserting at the logical index put "left" on the right.
@@ -6456,7 +6914,13 @@ export class NEditor {
     // that is not. The caret still goes home, so the toolbar keeps its promise
     // to hand editing back to the cell it was invoked from.
     if (!sameRows(rows, next)) {
-      this.#commit(updateBlock(this.#blocks, block.id, { rows: next }));
+      const align = alignAfterTableCommand(block.align, rows, logical, active.column);
+
+      this.#commit(
+        this.#blocks.map((each) =>
+          each === block ? withTableAlign({ ...block, rows: next }, align) : each,
+        ),
+      );
       this.#announce(this.#labels[TABLE_COMMAND_ANNOUNCEMENTS[command]]);
     }
 
@@ -6562,7 +7026,7 @@ export class NEditor {
           this.#activeCell.selection.upper = true;
         }
         this.#syncPortalDirection();
-        this.#tableToolbar.show((height) =>
+        this.#showTableToolbar((height) =>
           this.#tableToolbarAnchor(view.root, target.content, height),
         );
         this.#tableToolbar.focusFirst();
@@ -11469,6 +11933,10 @@ export class NEditor {
     // handing it back to the browser.
     event.preventDefault();
 
+    if (this.#offerFiles(event.clipboardData, 'paste', () => this.#insertionPoint())) {
+      return;
+    }
+
     const html = event.clipboardData.getData('text/html');
     const plain = event.clipboardData.getData('text/plain');
     const own = event.clipboardData.getData(OWN_CLIPBOARD_TYPE);
@@ -11534,7 +12002,20 @@ export class NEditor {
    * in a read-only view or over anything else.
    */
   #handleDragOver = (event: DragEvent): void => {
-    if (!this.#editable || this.#resolve(event.target)) {
+    if (!this.#editable) {
+      return;
+    }
+
+    // With a host taking files, a file let go of anywhere over the editor is
+    // the host's: left to the browser, one dropped in the margin opened in
+    // place of the page.
+    if (this.#onFiles && event.dataTransfer?.types.includes('Files')) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'copy';
+      return;
+    }
+
+    if (this.#resolve(event.target)) {
       return;
     }
 
@@ -11585,6 +12066,14 @@ export class NEditor {
     const point = this.#caretFromPoint(event.clientX, event.clientY);
     const resolved = (point && this.#resolve(point.node)) ?? this.#resolve(event.target);
 
+    if (
+      this.#offerFiles(data, 'drop', () =>
+        this.#dropPoint(resolved, point, event.target, event.clientX, event.clientY),
+      )
+    ) {
+      return;
+    }
+
     if (!resolved) {
       // A picture, or a divider: no host of its own holds the point, so the
       // payload goes after that block, as a drop beside it would.
@@ -11603,6 +12092,76 @@ export class NEditor {
       () => this.#placeCaretForDrop(resolved, point),
     );
   };
+
+  /**
+   * Where a drop lands, as an {@link InsertPoint}: the place in the text the
+   * point names, or the end of the host the drop was aimed at; after a
+   * picture or a divider; anywhere else (the margin beside or below the
+   * blocks, a list marker) the place a press there puts the caret
+   * (`#handleRootMouseDown`), read without placing it. Null only with no
+   * block to land in.
+   */
+  #dropPoint(
+    resolved: ResolvedTarget | null,
+    point: CaretPoint | null,
+    target: EventTarget | null,
+    x: number,
+    y: number,
+  ): InsertPoint | null {
+    // The point's text only for a drop on a host: in the margin Firefox's and
+    // WebKit's hit test answers the nearest text too, where a press there
+    // goes by its own rule below.
+    if (resolved && this.#resolve(target)) {
+      const offset =
+        point && resolved.content.contains(point.node)
+          ? offsetAt(resolved.content, point.node, point.offset)
+          : richLength(this.#contentOf(resolved));
+
+      return {
+        blockId: resolved.block.id,
+        offset,
+        ...(resolved.cell ? { cell: resolved.cell } : {}),
+      };
+    }
+
+    const node = isNode(target) ? target : null;
+    const aim = this.#aimForPress(node, y);
+    const block = aim === null ? undefined : findBlock(this.#blocks, aim);
+
+    if (block) {
+      // As `#dropAfterTextless` puts a drop's content.
+      if (block.type === 'image' || isVoidType(block.type)) {
+        return { blockId: block.id };
+      }
+
+      const near = this.#caretNear(block.id, x, y, node);
+
+      return near
+        ? {
+            blockId: near.target.block.id,
+            offset: near.offset,
+            ...(near.target.cell ? { cell: near.target.cell } : {}),
+          }
+        : { blockId: block.id };
+    }
+
+    // Below the last block: into it where it is an empty text block, else
+    // after everything at depth 0, where a press there opens a paragraph.
+    // Never the caret the reader left before the drag, in another block.
+    const last = this.#visible().at(-1);
+
+    if (!last) {
+      return null;
+    }
+
+    if (canMergeText(last.type) && isRichEmpty(last.content)) {
+      return { blockId: last.id, offset: 0 };
+    }
+
+    const top = [...this.#blocks].reverse().find((item) => item.depth === 0) ?? last;
+
+    return { blockId: top.id };
+  }
 
   /**
    * A drop on a block that has no text host at the point -- an image's
@@ -11719,6 +12278,7 @@ export class NEditor {
     prepare?: () => void,
     own = false,
     fragment: Block[] | null = null,
+    range?: OffsetRange,
   ): void {
     // Our own fragment is runs, read from neither the HTML nor the plain text.
     const { blocks: pasted, fromHtml } = fragment
@@ -11788,7 +12348,7 @@ export class NEditor {
     // A cell holds text, so structure flattens rather than splitting the table.
     // Only the structure: marks and links render in a cell like anywhere else.
     if (inline !== null) {
-      this.#pasteInline(resolved, inline);
+      this.#pasteInline(resolved, inline, range);
       return;
     }
 
@@ -11799,7 +12359,7 @@ export class NEditor {
       html.length === 0 &&
       pasted.every((block) => block.type === 'paragraph' && block.depth === 0);
 
-    this.#pasteBlocks(resolved.block, resolved.content, pasted, lines);
+    this.#pasteBlocks(resolved.block, resolved.content, pasted, lines, range);
   }
 
   /**
@@ -11857,12 +12417,13 @@ export class NEditor {
       : { blocks: blocksFromMarkdown(plain), fromHtml: false };
   }
 
-  #pasteInline(target: ResolvedTarget, runs: RichText): void {
+  /** `range` is the reader's selection in the host where none is given. */
+  #pasteInline(target: ResolvedTarget, runs: RichText, given?: OffsetRange): void {
     if (isRichEmpty(runs)) {
       return;
     }
 
-    const range = getSelectionRange(target.content) ?? { start: 0, end: 0 };
+    const range = given ?? getSelectionRange(target.content) ?? { start: 0, end: 0 };
     const withoutSelection = richDelete(this.#contentOf(target), range.start, range.end);
     const next = richInsert(withoutSelection, range.start, runs);
 
@@ -11893,8 +12454,14 @@ export class NEditor {
    * payload beside `content`, so one is spliced in as a block of its own rather
    * than merged into a paragraph — and never handed text it cannot show.
    */
-  #pasteBlocks(target: Block, content: HTMLElement, pasted: Block[], lines = false): void {
-    const range = getSelectionRange(content) ?? { start: 0, end: 0 };
+  #pasteBlocks(
+    target: Block,
+    content: HTMLElement,
+    pasted: Block[],
+    lines = false,
+    given?: OffsetRange,
+  ): void {
+    const range = given ?? getSelectionRange(content) ?? { start: 0, end: 0 };
     const trimmed = richDelete(target.content, range.start, range.end);
     const [before, after] = richSplit(trimmed, range.start);
     const [first] = pasted;
@@ -11987,7 +12554,7 @@ export class NEditor {
       (!merges || pasted.length > 1)
     ) {
       const front = lastJoins ? pasted.slice(0, -1) : pasted;
-      const joined = lastJoins ? richConcat(lastPasted.content, after) : after;
+      const joined = lastJoins ? richConcat(textToJoin(lastPasted), after) : after;
       let blocks = richEquals(joined, target.content)
         ? this.#blocks
         : updateBlock(this.#blocks, target.id, { content: joined });
@@ -12009,7 +12576,7 @@ export class NEditor {
       // `keepVisible` holds that whatever later changes the depths -- every
       // structural commit goes through it.
       this.#commit(keepVisible(this.#blocks, normalizeDepths(blocks), [target.id]));
-      this.focus(target.id, lastJoins ? richLength(lastPasted.content) : 0);
+      this.focus(target.id, lastJoins ? richLength(textToJoin(lastPasted)) : 0);
       return;
     }
 
@@ -12056,7 +12623,10 @@ export class NEditor {
         ? null
         : createBlock(typeAfterSplit(target.type), after, target.depth + into);
 
-    let targetContent = merges ? richConcat(before, first.content) : before;
+    // Replaced, the block is the pasted item, number and all.
+    let targetContent = merges
+      ? richConcat(before, replaceable ? first.content : textToJoin(first))
+      : before;
 
     if (rehoused) {
       created = [...created, rehoused];
@@ -12195,7 +12765,10 @@ export class NEditor {
       }
     }
 
-    this.focus(target.id, richLength(before) + richLength(first.content));
+    this.focus(
+      target.id,
+      richLength(before) + richLength(replaceable ? first.content : textToJoin(first)),
+    );
   }
 
   /** Replaces the selected blocks with the clipboard's blocks. */
@@ -12262,6 +12835,32 @@ export class NEditor {
     return event.metaKey || (event.ctrlKey && !this.#applePlatform);
   }
 
+  /** Offers a key to the host's `onKeyDown`, and answers whether it took it. */
+  #offerKey(event: KeyboardEvent, aimedAt: EventTarget | null): boolean {
+    const hook = this.#onKeyDown;
+
+    if (!hook) {
+      return false;
+    }
+
+    // Over a block selection the key is aimed at the root, which names none.
+    const resolved = this.#resolve(aimedAt);
+    const blockId = resolved?.block.id ?? this.#renderer.blockIdFromNode(aimedAt as Node | null);
+    const block = blockId === undefined ? undefined : findBlock(this.#blocks, blockId);
+    const context: KeyContext = {
+      blockId: block?.id ?? null,
+      blockType: block?.type ?? null,
+      ...(resolved?.cell ? { cell: resolved.cell } : {}),
+    };
+
+    try {
+      return hook(event, context) === true;
+    } catch (error) {
+      this.#emitter.report(error);
+      return false;
+    }
+  }
+
   /** Mod+Z, Mod+Shift+Z and Mod+Y. True when the key was one of them. */
   #handleHistoryKeys(event: KeyboardEvent): boolean {
     if (!this.#shortcutModifier(event) || event.altKey) {
@@ -12301,6 +12900,7 @@ export class NEditor {
     // there: judged in the old one, it checked nothing, and every crossing
     // cost a second press.
     const crossed = this.#flushAfterKey();
+    const aimedAt = crossed ? (readSelection(this.#root)?.focusNode ?? null) : event.target;
 
     // The deletion this key's `beforeinput` asks for is the key's own
     // (`#deleteKey`), unless an IME is composing with it.
@@ -12321,6 +12921,13 @@ export class NEditor {
       event.metaKey
     ) {
       this.#goal = null;
+    }
+
+    // The host's next, before the editor acts on the key in any way. What is
+    // above only notes which key it was, which stays true of a key the host
+    // takes without cancelling it: the browser's own action follows.
+    if (this.#offerKey(event, aimedAt)) {
+      return;
     }
 
     // A composing IME delivers Enter, Escape, Backspace and arrows as ordinary
@@ -12355,9 +12962,7 @@ export class NEditor {
       return;
     }
 
-    const resolved = this.#resolve(
-      crossed ? (readSelection(this.#root)?.focusNode ?? null) : event.target,
-    );
+    const resolved = this.#resolve(aimedAt);
 
     if (!resolved || !this.#editable) {
       return;
@@ -13144,6 +13749,22 @@ export class NEditor {
       const index = findBlockIndex(this.#blocks, block.id);
       const opened = createBlock(typeAfterSplit(block.type), [], block.depth);
       let blocks = updateBlock(this.#blocks, block.id, { content: trimmed });
+
+      // The list's first number stays first: the line opened above a list
+      // from 5 is 5, and the item pushed down is 6.
+      if (block.start !== undefined) {
+        opened.start = block.start;
+        blocks = blocks.map((each) => {
+          if (each.id !== block.id) {
+            return each;
+          }
+
+          const { start: _moved, ...rest } = each;
+
+          return rest;
+        });
+      }
+
       blocks = insertBlockAt(blocks, index, opened);
 
       this.#commit(blocks);

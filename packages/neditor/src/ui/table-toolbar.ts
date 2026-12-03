@@ -1,4 +1,5 @@
 import type { NEditorLabels } from '../labels.ts';
+import type { TableAlign } from '../model/table.ts';
 import type { PortalTheme } from './portal.ts';
 import type { AnchorRect } from './portal.ts';
 import { createPortal, positionPortal } from './portal.ts';
@@ -17,7 +18,22 @@ export type TableCommand =
   | 'deleteRow'
   | 'insertColumnLeft'
   | 'insertColumnRight'
-  | 'deleteColumn';
+  | 'deleteColumn'
+  | TableAlignCommand;
+
+/** The three alignment buttons: each aligns the caret's column, or, pressed again, clears it. */
+export type TableAlignCommand = 'alignLeft' | 'alignCenter' | 'alignRight';
+
+/** What each alignment button sets. */
+export const ALIGN_COMMANDS: Readonly<Record<TableAlignCommand, TableAlign>> = {
+  alignLeft: 'left',
+  alignCenter: 'center',
+  alignRight: 'right',
+};
+
+export function isAlignCommand(command: TableCommand): command is TableAlignCommand {
+  return command in ALIGN_COMMANDS;
+}
 
 export interface TableToolbarHooks {
   onCommand(command: TableCommand): void;
@@ -43,6 +59,10 @@ function buttonsFor(labels: NEditorLabels): readonly ToolbarButton[] {
     { command: 'insertColumnLeft', glyph: '←+' },
     { command: 'insertColumnRight', glyph: '→+' },
     { command: 'deleteColumn', glyph: labels.deleteColumnGlyph },
+    // Physical, as the alignment is: the glyphs point where the text goes.
+    { command: 'alignLeft', glyph: '⇤' },
+    { command: 'alignCenter', glyph: '↔' },
+    { command: 'alignRight', glyph: '⇥' },
   ];
 }
 
@@ -61,7 +81,7 @@ export class TableToolbar {
     this.#element.setAttribute('aria-label', labels.tableToolbar);
 
     buttonsFor(labels).forEach((button, index) => {
-      if (index === 3) {
+      if (index === 3 || index === 6) {
         const separator = doc.createElement('div');
         separator.className = 'neditor-toolbar__separator';
         separator.setAttribute('aria-hidden', 'true');
@@ -71,12 +91,18 @@ export class TableToolbar {
       const node = doc.createElement('button');
       node.type = 'button';
       node.className = 'neditor-table-toolbar__button';
+      node.dataset.command = button.command;
       const name = labels[button.command];
       node.textContent = button.glyph;
       node.title = name;
       node.setAttribute('aria-label', name);
       // Roving tabindex: one stop for the whole toolbar, arrows move within it.
       node.tabIndex = -1;
+
+      if (isAlignCommand(button.command)) {
+        node.setAttribute('aria-pressed', 'false');
+      }
+
       node.addEventListener('click', () => {
         this.#hooks.onCommand(button.command);
       });
@@ -87,6 +113,17 @@ export class TableToolbar {
       this.#buttons.push(node);
       this.#element.append(node);
     });
+  }
+
+  /** Marks the button for the caret column's alignment as pressed, and the others not. */
+  setAlign(align: TableAlign | null): void {
+    for (const node of this.#buttons) {
+      const command = node.dataset.command as TableCommand | undefined;
+
+      if (command && isAlignCommand(command)) {
+        node.setAttribute('aria-pressed', String(ALIGN_COMMANDS[command] === align));
+      }
+    }
   }
 
   get element(): HTMLElement {

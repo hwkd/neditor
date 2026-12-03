@@ -1,6 +1,7 @@
 import { expect, MOD, test } from '../helpers/test.ts';
 import { EditorPage } from '../helpers/editor.ts';
 import { unguardedBackspaces, watchBackspace } from '../helpers/backspace.ts';
+import { copyFromPage } from '../helpers/clipboard.ts';
 
 /** `n` words of a-z prefixes from a seeded generator: the probes' text, line for line. */
 const seededWords = (n: number, seed: number): string => {
@@ -359,11 +360,13 @@ test.describe('16 · tables', () => {
     await expect(buttons.nth(1)).toBeFocused();
     await page.keyboard.press('ArrowLeft');
     await page.keyboard.press('ArrowLeft'); // wraps
-    await expect(buttons.nth(5)).toBeFocused();
+    // Six row and column commands, then the three alignment buttons.
+    await expect(buttons).toHaveCount(9);
+    await expect(buttons.nth(8)).toBeFocused();
     await page.keyboard.press('Home');
     await expect(buttons.nth(0)).toBeFocused();
     await page.keyboard.press('End');
-    await expect(buttons.nth(5)).toBeFocused();
+    await expect(buttons.nth(8)).toBeFocused();
     await page.keyboard.press('Escape');
     expect(await caretCell(editor)).toBe('2:2');
     await expect(editor.cell('tbl', 2, 2)).toBeFocused();
@@ -1809,8 +1812,10 @@ test.describe('16 · tables', () => {
       const toolbar = editor.portal('table-toolbar');
       await expect(toolbar, variant).toBeVisible();
 
+      // Over the pane and clear of the toolbar, which (fixed, outside the
+      // pane) would take the wheel itself: with nine buttons it reaches x 415.
       const wheel = async (by: number) => {
-        await page.mouse.move(400, 400);
+        await page.mouse.move(600, 400);
         for (let i = 0; i < 4; i++) {
           await page.mouse.wheel(0, by);
         }
@@ -3724,5 +3729,70 @@ test.describe('16 · tables', () => {
       const box = (await button.boundingBox())!;
       expect(box.x + box.width).toBeLessThanOrEqual(320);
     }
+  });
+
+  // The style is the view's; only a browser computes it over the stylesheet's
+  // own `text-align: start` for a cell.
+  test('TB15 the alignment buttons align the caret’s column, pressed again clear it, and say so', async ({
+    editor,
+    page,
+  }) => {
+    await editor.load({ doc: 'table' });
+    await editor.placeCaret('tbl', 0, 0, { row: 1, column: 1 });
+    const toolbar = editor.portal('table-toolbar');
+    const centre = toolbar.getByRole('button', { name: 'Align column centre' });
+    const aligned = () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll('.neditor-table :is(th, td)')]
+          .filter((cell) => cell.querySelector('[data-cell$=":1"]'))
+          .map((cell) => getComputedStyle(cell).textAlign),
+      );
+
+    await expect(centre).toHaveAttribute('aria-pressed', 'false');
+    await centre.click();
+
+    expect((await editor.blockData('tbl'))?.align).toEqual([null, 'center', null]);
+    expect(await aligned()).toEqual(['center', 'center', 'center']);
+    await expect(centre).toHaveAttribute('aria-pressed', 'true');
+    // Pressed is drawn, not only announced: a bar the unpressed buttons lack.
+    const shadow = (name: string) =>
+      toolbar
+        .getByRole('button', { name })
+        .evaluate((button) => getComputedStyle(button).boxShadow);
+    expect(await shadow('Align column centre')).not.toBe(await shadow('Align column left'));
+    expect(await editor.announcements()).toContain('Column aligned centre');
+    expect(await editor.markdown()).toContain('| --- | :---: | --- |');
+
+    // The caret is back in its cell: the next letter goes there.
+    await page.keyboard.type('x');
+    expect(await cellText(editor, 1, 1)).toBe('a2x');
+
+    await centre.click();
+    expect((await editor.blockData('tbl'))?.align).toBeUndefined();
+    expect(await aligned()).toEqual(['start', 'start', 'start']);
+    await expect(centre).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  test('TB16 a pasted table keeps its columns’ alignment, from Markdown and from HTML', async ({
+    editor,
+    page,
+  }) => {
+    await editor.load({ doc: 'empty' });
+    const tableAlign = async () =>
+      (await editor.doc()).blocks.filter((block) => block.type === 'table').map((b) => b.align);
+
+    await copyFromPage(page, MOD, { text: '| a | b | c |\n| :-: | --: | --- |\n| 1 | 2 | 3 |' });
+    await editor.placeCaret((await editor.ids())[0]!, 0);
+    await page.keyboard.press(`${MOD}+v`);
+    expect(await tableAlign()).toEqual([['center', 'right', null]]);
+
+    await editor.setDocument({ blocks: [{ id: 'p', type: 'paragraph', depth: 0, content: [] }] });
+    await copyFromPage(page, MOD, {
+      html: '<table><tr><th>a</th><th>b</th></tr><tr><td align="right">1</td><td style="text-align: center">2</td></tr></table>',
+      text: 'a\tb\n1\t2',
+    });
+    await editor.placeCaret('p', 0);
+    await page.keyboard.press(`${MOD}+v`);
+    expect(await tableAlign()).toEqual([['right', 'center']]);
   });
 });

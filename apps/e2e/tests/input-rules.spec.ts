@@ -5,6 +5,9 @@ const BLOCK_RULES: Array<[prefix: string, type: string, checked?: boolean]> = [
   ['# ', 'heading1'],
   ['## ', 'heading2'],
   ['### ', 'heading3'],
+  ['#### ', 'heading4'],
+  ['##### ', 'heading5'],
+  ['###### ', 'heading6'],
   ['- ', 'bulleted_list'],
   ['* ', 'bulleted_list'],
   ['+ ', 'bulleted_list'],
@@ -37,6 +40,21 @@ test.describe('04 · Markdown input rules', () => {
       expect((await editor.texts())[0]).toBe('after');
     });
   }
+
+  test('R1c a typed heading of each level is drawn as its own element', async ({
+    editor,
+    page,
+  }) => {
+    for (const level of [4, 5, 6]) {
+      await editor.load({ doc: 'empty' });
+      await editor.placeCaret('p1', 0);
+      await editor.type(`${'#'.repeat(level)} Deep`);
+      const drawn = page.getByRole('heading', { level, name: 'Deep' });
+      await expect(drawn).toBeVisible();
+      // The stylesheet's heading weight, not the browser's bold.
+      expect(await drawn.evaluate((element) => getComputedStyle(element).fontWeight)).toBe('600');
+    }
+  });
 
   test('R1b a rule keeps the text that followed the caret, formatting included', async ({
     editor,

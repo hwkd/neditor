@@ -127,7 +127,14 @@ export interface NEditorLabels {
    */
   deleteColumnGlyph: string;
   /**
-   * The word printed in the corner of a code block.
+   * The three alignment buttons, which align the caret's column, or clear
+   * its alignment when pressed again. Their visible text is an arrow.
+   */
+  alignLeft: string;
+  alignCenter: string;
+  alignRight: string;
+  /**
+   * The word printed in the corner of a code block that names no language.
    *
    * Drawn by the stylesheet, from an attribute the renderer sets. It used to be
    * a literal in the CSS, which put an English word on every code block in
@@ -214,6 +221,15 @@ export interface NEditorLabels {
   columnInsertedLeft: string;
   columnInsertedRight: string;
   columnDeleted: string;
+  /**
+   * Announced when an alignment button aligns a column, or clears it. Left
+   * out by a host that supplies any announcement older than these, nothing
+   * is said: the button's own pressed state still says it.
+   */
+  columnAlignedLeft: string;
+  columnAlignedCenter: string;
+  columnAlignedRight: string;
+  columnAlignmentCleared: string;
   changedTo: string;
   undone: string;
   redone: string;
@@ -244,6 +260,23 @@ export const DEFAULT_SLASH_COMMANDS: Record<BlockType, SlashCommandLabel> = {
     label: 'Heading 3',
     description: 'Small section heading.',
     keywords: ['heading', 'h3', 'small'],
+  },
+  // Not in the menu (`COMMAND_ORDER`): typed as `#### ` and read from
+  // Markdown and HTML. The label names the type in announcements.
+  heading4: {
+    label: 'Heading 4',
+    description: 'Fourth-level heading.',
+    keywords: ['heading', 'h4'],
+  },
+  heading5: {
+    label: 'Heading 5',
+    description: 'Fifth-level heading.',
+    keywords: ['heading', 'h5'],
+  },
+  heading6: {
+    label: 'Heading 6',
+    description: 'Sixth-level heading.',
+    keywords: ['heading', 'h6'],
   },
   bulleted_list: {
     label: 'Bulleted list',
@@ -338,6 +371,10 @@ const DEFAULT_ANNOUNCEMENTS = {
   columnInsertedLeft: 'Column inserted left',
   columnInsertedRight: 'Column inserted right',
   columnDeleted: 'Column deleted',
+  columnAlignedLeft: 'Column aligned left',
+  columnAlignedCenter: 'Column aligned centre',
+  columnAlignedRight: 'Column aligned right',
+  columnAlignmentCleared: 'Column alignment cleared',
   changedTo: 'Changed to {type}',
   undone: 'Undone',
   redone: 'Redone',
@@ -352,6 +389,9 @@ export const DEFAULT_LABELS: NEditorLabels = {
     heading1: 'Heading 1',
     heading2: 'Heading 2',
     heading3: 'Heading 3',
+    heading4: 'Heading 4',
+    heading5: 'Heading 5',
+    heading6: 'Heading 6',
     bulleted_list: 'List',
     numbered_list: 'List',
     todo: 'To-do',
@@ -416,13 +456,19 @@ export const DEFAULT_LABELS: NEditorLabels = {
   // is not a word of the name fails WCAG 2.5.3 -- a speech user saying
   // "col" matches nothing.
   deleteColumnGlyph: '⤫ column',
+  alignLeft: 'Align column left',
+  alignCenter: 'Align column centre',
+  alignRight: 'Align column right',
   codeBlockLabel: 'code',
   mathBlockLabel: 'TeX',
 
   ...DEFAULT_ANNOUNCEMENTS,
 };
 
-/** Announcements added after the live region was translatable (9 Nov 2026). */
+/**
+ * Announcements added after the live region was translatable: the cut,
+ * move, indent and duplicate ones (9 Nov 2026) and the column alignment ones.
+ */
 const ANNOUNCED_LATER = [
   'blockCut',
   'blocksCut',
@@ -432,9 +478,17 @@ const ANNOUNCED_LATER = [
   'blocksOutdented',
   'blockDuplicated',
   'blocksDuplicated',
+  'columnAlignedLeft',
+  'columnAlignedCenter',
+  'columnAlignedRight',
+  'columnAlignmentCleared',
 ] as const satisfies readonly (keyof typeof DEFAULT_ANNOUNCEMENTS)[];
 
-/** Every label introduced with `ANNOUNCED_LATER` (9 Nov 2026), announced or not. */
+/**
+ * Every label introduced after the live region was translatable, announced or
+ * not: `ANNOUNCED_LATER`, `textlessBlockSelectedNamed`, `blockTypeNames`,
+ * `imageUrl`.
+ */
 const INTRODUCED_LATER: ReadonlySet<string> = new Set<keyof NEditorLabels>([
   ...ANNOUNCED_LATER,
   'textlessBlockSelectedNamed',
@@ -519,6 +573,10 @@ export function resolveLabels(overrides?: Partial<NEditorLabels>): NEditorLabels
     ...later('blocksOutdented'),
     ...later('blockDuplicated'),
     ...later('blocksDuplicated'),
+    ...later('columnAlignedLeft'),
+    ...later('columnAlignedCenter'),
+    ...later('columnAlignedRight'),
+    ...later('columnAlignmentCleared'),
     placeholders: { ...DEFAULT_LABELS.placeholders, ...overrides?.placeholders },
     // Per entry, like placeholders: translating one command must not blank the
     // other fourteen. And per field within an entry: `labels` is a runtime

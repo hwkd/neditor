@@ -72,7 +72,7 @@ test.describe('11 · clipboard', () => {
       await page.locator('#paste-target').click();
       await page.keyboard.press(`${MOD}+v`);
       await expect(page.locator('#paste-target')).toHaveValue(
-        '- Level zero\n\n  - Level one\n\n    - Level two',
+        '- Level zero\n  - Level one\n    - Level two',
       );
 
       // Read the HTML flavour the editor wrote, from inside a second real copy.
@@ -152,6 +152,30 @@ test.describe('11 · clipboard', () => {
       await second.content('p1').click();
       await page.keyboard.press(`${MOD}+v`);
       expect(shape(await second.doc())).toEqual(shape(await editor.doc()));
+    });
+
+    test('C11b a code block keeps its language through copy and paste, and its corner shows it', async ({
+      editor,
+      page,
+    }) => {
+      await editor.load({ mount: 'two', doc: 'empty' });
+      await editor.setDocument({
+        blocks: [{ id: 'code', type: 'code', depth: 0, content: [{ text: 'x' }], language: 'ts' }],
+      });
+      const corner = (index: number) =>
+        page
+          .locator('.neditor-block__pre')
+          .nth(index)
+          .evaluate((pre) => getComputedStyle(pre, '::before').content);
+      expect(await corner(0)).toBe('"ts"');
+      await page.evaluate(() => window.__e2e.editor.selectBlocks(['code']));
+      await page.keyboard.press(`${MOD}+c`);
+      const second = editor.other();
+      await second.content('p1').click();
+      await page.keyboard.press(`${MOD}+v`);
+      const pasted = (await second.doc()).blocks.find((block) => block.type === 'code');
+      expect(pasted?.language).toBe('ts');
+      expect(await corner(1)).toBe('"ts"');
     });
   });
 

@@ -33,7 +33,7 @@ export class MathEditor {
   readonly #message: string;
   readonly #removeButton: HTMLButtonElement;
   readonly #hooks: MathEditorHooks;
-  readonly #renderMath: MathRenderer | undefined;
+  #renderMath: MathRenderer | undefined;
 
   #open = false;
   /** Finds the anchor again after a scroll or resize (`reposition`). */
@@ -142,6 +142,15 @@ export class MathEditor {
 
   get element(): HTMLElement {
     return this.#element;
+  }
+
+  /** Draws with `renderer` from now on, and the open preview again now. */
+  setRenderMath(renderer: MathRenderer | undefined): void {
+    this.#renderMath = renderer;
+
+    if (this.#open) {
+      this.#draw();
+    }
   }
 
   get isOpen(): boolean {
