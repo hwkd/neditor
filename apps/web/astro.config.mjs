@@ -3,7 +3,8 @@ import { defineConfig } from 'astro/config';
 
 export default defineConfig({
   // The GitHub Pages build (.github/workflows/pages.yml) serves the site from
-  // a sub-path. Dev and the e2e suite keep the root.
+  // a sub-path. Dev and the e2e suite keep the root, so no check sees a path
+  // written from '/': build every public path from import.meta.env.BASE_URL.
   site: process.env.PAGES_SITE,
   base: process.env.PAGES_BASE ?? '/',
   vite: {
