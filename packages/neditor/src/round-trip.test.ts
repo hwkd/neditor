@@ -2419,7 +2419,7 @@ describe('open items', () => {
       b({ type: 'bulleted_list', depth: 1, content: t('q') }),
       b({ type: 'code', depth: 2, content: t('a\n  b') }),
     ];
-    expect(toMarkdown({ blocks })).toBe('- p\n\n  - q\n\n    ```\n    a\n      b\n    ```');
+    expect(toMarkdown({ blocks })).toBe('- p\n  - q\n\n    ```\n    a\n      b\n    ```');
     expect(shape(throughMarkdown(blocks))).toEqual(shape(start(blocks)));
   });
 

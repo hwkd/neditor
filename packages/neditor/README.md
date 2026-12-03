@@ -2664,6 +2664,13 @@ readable that still parses back:
 | To-do                    | `- [ ] text` / `- [x] text`                      | `☐ ` / `☑ ` and the text, state in `data-neditor-checked` |
 | Depth outside a list     | indentation                                      | `data-neditor-depth` (a margin is drawn too)              |
 
+List items that follow one another are written on consecutive lines (a tight
+list); every other block is separated by a blank line. A blank line also stays
+before a list item wherever another Markdown reader would otherwise run it into
+the block above: after a paragraph, quote or picture nested under an item,
+before an empty item, and before a numbered list that opens at a number other
+than 1, which CommonMark lets interrupt nothing. Both forms read back the same.
+
 Elsewhere a callout still reads as a quote and a toggle as a list item; a
 `<details>` pasted from anywhere else becomes a toggle, open when it says
 `open`, with its body nested one level under it. The callout's icon is bracketed rather than merely leading so

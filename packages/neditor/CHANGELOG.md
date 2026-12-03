@@ -45,6 +45,19 @@
   `columnAlignedRight`, `columnAlignmentCleared`) and three button labels. A
   host that validates stored documents itself must accept the new field.
 
+### Changed output
+
+- **Markdown lists are written tight.** `toMarkdown` puts list items that
+  follow one another on consecutive lines (`- a` / `- b`), as most editors
+  write them, where it used to put a blank line between every block. A blank
+  line stays wherever another reader would otherwise run the item into the
+  block before it: after a paragraph, quote or picture nested under an item,
+  before an empty item, and before a numbered list that opens at a number
+  other than 1. Stored lists change on their next save. This reader takes both
+  forms the same; checked against CommonMark's and markdown-it's on 60,000
+  random documents, the tight form never nests anything differently, and it
+  now keeps an item nested in an empty one, which the blank line moved out.
+
 ## 0.2.0 (2026-12-02)
 
 Found by the end-to-end suite (`apps/e2e`, `docs/e2e-progress.md`) and its audits. Behaviour

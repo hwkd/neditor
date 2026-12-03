@@ -2583,6 +2583,57 @@ export function richToMarkdown(
 }
 
 /** Serializes the document to Markdown. Useful for copy/paste and export. */
+const LIST_ITEM_TYPES = new Set<BlockType>(['bulleted_list', 'numbered_list', 'todo']);
+
+/**
+ * Whether the list item at `index` is written on the line right after the
+ * block before it, as a tight list, rather than after a blank line.
+ *
+ * Only where every CommonMark reader still starts the item there. The block
+ * before must be a list item too: after a paragraph, quote or picture nested
+ * under an item, the same line would be read as more of that block's text. And
+ * the item must be one that may interrupt a paragraph: a bullet or a to-do, or
+ * a numbered item that goes on with a list or opens one at 1 -- `5. x` right
+ * under `- a` is more of `a`'s text to every other reader. An empty item
+ * cannot interrupt one either, so it keeps its blank line.
+ */
+function tightAfter(
+  blocks: readonly Block[],
+  index: number,
+  numbers: ReadonlyMap<string, number>,
+): boolean {
+  const block = blocks[index]!;
+  const before = blocks[index - 1]!;
+
+  if (!LIST_ITEM_TYPES.has(block.type) || !LIST_ITEM_TYPES.has(before.type)) {
+    return false;
+  }
+
+  if (block.type !== 'todo' && isRichEmpty(block.content)) {
+    return false;
+  }
+
+  if (block.type !== 'numbered_list') {
+    return true;
+  }
+
+  // The nearest block above at this item's depth or shallower: a numbered
+  // item at the same depth means this one goes on with its list.
+  for (let at = index - 1; at >= 0; at -= 1) {
+    const above = blocks[at]!;
+
+    if (above.depth <= block.depth) {
+      if (above.depth === block.depth && above.type === 'numbered_list') {
+        return true;
+      }
+
+      break;
+    }
+  }
+
+  return (numbers.get(block.id) ?? 1) === 1;
+}
+
 export function toMarkdown(doc: NEditorDocument): string {
   const numbers = computeListNumbers(doc.blocks);
   // Where the children of the latest block at each depth start. A child sits
@@ -2591,8 +2642,7 @@ export function toMarkdown(doc: NEditorDocument): string {
   // every other reader ended the list and left the child outside it.
   const columns: number[] = [];
 
-  return doc.blocks
-    .map((block) => {
+  const written = doc.blocks.map((block) => {
       let column = 0;
 
       for (let level = 0; level < block.depth; level += 1) {
@@ -2601,8 +2651,7 @@ export function toMarkdown(doc: NEditorDocument): string {
 
       columns.length = block.depth;
       columns[block.depth] =
-        column +
-        (block.type === 'numbered_list' ? String(numbers.get(block.id) ?? 1).length + 2 : 2);
+      column + (block.type === 'numbered_list' ? String(numbers.get(block.id) ?? 1).length + 2 : 2);
 
       const indent = ' '.repeat(column);
       // A code block is literal: its text must not be re-escaped as Markdown.
@@ -2725,8 +2774,15 @@ export function toMarkdown(doc: NEditorDocument): string {
         default:
           return `${indent}${text}`;
       }
-    })
-    .join('\n\n');
+  });
+
+  return written.reduce(
+    (markdown, line, index) =>
+      index === 0
+        ? line
+        : `${markdown}${tightAfter(doc.blocks, index, numbers) ? '\n' : '\n\n'}${line}`,
+    '',
+  );
 }
 
 export { isRichEmpty };
