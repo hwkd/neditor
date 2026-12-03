@@ -52,7 +52,7 @@ Run `vp run ready` (check, test, build). `vp -C apps/web run check` additionally
 
 - **TypeScript stays on 6.x.** `@astrojs/check` peer-depends on `^5 || ^6`.
 - **Do not alias `vite` to `@voidzero-dev/vite-plus-core`.** Astro 7 drives its own Vite 8; the alias resolves `vite` to a 0.x version Astro cannot use. `vitest` is pinned to the exact version Vite+ bundles and should stay pinned.
-- `vp pack` emits `index.mjs` / `index.cjs` / `index.d.mts` / `index.d.cts`, the same four for `model`, and shared chunks. The `exports` map in `packages/neditor/package.json` matches those names (`.`, `./model`, `./styles.css`) — update both together.
+- `vp pack` emits `index.mjs` / `index.cjs` / `index.d.mts` / `index.d.cts`, the same four for `model` and `unstyled`, and shared chunks. The `exports` map in `packages/neditor/package.json` matches those names (`.`, `./model`, `./unstyled`, `./styles.css`) — update both together. `index.ts` and `unstyled.ts` both re-export `surface.ts` and differ only in the stylesheet: a new export goes in `surface.ts`.
 
 ## Document model
 
@@ -884,6 +884,8 @@ A selection the editor writes back itself (the carry, the unlock) is noted (`#ow
 ## Styles
 
 - **Styles live as a string in `src/styles.ts` and are injected at runtime.** This is what lets the package work with no CSS loader. Theme through the custom properties on `.neditor`.
+- **Only the main entry carries the string.** `editor.ts` never imports `styles.ts`: the entry hands the constructor its injector (`StyleInjector`), and `@neditor/core/unstyled` hands it none. `emit-css.mjs` fails the build if any other output file holds the stylesheet. _Why:_ `injectStyles: false` stopped the injection but every host still downloaded the string.
+- **The string's CSS comments are the source's record, not the product's.** The build strips them (`scripts/strip-css-comments.ts`, a `vp pack` plugin), and `emit-css.mjs` fails the build if `dist` still has one. Write reasons as CSS comments in the string freely. _Why:_ a minifier never enters a string, so they were 7.4 KB of the stylesheet's 11.9 KB gzipped, in every bundle.
 - **The dark token blocks are held at `.neditor`'s own specificity by `:where()`**, so a host's `.neditor { --neditor-* }` rule, which comes after the injected sheet, wins in every theme.
 - **The library stylesheet goes _first_ in its container**, because it is a default and the page overrides it.
 - **A widget that flips its own ink has to own the ground it flips it onto.** _Why:_ the dark theme redefined every foreground and left `--neditor-surface` transparent, so on an ordinary light-only host page the whole document rendered at 1.00:1.

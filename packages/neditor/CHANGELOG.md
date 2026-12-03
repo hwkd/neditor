@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **`@neditor/core/unstyled`**: the main entry's API without the stylesheet
+  string, for a host that loads `@neditor/core/styles.css` itself. Its editor
+  never injects, and `injectStyles: true` throws. `injectStyles: false` on the
+  main entry stops the injection but still bundles the string; this entry
+  leaves it out (about 4.5 KB gzipped).
+
+### Changed
+
+- **Smaller bundles.** The stylesheet string no longer carries its source
+  comments: 45 KB became 25 KB (11.9 KB gzipped became 4.5 KB), in every
+  bundle and in `dist/styles.css`. The rules are unchanged: compared parsed in
+  Chromium, Firefox and WebKit, they are identical.
+
 ## 0.2.0 (2026-12-02)
 
 Found by the end-to-end suite (`apps/e2e`, `docs/e2e-progress.md`) and its audits. Behaviour

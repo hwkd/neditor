@@ -1,5 +1,7 @@
 import { defineConfig } from 'vite-plus';
 
+import { stripStyleComments } from './scripts/strip-css-comments.ts';
+
 /**
  * The public types name DOM globals — `HTMLElement` and `ShadowRoot` on the
  * options, `Document`, `Node`, `Element` and `DocumentFragment` across the
@@ -26,11 +28,13 @@ const DTS_LIB_REFERENCE = '/// <reference lib="dom" />';
 
 export default defineConfig({
   pack: {
-    // Two entries. `src/model.ts` is the DOM-free half, and it exists so the
+    // Three entries. `src/model.ts` is the DOM-free half, and it exists so the
     // banner below does not have to reach the consumers who cannot take it --
-    // see the note there. `scripts/check-dts.mjs` compiles a consumer against
-    // each, the model one with no `dom` lib at all.
-    entry: ['src/index.ts', 'src/model.ts'],
+    // see the note there. `src/unstyled.ts` is the main entry without the
+    // stylesheet string, for a host that loads `styles.css`. `scripts/
+    // check-dts.mjs` compiles a consumer against each, the model one with no
+    // `dom` lib at all.
+    entry: ['src/index.ts', 'src/model.ts', 'src/unstyled.ts'],
     format: ['esm', 'cjs'],
     dts: true,
     // Off deliberately: tsdown embeds every source file in the map, so shipping
@@ -42,6 +46,9 @@ export default defineConfig({
     // price for keeping this declarative rather than rewriting files by hand
     // in a build hook.
     banner: { dts: DTS_LIB_REFERENCE },
+    // The stylesheet string's comments are the source's record, not the
+    // product's: see `scripts/strip-css-comments.ts`.
+    plugins: [stripStyleComments()],
   },
   test: {
     include: ['src/**/*.test.ts'],

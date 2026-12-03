@@ -48,6 +48,15 @@ export const named = (
   sc: SlashCommand, sl: SlashCommandLabel, tr: TableRows, tx: TextRun,
   mr: MathRenderer,
 ) => [b, t, c, d, l, th, o, r, s, sc, sl, tr, tx, mr] as const;
+
+// The unstyled entry: the same API, and the same editor type, so code written
+// against one entry takes an editor made by the other.
+import { NEditor as BareEditor, createEditor as createBare } from '@neditor/core/unstyled';
+import type { NEditorOptions as BareOptions } from '@neditor/core/unstyled';
+export const bare = (o: BareOptions) => createBare(o);
+export const bareCell = (...a: Parameters<BareEditor['focusRange']>) => a[3];
+export const either = (e: BareEditor): NEditor => e;
+export const back = (e: NEditor): BareEditor => e;
 `;
 
 // The point of the `./model` entry: it names no DOM type, so it must compile
