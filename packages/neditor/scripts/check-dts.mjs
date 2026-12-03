@@ -31,7 +31,7 @@ import type {
   Block, BlockType, CellCoords, NEditorDocument, NEditorLabels, NEditorOptions,
   NEditorTheme, OffsetRange, RichText, SelectionState, SlashCommand,
   SlashCommandLabel, TableRows, TextRun, MathRenderer, InsertPoint,
-  InsertBlocksOptions, FilesContext,
+  InsertBlocksOptions, FilesContext, KeyContext,
 } from '@neditor/core';
 
 export const cell = (...a: Parameters<NEditor['focusRange']>) => a[3];
@@ -45,12 +45,13 @@ export const drawnWith = (...a: Parameters<NonNullable<NEditorOptions['renderMat
 export const richWith = (...a: Parameters<typeof renderRichText>) => a[2];
 export const insertWith = (...a: Parameters<NEditor['insertBlocks']>) => a[1]?.at;
 export const offered = (...a: Parameters<NonNullable<NEditorOptions['onFiles']>>) => a[1].at;
+export const keyedWith = (...a: Parameters<NonNullable<NEditorOptions['onKeyDown']>>) => a[1];
 export const named = (
   b: Block, t: BlockType, c: CellCoords, d: NEditorDocument, l: NEditorLabels,
   th: NEditorTheme, o: OffsetRange, r: RichText, s: SelectionState,
   sc: SlashCommand, sl: SlashCommandLabel, tr: TableRows, tx: TextRun,
-  mr: MathRenderer, ip: InsertPoint, io: InsertBlocksOptions, fc: FilesContext,
-) => [b, t, c, d, l, th, o, r, s, sc, sl, tr, tx, mr, ip, io, fc] as const;
+  mr: MathRenderer, ip: InsertPoint, io: InsertBlocksOptions, fc: FilesContext, kc: KeyContext,
+) => [b, t, c, d, l, th, o, r, s, sc, sl, tr, tx, mr, ip, io, fc, kc] as const;
 `;
 
 // The point of the `./model` entry: it names no DOM type, so it must compile

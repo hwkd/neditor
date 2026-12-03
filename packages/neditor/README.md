@@ -196,6 +196,7 @@ bare package URL with a 200 rather than a redirect, so the response URL stays at
 | `styleNonce`      | `string`                                   | —                    | `nonce` for the injected `<style>`, for a strict `style-src`.        |
 | `renderMath`      | `(tex, { displayMode }) => string \| Node` | —                    | Draws TeX. See [Math](#math). Without it, TeX is shown as source.    |
 | `onFiles`         | `(files, context) => boolean`              | —                    | Offered a paste's or a drop's files. See [Files](#files).            |
+| `onKeyDown`       | `(event, context) => boolean`              | —                    | Offered each key first. See [Your own keys](#your-own-keys).         |
 
 ¹ A fraction is truncated, `Infinity` keeps every step, and `NaN` or a
 non-number takes the default.
@@ -1653,6 +1654,43 @@ and Safari and bold in Firefox. For that character the editor cancels the
 browser's `beforeinput` and no `input` event follows; `change` fires as for any
 other edit. A composition is never taken over.
 
+### Your own keys
+
+The `onKeyDown` option is offered every key pressed in the editor before the
+editor acts on it, inside the editor's own `keydown` listener, so a binding of
+yours never depends on which listener was added first:
+
+```js
+const editor = createEditor({
+  element: '#editor',
+  onKeyDown(event, { blockType }) {
+    // ⌘/Ctrl+Enter saves, except in a to-do, where it toggles the check.
+    if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || event.isComposing)
+      return false;
+    if (blockType === 'todo') return false;
+    event.preventDefault();
+    save();
+    return true;
+  },
+});
+```
+
+- **Return `true`** to take the key: the editor does nothing with it, the
+  slash menu included. Cancelling it is yours: a key you take and do not
+  `preventDefault` still gets the browser's own action. Anything else, and the
+  editor handles the key as usual. A hook that throws is reported to `onError`
+  and counts as `false`.
+- **`context`** is `{ blockId, blockType, cell? }`: the block holding the caret
+  or range, or the block whose control (a to-do's checkbox, a toggle's chevron)
+  holds focus, and in a table the cell. Over a block selection both are `null`;
+  `getSelectedBlocks()` names the blocks.
+- **Every key is offered**, keys an IME is composing with (`event.isComposing`)
+  and keys in a read-only view included. Not offered: keys in the editor's own
+  panels (the link editor, the equation popover and the like), and the few the
+  editor takes in the document's capture phase before any element hears them:
+  `Escape` during a pointer gesture, the `Tab` out after `Escape` twice, and a
+  `Backspace` that would go back in history.
+
 ## Block types
 
 `paragraph`, `heading1`, `heading2`, `heading3`, `heading4`, `heading5`,
@@ -2909,7 +2947,7 @@ entry only: `NEditorOptions`, `NEditorEvents`, `NEditorLabels`,
 `SlashCommandLabel`, `NEditorTheme`, `SelectionState`, `OffsetRange`,
 `CellCoords`, `SlashCommand`, `MathRenderOptions`, `MathRenderer`,
 `RenderOptions`, `HtmlReadOptions`, `InsertPoint`, `InsertBlocksOptions`,
-`FilesContext`.
+`FilesContext`, `KeyContext`.
 
 `blocksFromHtml` returns the blocks as the HTML states them: a depth may exceed
 the limit or skip a level. Pass them through `normalizeDocument` (as

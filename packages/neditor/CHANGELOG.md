@@ -60,6 +60,10 @@
   editor reads it, with the place it would have landed (`FilesContext`).
   Returning `true` takes them; with a hook set, a file drag is accepted
   anywhere over the editor.
+- **The `onKeyDown` option** is offered every key pressed in the editor before
+  the editor acts on it, with the block it was pressed in (`KeyContext`).
+  Returning `true` takes the key. It runs inside the editor's own listener, so
+  a host binding no longer depends on listener order.
 
 ### Changed output
 

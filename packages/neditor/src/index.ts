@@ -24,6 +24,7 @@ export type {
   FilesContext,
   InsertBlocksOptions,
   InsertPoint,
+  KeyContext,
   NEditorEvents,
   NEditorOptions,
   SelectionState,
