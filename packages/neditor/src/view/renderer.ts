@@ -1059,6 +1059,7 @@ export class Renderer {
 
     if (block.type === 'table' && view.cells && view.cellKeys) {
       this.#updateCells(view, block.rows ?? []);
+      this.#alignCells(view, block);
     }
 
     if (content && !isVoidType(block.type) && block.type !== 'table') {
@@ -1076,6 +1077,24 @@ export class Renderer {
 
     if (block.type === 'math') {
       this.#updateMathPreview(view, block.content);
+    }
+  }
+
+  /**
+   * Each column's alignment, on its `<th>` and `<td>`s: a style the
+   * stylesheet does not have to know, and which a copy of the view carries
+   * to the clipboard reader.
+   */
+  #alignCells(view: BlockView, block: Block): void {
+    for (const row of view.cells ?? []) {
+      row.forEach((host, column) => {
+        const cell = host.parentElement;
+        const align = block.align?.[column] ?? '';
+
+        if (cell && cell.style.textAlign !== align) {
+          cell.style.textAlign = align;
+        }
+      });
     }
   }
 

@@ -410,6 +410,8 @@ set in the source's `dragstart`.
 - TB7 Escape in a cell selects the table; Mod+A: cell, then all blocks.
 - TB8 `toolbar:false` still shows the table toolbar; a wide table scrolls horizontally without breaking the page.
 - TB9 Table Markdown is a GFM table. (Typing runs per cell for undo are covered by H2.)
+- TB15 The alignment buttons align the caret's column (computed `text-align`, `aria-pressed`, the announcement, the Markdown colons), give the caret back to its cell, and pressed again clear it.
+- TB16 A pasted table keeps its columns' alignment, from Markdown delimiter colons and from HTML `align` / `text-align`.
 
 ### 17 · Read-only — `read-only.spec.ts` (P0)
 

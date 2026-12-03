@@ -21,6 +21,18 @@
   exported beside it: `MAX_DEPTH` (new), `MAX_LIST_START`, `MAX_TABLE_ROWS`,
   `MAX_TABLE_COLUMNS`. It is never stricter than the editor: every document
   `normalizeDocument` returns passes.
+- **Table columns can be aligned.** A table may carry `align`, one entry per
+  column (`'left'`, `'center'`, `'right'` or `null`), physical as in Markdown
+  and HTML. The table toolbar has three buttons for the caret's column, and
+  `editor.setTableAlign(id, column, align)` does it from code. Markdown reads
+  and writes GFM's delimiter colons (`:---:`), where before they were dropped;
+  HTML reads and writes each cell's `text-align` (and reads the `align`
+  attribute). Column inserts and deletes move the alignment with the columns.
+  New exports: `isTableAlign`, `tableAlignAfter` (for hosts that drive the
+  grid operations themselves), and the types `TableAlign` and `TableAlignment`;
+  four new announcements (`columnAlignedLeft`, `columnAlignedCenter`,
+  `columnAlignedRight`, `columnAlignmentCleared`) and three button labels. A
+  host that validates stored documents itself must accept the new field.
 
 ## 0.2.0 (2026-12-02)
 

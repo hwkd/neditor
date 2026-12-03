@@ -6,8 +6,8 @@ import {
   isListStart,
   normalizeCalloutIcon,
 } from '../model/document.ts';
-import type { TableRows } from '../model/table.ts';
-import { splitTableRows } from '../model/table.ts';
+import type { TableAlign, TableAlignment, TableRows } from '../model/table.ts';
+import { normalizeTableAlign, splitTableRows, tableSize } from '../model/table.ts';
 import { sanitizeReadImageUrl, sanitizeReadUrl } from '../util/url.ts';
 import type { RichText } from '../model/rich-text.ts';
 import {
@@ -258,6 +258,19 @@ function isAlignmentLine(line: string | undefined): boolean {
   const cells = splitTableRow(line);
 
   return cells.length > 0 && cells.every((cell) => TABLE_DIVIDER_CELL.test(cell));
+}
+
+/** A delimiter cell's alignment: GFM's colons, `:---` left, `:---:` centre, `---:` right. */
+function cellAlign(cell: string): TableAlign | null {
+  const left = cell.startsWith(':');
+  const right = cell.length > 1 && cell.endsWith(':');
+
+  return left && right ? 'center' : left ? 'left' : right ? 'right' : null;
+}
+
+/** The alignment a table's delimiter row (its second line) gives each column. */
+function parseTableAlign(lines: readonly string[]): TableAlignment {
+  return splitTableRow(lines[1] ?? '').map(cellAlign);
 }
 
 function parseTableLines(lines: readonly string[]): TableRows {
@@ -1652,9 +1665,18 @@ export function blocksFromMarkdown(text: string): Block[] {
     if (rows.length > 0) {
       // One block per grid: a table longer than a block may hold goes on in
       // the next one, where it used to be cut at the cap.
+      const align = parseTableAlign(collected);
+
       for (const grid of splitTableRows(rows)) {
         const block = createBlock('table', [], tableDepth);
         block.rows = grid;
+
+        const aligned = normalizeTableAlign(align, tableSize(grid).columns);
+
+        if (aligned) {
+          block.align = aligned;
+        }
+
         blocks.push(block);
       }
 

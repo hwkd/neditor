@@ -262,3 +262,76 @@ export function tableStep(
 
   return { row: Math.floor(index / columns), column: index % columns };
 }
+
+/**
+ * How a column's text is aligned: the three a GFM delimiter row can say
+ * (`:---`, `:---:`, `---:`). Physical, as Markdown and HTML have them: `left`
+ * is left in a right-to-left table too.
+ */
+export type TableAlign = 'left' | 'center' | 'right';
+
+/** A table's alignment, one entry per column; `null` is the default. */
+export type TableAlignment = (TableAlign | null)[];
+
+export function isTableAlign(value: unknown): value is TableAlign {
+  return value === 'left' || value === 'center' || value === 'right';
+}
+
+/**
+ * `value` as the alignment of a table `columns` wide: one entry per column,
+ * anything that is not a {@link TableAlign} read as `null`, cut or padded to
+ * the width. `undefined` where no column is aligned, so a table that aligns
+ * nothing holds no field, and two that look the same stay deeply equal.
+ */
+export function normalizeTableAlign(value: unknown, columns: number): TableAlignment | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+
+  const align = Array.from({ length: columns }, (_, index): TableAlign | null =>
+    isTableAlign(value[index]) ? value[index] : null,
+  );
+
+  return align.some((entry) => entry !== null) ? align : undefined;
+}
+
+/**
+ * The alignment after a column command on a grid `columns` wide, as
+ * {@link tableInsertColumn} and {@link tableDeleteColumn} change its columns:
+ * an inserted column is not aligned, a deleted one takes its alignment with
+ * it, and the last column emptied in place keeps none.
+ */
+export function tableAlignAfter(
+  align: readonly (TableAlign | null)[] | undefined,
+  columns: number,
+  command: 'insert' | 'delete',
+  at: number,
+): TableAlignment | undefined {
+  if (!align) {
+    return undefined;
+  }
+
+  const next = Array.from({ length: columns }, (_, index) => align[index] ?? null);
+
+  if (command === 'insert') {
+    if (columns >= MAX_TABLE_COLUMNS) {
+      return normalizeTableAlign(next, columns);
+    }
+
+    next.splice(Math.max(0, Math.min(at, next.length)), 0, null);
+
+    return normalizeTableAlign(next, columns + 1);
+  }
+
+  if (!(Number.isInteger(at) && at >= 0 && at < columns)) {
+    return normalizeTableAlign(next, columns);
+  }
+
+  if (columns <= MIN_TABLE_SIZE) {
+    return undefined;
+  }
+
+  next.splice(at, 1);
+
+  return normalizeTableAlign(next, columns - 1);
+}

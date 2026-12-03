@@ -17,8 +17,14 @@ import {
   richLength,
   richToPlainText,
 } from '../model/rich-text.ts';
-import type { TableRows } from '../model/table.ts';
-import { MAX_TABLE_COLUMNS, splitTableRows } from '../model/table.ts';
+import type { TableAlign, TableAlignment, TableRows } from '../model/table.ts';
+import {
+  MAX_TABLE_COLUMNS,
+  isTableAlign,
+  normalizeTableAlign,
+  splitTableRows,
+  tableSize,
+} from '../model/table.ts';
 import { normalizeControlCharacters } from '../input/line-breaks.ts';
 import { sanitizeReadImageUrl, sanitizeReadUrl, sanitizeUrl } from '../util/url.ts';
 import type { MathRenderer } from './math.ts';
@@ -1839,7 +1845,11 @@ const LIST_ATTR = 'data-neditor-list';
 const TODO_ATTR = 'data-neditor-checked';
 
 /** `<thead>` for the header row, `<tbody>` for the rest. */
-function tableSections(doc: Document, rows: TableRows): HTMLElement[] {
+function tableSections(
+  doc: Document,
+  rows: TableRows,
+  align: TableAlignment | undefined,
+): HTMLElement[] {
   const [header, ...body] = rows;
 
   if (!header) {
@@ -1849,9 +1859,18 @@ function tableSections(doc: Document, rows: TableRows): HTMLElement[] {
   const buildRow = (cells: readonly RichText[], tag: string): HTMLElement => {
     const tr = doc.createElement('tr');
 
-    for (const cell of cells) {
+    for (const [column, cell] of cells.entries()) {
       const container = doc.createElement(tag);
       container.style.whiteSpace = 'pre-wrap';
+
+      // On every cell of the column, as GFM writes it, and as a style: an
+      // `align` attribute is obsolete, and a page's own `td` rule beats it.
+      const aligned = align?.[column];
+
+      if (aligned) {
+        container.style.textAlign = aligned;
+      }
+
       container.append(renderRichText(doc, cell, { breaks: true }));
       tr.append(container);
     }
@@ -1954,7 +1973,7 @@ export function blocksToHtml(doc: Document, blocks: readonly Block[]): string {
       }
 
       if (block.type === 'table') {
-        element.append(...tableSections(doc, block.rows ?? []));
+        element.append(...tableSections(doc, block.rows ?? [], block.align));
         host.append(element);
         continue;
       }
@@ -5913,6 +5932,23 @@ function spanOf(cell: Element, name: 'colspan' | 'rowspan', most: number): numbe
 }
 
 /**
+ * How a pasted cell aligns its text: its inline `text-align`, else its
+ * (obsolete, still written) `align` attribute, where either is one of the
+ * three a table can hold. `start`, `end` and `justify` are none of them.
+ */
+function alignOf(cell: Element): TableAlign | null {
+  const styled = (cell as HTMLElement).style?.textAlign?.trim().toLowerCase();
+
+  if (styled) {
+    return isTableAlign(styled) ? styled : null;
+  }
+
+  const attribute = cell.getAttribute('align')?.trim().toLowerCase();
+
+  return isTableAlign(attribute) ? attribute : null;
+}
+
+/**
  * Reads a `<table>` into a grid, each cell in the column and row the page
  * drew it in; `splitTableRows` squares off ragged rows, and makes a further
  * table block of every `MAX_TABLE_ROWS` rows past the first.
@@ -6053,6 +6089,13 @@ function pushTable(out: Block[], element: Element, depth: number): void {
     return true;
   };
 
+  // Each column's alignment, by the column a cell starts in: its first body
+  // cell's, else its first header cell's. A body cell first, because a
+  // browser's own copy can write a header cell's centring, which is only the
+  // stylesheet's default for one.
+  const bodyAlign = new Map<number, TableAlign | null>();
+  const headerAlign = new Map<number, TableAlign | null>();
+
   for (const [rowIndex, row] of rowElements.entries()) {
     const cells: Array<readonly [number, RichText]> = [];
     const added: Covered[] = [];
@@ -6100,6 +6143,12 @@ function pushTable(out: Block[], element: Element, depth: number): void {
 
         if (keeps(at)) {
           cells.push([at, text]);
+
+          const aligns = tag === 'TD' ? bodyAlign : headerAlign;
+
+          if (!aligns.has(at)) {
+            aligns.set(at, alignOf(cell));
+          }
 
           if (until > rowIndex + 1) {
             added.push({ from: at, to, until });
@@ -6154,10 +6203,19 @@ function pushTable(out: Block[], element: Element, depth: number): void {
   // rest was in no block. The rows were placed above as one table, so a cell
   // spanning rows across the cut still covers its column past it.
   const tableDepth = depthOf(element, depth);
+  const align = kept.map((column) =>
+    bodyAlign.has(column) ? bodyAlign.get(column)! : (headerAlign.get(column) ?? null),
+  );
   const tables = splitTableRows(rows).map((grid) => {
     const block = createBlock('table', [], tableDepth);
 
     block.rows = grid;
+
+    const aligned = normalizeTableAlign(align, tableSize(grid).columns);
+
+    if (aligned) {
+      block.align = aligned;
+    }
 
     return block;
   });
