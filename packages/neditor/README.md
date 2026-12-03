@@ -3,6 +3,8 @@
 A block-based rich-text editor in vanilla JavaScript. No framework, no runtime
 dependencies, no build step required on your side.
 
+**Try it in the browser: <https://hwkd.github.io/neditor/>**
+
 ```bash
 pnpm add @neditor/core
 ```

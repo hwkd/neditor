@@ -34,6 +34,7 @@ test.describe('27 · demo site smoke', () => {
       [
         'bulleted_list',
         'callout',
+        'code',
         'divider',
         'heading1',
         'heading2',

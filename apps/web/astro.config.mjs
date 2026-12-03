@@ -2,6 +2,10 @@
 import { defineConfig } from 'astro/config';
 
 export default defineConfig({
+  // The GitHub Pages build (.github/workflows/pages.yml) serves the site from
+  // a sub-path. Dev and the e2e suite keep the root.
+  site: process.env.PAGES_SITE,
+  base: process.env.PAGES_BASE ?? '/',
   vite: {
     server: {
       // Set by the e2e suite (see apps/e2e/playwright.config.ts): a port Vite
