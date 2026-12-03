@@ -997,6 +997,18 @@ function edgeStep(clientY: number, top: number, bottom: number): number {
   return 0;
 }
 
+/**
+ * A pasted block's text as it joins text already in a block. A numbered item
+ * that starts from a number of its own keeps that number as text, since the
+ * item's number goes with the block: `1986. A great year` pasted into a
+ * sentence lost its year.
+ */
+function textToJoin(block: Block): RichText {
+  return block.type === 'numbered_list' && block.start !== undefined
+    ? richConcat(richFromPlainText(`${block.start}. `), block.content)
+    : block.content;
+}
+
 /** The depth of the shallowest of some blocks: a fold, never a spread. */
 export function shallowest(blocks: readonly Block[]): number {
   // Spread into `Math.min`, a paste of 140,000 list items overflowed the
@@ -11987,7 +11999,7 @@ export class NEditor {
       (!merges || pasted.length > 1)
     ) {
       const front = lastJoins ? pasted.slice(0, -1) : pasted;
-      const joined = lastJoins ? richConcat(lastPasted.content, after) : after;
+      const joined = lastJoins ? richConcat(textToJoin(lastPasted), after) : after;
       let blocks = richEquals(joined, target.content)
         ? this.#blocks
         : updateBlock(this.#blocks, target.id, { content: joined });
@@ -12009,7 +12021,7 @@ export class NEditor {
       // `keepVisible` holds that whatever later changes the depths -- every
       // structural commit goes through it.
       this.#commit(keepVisible(this.#blocks, normalizeDepths(blocks), [target.id]));
-      this.focus(target.id, lastJoins ? richLength(lastPasted.content) : 0);
+      this.focus(target.id, lastJoins ? richLength(textToJoin(lastPasted)) : 0);
       return;
     }
 
@@ -12056,7 +12068,10 @@ export class NEditor {
         ? null
         : createBlock(typeAfterSplit(target.type), after, target.depth + into);
 
-    let targetContent = merges ? richConcat(before, first.content) : before;
+    // Replaced, the block is the pasted item, number and all.
+    let targetContent = merges
+      ? richConcat(before, replaceable ? first.content : textToJoin(first))
+      : before;
 
     if (rehoused) {
       created = [...created, rehoused];
@@ -12195,7 +12210,10 @@ export class NEditor {
       }
     }
 
-    this.focus(target.id, richLength(before) + richLength(first.content));
+    this.focus(
+      target.id,
+      richLength(before) + richLength(replaceable ? first.content : textToJoin(first)),
+    );
   }
 
   /** Replaces the selected blocks with the clipboard's blocks. */
@@ -13144,6 +13162,22 @@ export class NEditor {
       const index = findBlockIndex(this.#blocks, block.id);
       const opened = createBlock(typeAfterSplit(block.type), [], block.depth);
       let blocks = updateBlock(this.#blocks, block.id, { content: trimmed });
+
+      // The list's first number stays first: the line opened above a list
+      // from 5 is 5, and the item pushed down is 6.
+      if (block.start !== undefined) {
+        opened.start = block.start;
+        blocks = blocks.map((each) => {
+          if (each.id !== block.id) {
+            return each;
+          }
+
+          const { start: _moved, ...rest } = each;
+
+          return rest;
+        });
+      }
+
       blocks = insertBlockAt(blocks, index, opened);
 
       this.#commit(blocks);

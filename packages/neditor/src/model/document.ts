@@ -60,6 +60,14 @@ export interface Block {
   depth: number;
   /** Only meaningful for `todo` blocks. */
   checked?: boolean;
+  /**
+   * Only meaningful for `numbered_list` blocks: the number the item is drawn
+   * with when it begins a list (no numbered item before it at its depth in
+   * the same run). On an item that continues a list it is ignored, and
+   * `normalizeDocument` drops it. A whole number from 0 to
+   * {@link MAX_LIST_START}; absent means 1.
+   */
+  start?: number;
   /** Only meaningful for `callout` blocks. One character as a reader sees it, usually an emoji. */
   icon?: string;
   /** Only meaningful for `toggle` blocks. Hides everything nested under it. */
@@ -119,6 +127,18 @@ export const DEFAULT_CALLOUT_ICON = '\u{1F4A1}';
  * {@link normalizeDepths} applies it, which every structural edit runs through.
  */
 export const MAX_DEPTH = 32;
+
+/**
+ * The largest number a numbered list can start from: nine digits, the most an
+ * ordered list marker may have in CommonMark. Past it `1234567890. x` is no
+ * list item to any reader, so it is read as text.
+ */
+export const MAX_LIST_START = 999_999_999;
+
+/** Whether `value` is a number a numbered list can start from. */
+export function isListStart(value: unknown): value is number {
+  return Number.isInteger(value) && (value as number) >= 0 && (value as number) <= MAX_LIST_START;
+}
 
 /** Every type the editor can render. Anything else is coerced to a paragraph. */
 const BLOCK_TYPES = new Set<BlockType>([
@@ -716,6 +736,12 @@ export function normalizeDocument(doc: Partial<NEditorDocument> | undefined): NE
         normalized.checked = block.checked === true;
       }
 
+      // 1 is what an item with none is drawn from, so it is not kept: two
+      // lists that look the same stay deeply equal.
+      if (normalized.type === 'numbered_list' && isListStart(block.start) && block.start !== 1) {
+        normalized.start = block.start;
+      }
+
       if (normalized.type === 'callout') {
         normalized.icon = normalizeCalloutIcon(block.icon) ?? DEFAULT_CALLOUT_ICON;
       }
@@ -742,7 +768,9 @@ export function normalizeDocument(doc: Partial<NEditorDocument> | undefined): NE
 
   // Imported documents have never been through the indent invariant that every
   // internal edit maintains, so establish it here rather than trusting it.
-  return blocks.length > 0 ? { blocks: normalizeDepths(blocks) } : createEmptyDocument();
+  return blocks.length > 0
+    ? { blocks: withoutIdleStarts(normalizeDepths(blocks)) }
+    : createEmptyDocument();
 }
 
 export function findBlockIndex(blocks: readonly Block[], id: string): number {
@@ -829,6 +857,10 @@ export function setBlockType(blocks: readonly Block[], id: string, type: BlockTy
       next.checked = block.checked ?? false;
     } else {
       delete next.checked;
+    }
+
+    if (type !== 'numbered_list') {
+      delete next.start;
     }
 
     if (type === 'callout') {
@@ -949,7 +981,8 @@ export function typeAfterSplit(type: BlockType): BlockType {
 
 /**
  * Numbers consecutive `numbered_list` blocks at the same depth, the way an
- * ordered list restarts once another block type interrupts it.
+ * ordered list restarts once another block type interrupts it. A list counts
+ * from its first item's `start`, or 1.
  */
 export function computeListNumbers(blocks: readonly Block[]): Map<string, number> {
   const numbers = new Map<string, number>();
@@ -975,12 +1008,44 @@ export function computeListNumbers(blocks: readonly Block[]): Map<string, number
       }
     }
 
-    const next = (counters.get(block.depth) ?? 0) + 1;
+    const counted = counters.get(block.depth);
+    const next = counted !== undefined ? counted + 1 : isListStart(block.start) ? block.start : 1;
     counters.set(block.depth, next);
     numbers.set(block.id, next);
   }
 
   return numbers;
+}
+
+/**
+ * `blocks` without the `start` of an item that continues a list, where nothing
+ * draws it. Blocks that change are copies.
+ */
+function withoutIdleStarts(blocks: Block[]): Block[] {
+  const numbered = new Set<number>();
+
+  return blocks.map((block) => {
+    for (const depth of [...numbered]) {
+      if (block.type === 'numbered_list' ? depth > block.depth : depth >= block.depth) {
+        numbered.delete(depth);
+      }
+    }
+
+    if (block.type !== 'numbered_list') {
+      return block;
+    }
+
+    const continues = numbered.has(block.depth);
+    numbered.add(block.depth);
+
+    if (!continues || block.start === undefined) {
+      return block;
+    }
+
+    const { start: _idle, ...rest } = block;
+
+    return rest;
+  });
 }
 
 /* -------------------------------------------------------------------------- */

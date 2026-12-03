@@ -12188,15 +12188,44 @@ describe('a relative href or src is no URL (CB1)', () => {
   });
 });
 
-describe('an ordered list keeps the numbers the model cannot draw (CB3)', () => {
+describe('an ordered list keeps the numbers it was drawn with (CB3)', () => {
   const shownHtml = (html: string): Array<readonly [string, number, string]> =>
     blocksFromHtml(document, html).map((b) => [b.type, b.depth, blockText(b)]);
+  const starts = (html: string): Array<number | null> =>
+    blocksFromHtml(document, html).map((b) => b.start ?? null);
 
-  test('<ol start="5"> keeps 5 and 6 as text', () => {
+  test('<ol start="5"> is a list from 5', () => {
     expect(shownHtml('<ol start="5"><li>five</li><li>six</li></ol>')).toEqual([
-      ['paragraph', 0, '5. five'],
-      ['paragraph', 0, '6. six'],
+      ['numbered_list', 0, 'five'],
+      ['numbered_list', 0, 'six'],
     ]);
+    expect(starts('<ol start="5"><li>five</li><li>six</li></ol>')).toEqual([5, null]);
+  });
+
+  test('a start the model cannot hold keeps its numbers as text', () => {
+    expect(shownHtml('<ol start="-1"><li>a</li><li>b</li></ol>')).toEqual([
+      ['paragraph', 0, '-1. a'],
+      ['paragraph', 0, '0. b'],
+    ]);
+    expect(shownHtml('<ol start="1000000000"><li>a</li></ol>')).toEqual([
+      ['paragraph', 0, '1000000000. a'],
+    ]);
+    // Adjacent lists are one run in the model, so the second cannot start at 5.
+    expect(shownHtml('<ol><li>a</li></ol><ol start="5"><li>b</li></ol>')).toEqual([
+      ['numbered_list', 0, 'a'],
+      ['paragraph', 0, '5. b'],
+    ]);
+  });
+
+  test('the writer writes a list’s start and reads it back', () => {
+    const blocks: Block[] = [
+      { id: 'a', type: 'numbered_list', depth: 0, content: [{ text: 'five' }], start: 5 },
+      { id: 'b', type: 'numbered_list', depth: 0, content: [{ text: 'six' }] },
+    ];
+    const html = blocksToHtml(document, blocks);
+
+    expect(html).toContain('start="5"');
+    expect(starts(html)).toEqual([5, null]);
   });
 
   test('a start the model draws anyway stays a list', () => {
@@ -12214,12 +12243,15 @@ describe('an ordered list keeps the numbers the model cannot draw (CB3)', () => 
     ]);
   });
 
-  test('a nested list from 4 keeps its number; its parent list stays one', () => {
-    expect(shownHtml('<ol><li>a<ol start="4"><li>s</li></ol></li><li>b</li></ol>')).toEqual([
+  test('a nested list from 4 starts at 4; its parent list stays one', () => {
+    const html = '<ol><li>a<ol start="4"><li>s</li></ol></li><li>b</li></ol>';
+
+    expect(shownHtml(html)).toEqual([
       ['numbered_list', 0, 'a'],
-      ['paragraph', 1, '4. s'],
+      ['numbered_list', 1, 's'],
       ['numbered_list', 0, 'b'],
     ]);
+    expect(starts(html)).toEqual([null, 4, null]);
   });
 
   test('the writer’s own start is the number it drew, so its lists come back lists', () => {

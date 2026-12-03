@@ -3,6 +3,7 @@ import {
   DEFAULT_CALLOUT_ICON,
   MAX_DEPTH,
   createBlock,
+  isListStart,
   normalizeCalloutIcon,
 } from '../model/document.ts';
 import type { TableRows } from '../model/table.ts';
@@ -1506,10 +1507,9 @@ function trimRich(content: RichText, start: boolean, end: boolean): RichText {
 }
 
 /**
- * The number a Markdown or HTML ordered list's item was written with, which
- * the model cannot hold: it numbers consecutive items from 1
- * (`computeListNumbers`). `first` marks the first item of an HTML `<ol>`; a
- * Markdown list starts wherever the numbering does.
+ * The number a Markdown or HTML ordered list's item was written with.
+ * `first` marks the first item of an HTML `<ol>`; a Markdown list starts
+ * wherever the numbering does.
  */
 export interface WrittenNumber {
   readonly marker: string;
@@ -1518,15 +1518,15 @@ export interface WrittenNumber {
 }
 
 /**
- * Keeps the numbers a list was written with where the model would draw
- * others: every item of a list whose first item it would not draw with its
- * written number -- `5. five` / `6. six`, `<ol start="5">`, `1986. A great
- * year` -- becomes a paragraph that keeps its number as text, in place.
- * Renumbered, "step 5" after a note became "1.", and a dated line pasted into
- * a sentence lost its year. A list drawn as written -- from 1, or the writer's
- * `start`, which is the number it was drawn with -- stays a list. In place,
- * since a kept list is a run of paragraphs, which restart the numbering
- * after it as a list's own end does.
+ * Draws each list with the numbers it was written with. A list that begins
+ * the model's run -- `5. five` / `6. six`, `<ol start="5">` -- keeps its first
+ * number as the item's `start`. Where the model cannot draw the written
+ * number, every item of that list becomes a paragraph that keeps its number
+ * as text, in place: a start past `MAX_LIST_START` or below 0, or an `<ol>`
+ * whose items would continue the list before it (`<ol>…</ol><ol start="5">`
+ * draws one run). Renumbered, "step 5" after a note became "1.". In place,
+ * since a kept list is a run of paragraphs, which restart the numbering after
+ * it as a list's own end does.
  */
 export function keepWrittenNumbers(
   blocks: Block[],
@@ -1554,8 +1554,17 @@ export function keepWrittenNumbers(
     let counter = counters.get(block.depth);
 
     if (counter === undefined || number?.first === true) {
-      const drawn = (counter !== undefined && !counter.keep ? counter.count : 0) + 1;
-      counter = { count: drawn, keep: number !== undefined && number.value !== drawn };
+      // After a kept list the model's run begins here: its items are paragraphs.
+      const begins = counter === undefined || counter.keep;
+
+      if (begins && number !== undefined && number.value !== 1 && isListStart(number.value)) {
+        block.start = number.value;
+        counter = { count: number.value, keep: false };
+      } else {
+        const drawn = (begins ? 0 : counter!.count) + 1;
+        counter = { count: drawn, keep: number !== undefined && number.value !== drawn };
+      }
+
       counters.set(block.depth, counter);
     } else {
       counter.count += 1;
@@ -1781,7 +1790,15 @@ export function blocksFromMarkdown(text: string): Block[] {
       continue;
     }
 
-    const prefix = matchBlockPrefix(line);
+    let prefix = matchBlockPrefix(line);
+
+    // An ordered list interrupts a line of prose only from 1 (CommonMark), so
+    // a dated line wrapped under a sentence -- `in\n1986. A great year` --
+    // is that prose's text, not a list from 1986.
+    if (prefix?.type === 'numbered_list' && above !== null && Number.parseInt(line, 10) !== 1) {
+      prefix = null;
+    }
+
     let type = prefix?.type ?? 'paragraph';
     let rest = prefix?.rest ?? line;
     let icon: string | undefined;

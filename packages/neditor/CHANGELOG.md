@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **A numbered list can start from any number.** A `numbered_list` item that
+  begins a list may carry `start` (a whole number from 0 to the new
+  `MAX_LIST_START`, 999,999,999); the list counts on from it. Markdown
+  `5. five` / `6. six` and HTML `<ol start="5">` are read as a list from 5,
+  where before they became paragraphs with the numbers as text, and
+  `toMarkdown` and `blocksToHtml` write the start back (`5.`,
+  `<ol start="5">`). As in CommonMark, only `1.` starts a list under a line of
+  prose. A host that validates stored documents itself must accept the new
+  field.
+
 ## 0.2.0 (2026-12-02)
 
 Found by the end-to-end suite (`apps/e2e`, `docs/e2e-progress.md`) and its audits. Behaviour

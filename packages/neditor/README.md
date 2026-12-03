@@ -829,9 +829,10 @@ the moment the third dash is typed; `***` waits for the space after it, because
 - **A block rule fires only in a paragraph**, never in a heading, a list item,
   a quote or a table cell. So a to-do is typed `[] `, `[ ] ` or `[x] `, not
   `- [ ] `: the `- ` has already made a bullet.
-- `1. ` stands for any number: typing `1986. ` makes a numbered item too, and
-  it is drawn `1.`, unlike a paste, which keeps `1986. A great year` as a
-  paragraph.
+- `1. ` stands for any number: typing `1986. ` makes a numbered item too,
+  numbered on from the list it joins or from 1. Typing sets no start number;
+  a paste of `1986. A great year` keeps it (see
+  [Plain text is Markdown](#plain-text-is-markdown)).
 - A prefix typed in front of existing text converts the block and keeps the
   text. `---` makes the divider and moves the text into a paragraph after it;
   `$$` and ` ``` ` take it as the block's literal text.
@@ -1655,8 +1656,8 @@ above, a divider or an image included. Toggles and callouts are the two that
 own their children (below).
 
 **Converting a block** (`setBlockType`, the command menu) keeps its text where
-the new type can hold it, and nothing else of the old type: `checked`, `icon`,
-`collapsed`, `src`, `alt` and `rows` are dropped unless the new type holds
+the new type can hold it, and nothing else of the old type: `checked`, `start`,
+`icon`, `collapsed`, `src`, `alt` and `rows` are dropped unless the new type holds
 them, and are not remembered (a to-do made a paragraph and a to-do again is
 unchecked).
 
@@ -1996,9 +1997,19 @@ A block nests at most 32 levels deep. `normalizeDocument` and `normalizeDepths`
 flatten a deeper chain onto level 32, and an indent that would take a block, or
 a block it carries, past it does not happen.
 
-A numbered list counts from 1 and goes on until a block of another type at its
-depth or shallower; blocks nested under an item do not interrupt it. No start
-number is stored.
+A numbered list goes on until a block of another type at its depth or
+shallower; blocks nested under an item do not interrupt it. It counts from 1,
+or from the `start` of the item that begins it: a whole number from 0 to
+`MAX_LIST_START` (999,999,999, the nine digits CommonMark allows). An item
+that continues a list ignores its own `start`, and `normalizeDocument` drops
+it there, along with a `start` of 1. The number goes with its item: moved,
+the item takes it along, and with the first item deleted the list counts from
+1 again. Enter at the start of the first item gives the number to the line it
+opens above.
+
+```json
+{ "id": "…", "type": "numbered_list", "content": [{ "text": "five" }], "depth": 0, "start": 5 }
+```
 
 `normalizeDocument()` fills in missing fields, drops unknown marks, and migrates
 the pre-rich-text `text: string` shape, so content from a database or an older
@@ -2009,18 +2020,19 @@ a table's `content` (its text is in `rows`); reads a cell stored as a string as
 its text; and reads a callout's `icon` by the rule in
 [Callouts and toggles](#callouts-and-toggles).
 
-| Stored                                            | Read as                                                                 |
-| ------------------------------------------------- | ----------------------------------------------------------------------- |
-| `blocks` that is no array, or has no usable entry | one empty paragraph                                                     |
-| an unknown `type`                                 | `paragraph`, content kept                                               |
-| a missing, empty or repeated `id`                 | a fresh id (the first holder keeps a repeated one)                      |
-| a `depth` that is not a whole number from 0       | 0 for a non-number or a negative, a fraction truncated; then re-clamped |
-| `checked`, `collapsed`                            | true only for the boolean `true`                                        |
-| a refused image `src`                             | `''`: the block stays, an empty image                                   |
-| a table with no usable `rows`                     | an empty 3 by 3; ragged rows are padded to the widest                   |
-| a link the read rule refuses (`example.com`)      | no link; `//a.b` becomes `https://a.b/`                                 |
-| marks, links and formulas in `code` or `math`     | plain text, a formula as its TeX                                        |
-| a field the block's type does not hold            | dropped                                                                 |
+| Stored                                                                                       | Read as                                                                 |
+| -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `blocks` that is no array, or has no usable entry                                            | one empty paragraph                                                     |
+| an unknown `type`                                                                            | `paragraph`, content kept                                               |
+| a missing, empty or repeated `id`                                                            | a fresh id (the first holder keeps a repeated one)                      |
+| a `depth` that is not a whole number from 0                                                  | 0 for a non-number or a negative, a fraction truncated; then re-clamped |
+| `checked`, `collapsed`                                                                       | true only for the boolean `true`                                        |
+| a `start` that is not a whole number from 0 to `MAX_LIST_START`, or that no list begins with | dropped                                                                 |
+| a refused image `src`                                                                        | `''`: the block stays, an empty image                                   |
+| a table with no usable `rows`                                                                | an empty 3 by 3; ragged rows are padded to the widest                   |
+| a link the read rule refuses (`example.com`)                                                 | no link; `//a.b` becomes `https://a.b/`                                 |
+| marks, links and formulas in `code` or `math`                                                | plain text, a formula as its TeX                                        |
+| a field the block's type does not hold                                                       | dropped                                                                 |
 
 The last row means a field of your own on a block does not survive
 `setDocument`: keep such data beside the document, keyed by block id.
@@ -2404,10 +2416,15 @@ destination the link rule refuses, such as a bare `b`, it stays text). Indented 
 reference links and footnotes are read as text. Indentation is nesting: a line
 indented under another becomes its child, so a pasted line's leading spaces
 become its depth: two columns make a level (a tab counts as two), for every
-kind of block. A numbered list whose first item is not written `1.` or `1)` --
-`5. five`, `<ol start="5">`, a lone `1986. A great year` -- is read as
-paragraphs that keep their numbers as text, because the model numbers a list
-from 1.
+kind of block. A numbered list starts from the number its first item is
+written with -- `5. five`, `<ol start="5">`, a lone `1986. A great year` --
+and the items after it count on from there, as CommonMark reads them. Under a
+line of prose only `1.` starts a list, so `in\n1986. A great year` stays
+text. A number the model cannot start from (ten digits, a negative `start`)
+or an `<ol>` straight after another, which the model draws as one list, is
+read as paragraphs that keep their numbers as text. A numbered item pasted
+into the middle of text keeps a number of its own (`5. `) in front of its
+text.
 One line becomes one block, so soft-wrapped prose arrives as several paragraphs.
 A line ending in a single backslash continues into the next as a line break;
 trailing double spaces do not.
@@ -2672,7 +2689,7 @@ entry only_; signatures and doc comments are in the bundled type declarations.
 - Structural operations: `createBlock`, `createEmptyDocument`, `cloneBlock`,
   `cloneDocument`, `normalizeDocument`, `normalizeDepths`, `sameBlocks`,
   `blockText`, `blockIdRange`, `acceptsChildren`, `isLiteralType`,
-  `isTableType`, `DEFAULT_CALLOUT_ICON`, `computeListNumbers`, `descendantsOf`,
+  `isTableType`, `DEFAULT_CALLOUT_ICON`, `MAX_LIST_START`, `computeListNumbers`, `descendantsOf`,
   `hiddenBlockIds`, `visibleBlocks`, `withHiddenDescendants`, `duplicateBlocks`,
   `indentBlocks`, `moveBlocks`, `moveVisibleBlocks`, `removeBlocks`,
   `sliceDocument`.
