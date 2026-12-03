@@ -25,6 +25,12 @@ import Layout from '../layouts/Layout.astro';
         <code>$x^2$</code> inline or <code>$$</code> for an equation, press <kbd>⇧⌘E</kbd>,
         and click a formula to edit it.
       </p>
+      <p class="links">
+        <code>npm install @neditor/core</code>
+        <a href="https://github.com/hwkd/neditor/tree/main/packages/neditor#readme">Docs</a>
+        <a href="https://github.com/hwkd/neditor">GitHub</a>
+        <a href="https://www.npmjs.com/package/@neditor/core">npm</a>
+      </p>
     </header>
 
     <div class="workbench">
@@ -184,6 +190,18 @@ import Layout from '../layouts/Layout.astro';
         content: [{ text: '\\int_{-\\infty}^{\\infty} e^{-x^2}\\,dx = \\sqrt{\\pi}' }],
         depth: 0,
       },
+      { id: 'seed-30', type: 'heading2', content: [{ text: 'Code' }], depth: 0 },
+      {
+        id: 'seed-31',
+        type: 'code',
+        language: 'ts',
+        content: [
+          {
+            text: "import { createEditor } from '@neditor/core';\n\nconst editor = createEditor({ element: '#editor' });\neditor.on('change', (doc) => save(doc));",
+          },
+        ],
+        depth: 0,
+      },
       { id: 'seed-7', type: 'heading2', content: [{ text: 'Next up' }], depth: 0 },
       {
         id: 'seed-8',
@@ -244,7 +262,7 @@ import Layout from '../layouts/Layout.astro';
         type: 'image',
         content: [{ text: 'Captions are editable rich text — click the image to change its URL.' }],
         depth: 0,
-        src: '/sample.png',
+        src: `${import.meta.env.BASE_URL.replace(/\/?$/, '/')}sample.png`,
         alt: 'A blue gradient',
       },
       {
@@ -252,6 +270,7 @@ import Layout from '../layouts/Layout.astro';
         type: 'table',
         content: [],
         depth: 0,
+        align: [null, 'center', null],
         rows: [
           [[{ text: 'Block' }], [{ text: 'Shortcut' }], [{ text: 'Notes' }]],
           [
@@ -421,6 +440,19 @@ import Layout from '../layouts/Layout.astro';
     font-size: clamp(1.875rem, 4vw, 2.75rem);
     line-height: 1.15;
     letter-spacing: -0.02em;
+  }
+
+  .links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+    margin: 0.75rem 0 0;
+    font-size: 0.9375rem;
+  }
+
+  .links a {
+    color: inherit;
   }
 
   .lede {

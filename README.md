@@ -6,7 +6,8 @@ that any web app can drop in.
 - **[`packages/neditor`](packages/neditor)** — `@neditor/core`, the editor.
   Vanilla JavaScript, no framework, no runtime dependencies.
 - **[`apps/web`](apps/web)** — an Astro site that consumes the package and doubles
-  as the development harness.
+  as the development harness. It is published as the live demo:
+  <https://hwkd.github.io/neditor/>.
 
 ## Requirements
 
