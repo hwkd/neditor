@@ -181,7 +181,7 @@ Use a full, versioned path to `dist/index.mjs`:
 
 ```html
 <script type="module">
-  import { createEditor } from 'https://cdn.jsdelivr.net/npm/@neditor/core@0.2.0/dist/index.mjs';
+  import { createEditor } from 'https://cdn.jsdelivr.net/npm/@neditor/core@0.3.0/dist/index.mjs';
   createEditor({ element: '#editor' });
 </script>
 ```
