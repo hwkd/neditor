@@ -647,8 +647,8 @@ export class Renderer {
     if (block.type === 'code') {
       const pre = doc.createElement('pre');
       pre.className = 'neditor-block__pre';
-      // The corner label the stylesheet prints, so `labels` reaches it.
-      pre.dataset.neditorCodeLabel = this.#labels.codeBlockLabel;
+      // The corner label the stylesheet prints, so `labels` reaches it. Set
+      // in `#updateView`, which names the language there when there is one.
       pre.append(content);
       root.append(pre);
     } else if (block.type === 'math') {
@@ -1030,6 +1030,25 @@ export class Renderer {
       // `[data-icon]` would draw the icon a second time.
       if (root.dataset.calloutIcon !== icon) {
         root.dataset.calloutIcon = icon;
+      }
+    }
+
+    if (block.type === 'code') {
+      const pre = root.querySelector<HTMLElement>('.neditor-block__pre');
+      // The language in the corner, where the block names one: it is what a
+      // reader wants to know there, and "code" is what the box already says.
+      const label = block.language ?? this.#labels.codeBlockLabel;
+
+      if (pre && pre.dataset.neditorCodeLabel !== label) {
+        pre.dataset.neditorCodeLabel = label;
+      }
+
+      // On the block too, beside its type and depth, for the clipboard
+      // reader: a corner label is drawn by the stylesheet, and in no copy.
+      if (block.language === undefined) {
+        delete root.dataset.codeLanguage;
+      } else if (root.dataset.codeLanguage !== block.language) {
+        root.dataset.codeLanguage = block.language;
       }
     }
 

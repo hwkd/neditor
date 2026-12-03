@@ -327,6 +327,7 @@ and then pasted with a **real** Mod+V.
 - C9 Into a code block: our own copy ⇒ the block's text (no fences, no escape backslashes); plain text from another app ⇒ inserted verbatim.
 - C10 Into a table cell ⇒ flattened text, marks kept.
 - C11 **`<pre>` newline rule (real parser)**: a code block whose text starts with `\n` survives copy → paste unchanged.
+- C11b **Code language**: a code block naming `ts` keeps it through copy → paste into another editor, and both corners draw `ts`.
 - C12 Native text-mode copy of a partial, formatted range pastes back with its marks.
 - C13 A link copied from the editor and pasted back is a link with no underline mark (the editor writes its own text-range clipboard).
 - C14 A checked to-do's text copied and pasted over itself gains no strikethrough mark.

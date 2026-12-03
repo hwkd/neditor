@@ -247,6 +247,7 @@ editor.setBlockType(id, type): void
 editor.toggleTodo(id): void
 editor.toggleCollapsed(id): void        // see Callouts and toggles
 editor.setCalloutIcon(id, icon): void
+editor.setCodeLanguage(id, language | null): boolean // see Code blocks; false if refused
 editor.focus(id?, offset?): boolean      // false when nothing there took the caret
 editor.focusRange(id, start, end, cell?): boolean
 editor.setEditable(editable): void
@@ -1657,7 +1658,7 @@ own their children (below).
 
 **Converting a block** (`setBlockType`, the command menu) keeps its text where
 the new type can hold it, and nothing else of the old type: `checked`, `start`,
-`icon`, `collapsed`, `src`, `alt` and `rows` are dropped unless the new type holds
+`language`, `icon`, `collapsed`, `src`, `alt` and `rows` are dropped unless the new type holds
 them, and are not remembered (a to-do made a paragraph and a to-do again is
 unchecked).
 
@@ -1672,6 +1673,33 @@ unchecked).
 - From a table, the cells that hold text are joined by a space within a row and
   a line break between rows.
 - A collapsed toggle converted to anything else shows its children.
+
+### Code blocks
+
+A code block's text is literal: no marks, links or formulas, and no
+spellcheck. It can name the language that text is written in, as `language`:
+1 to `MAX_CODE_LANGUAGE_LENGTH` (32) letters, digits and `_ + # . -`, which
+`isCodeLanguage` tests (`ts`, `c++`, `objective-c`). The block's corner shows
+the language, or `labels.codeBlockLabel` where it names none. The editor
+highlights nothing; a host that wants colour reads `language` from the
+document, or `data-code-language` from the block's element.
+
+```js
+editor.setCodeLanguage(id, 'ts'); // true
+editor.setCodeLanguage(id, null); // names none again; '' does the same
+```
+
+`setCodeLanguage` returns `false` and changes nothing for a block that is not
+a code block, a name `isCodeLanguage` refuses, or a read-only view. Setting the
+language a block already names records no undo step and fires no `change`.
+
+In Markdown the language is the fence's info string, ` ```ts `, both ways;
+only its first word is read, and one that is no such name (`{.ts}`) names
+none. In HTML it is a `language-ts` class on the `<code>`; the reader also
+takes `lang-ts`, a `data-language` attribute, and GitHub's
+`highlight-source-ts` on the element around the `<pre>`. Typed, ` ``` `
+converts at once (see [Block Markdown](#block-markdown)), so a
+language is named by pasting a fence or through `setCodeLanguage`.
 
 ### Callouts and toggles
 
@@ -2028,6 +2056,7 @@ its text; and reads a callout's `icon` by the rule in
 | a `depth` that is not a whole number from 0                                                  | 0 for a non-number or a negative, a fraction truncated; then re-clamped |
 | `checked`, `collapsed`                                                                       | true only for the boolean `true`                                        |
 | a `start` that is not a whole number from 0 to `MAX_LIST_START`, or that no list begins with | dropped                                                                 |
+| a code block's `language` that `isCodeLanguage` refuses                                      | dropped                                                                 |
 | a refused image `src`                                                                        | `''`: the block stays, an empty image                                   |
 | a table with no usable `rows`                                                                | an empty 3 by 3; ragged rows are padded to the widest                   |
 | a link the read rule refuses (`example.com`)                                                 | no link; `//a.b` becomes `https://a.b/`                                 |
@@ -2073,6 +2102,7 @@ the document and a `message` in English. It refuses:
 | `id`            | a missing or empty `id`, or one an earlier block has                                                      |
 | `depth`         | a missing `depth`, or one that is not a whole number from 0 to `MAX_DEPTH` (32)                           |
 | `start`         | a `start` that is not a whole number from 0 to `MAX_LIST_START`                                           |
+| `language`      | a code block's `language` that `isCodeLanguage` refuses                                                   |
 | `url`           | a link or an image source the editor would drop (`javascript:`, a bare host)                              |
 | `table_size`    | more than `MAX_TABLE_ROWS` (1,000) rows, or more than `MAX_TABLE_COLUMNS` (64) cells in a row             |
 

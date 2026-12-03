@@ -5,6 +5,7 @@ import {
   computeListNumbers,
   createBlock,
   isBlockType,
+  isCodeLanguage,
   normalizeCalloutIcon,
 } from '../model/document.ts';
 import type { Mark, RichText, TextRun } from '../model/rich-text.ts';
@@ -1212,6 +1213,55 @@ function subtreeText(node: Node): string {
   return text;
 }
 
+/** A class that names a code block's language, as the common highlighters write one. */
+const LANGUAGE_CLASS = /^(?:language|lang|highlight-source)-(.+)$/;
+
+/**
+ * The language a `<pre>` names for its code, or undefined. Asked of the
+ * `<pre>`, of a `<code>` that is its first element, and of the element
+ * around it, in that order: a `data-language` attribute (rehype-pretty-code),
+ * else a class `language-ts` (Prism, highlight.js, the writer here), `lang-ts`
+ * or `highlight-source-ts` (GitHub, on the `<div>` around the `<pre>`). Only a
+ * name `isCodeLanguage` accepts is taken; the page's markup is untrusted.
+ */
+function codeLanguageOf(pre: Element): string | undefined {
+  const first = pre.firstElementChild;
+  const code = first?.tagName === 'CODE' ? first : null;
+
+  for (const element of [pre, code, pre.parentElement]) {
+    if (!element) {
+      continue;
+    }
+
+    const declared = element.getAttribute('data-language');
+
+    if (isCodeLanguage(declared)) {
+      return declared;
+    }
+
+    for (const name of Array.from(element.classList)) {
+      const named = LANGUAGE_CLASS.exec(name)?.[1];
+
+      if (isCodeLanguage(named)) {
+        return named;
+      }
+    }
+  }
+
+  return undefined;
+}
+
+/** A code block read from the page, naming the language it names. */
+function codeBlockOf(text: string, depth: number, language: string | null | undefined): Block {
+  const block = createBlock('code', text, depth);
+
+  if (isCodeLanguage(language)) {
+    block.language = language;
+  }
+
+  return block;
+}
+
 /**
  * A code block's text: `subtreeText`, except that a block inside it -- a
  * `<div>` per line, or a flex or grid item (see `startsLine`) -- is a line of
@@ -1999,6 +2049,12 @@ export function blocksToHtml(doc: Document, blocks: readonly Block[]): string {
           // under the DOM this package is tested against, which does not
           // implement that rule.
           const code = doc.createElement('code');
+
+          // The class the highlighters and the reader here all read.
+          if (block.language) {
+            code.className = `language-${block.language}`;
+          }
+
           code.append(renderRichText(doc, block.content));
           element.append(code);
           // Every block this writer emits declares `white-space`, the block
@@ -5654,7 +5710,11 @@ function pushViewBlock(
     const literal = normalizeControlCharacters(codeText(part));
 
     passPlain(literal);
-    out.push(createBlock(type, literal, depth));
+    out.push(
+      type === 'code'
+        ? codeBlockOf(literal, depth, element.getAttribute('data-code-language'))
+        : createBlock(type, literal, depth),
+    );
 
     return;
   }
@@ -8539,7 +8599,7 @@ function visitBlocksInner(
       const code = normalizeControlCharacters(codeText(element));
 
       passPlain(code);
-      out.push(createBlock('code', code, depthOf(element, depth)));
+      out.push(codeBlockOf(code, depthOf(element, depth), codeLanguageOf(element)));
       continue;
     }
 

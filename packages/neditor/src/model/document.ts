@@ -68,6 +68,14 @@ export interface Block {
    * {@link MAX_LIST_START}; absent means 1.
    */
   start?: number;
+  /**
+   * Only meaningful for `code` blocks: the language its text is written in,
+   * as a Markdown fence's info string names it (`ts`, `c++`, `objective-c`).
+   * Letters, digits and `_ + # . -`, at most {@link MAX_CODE_LANGUAGE_LENGTH}
+   * characters ({@link isCodeLanguage}). Absent means none is named. The
+   * editor draws it and carries it; it highlights nothing.
+   */
+  language?: string;
   /** Only meaningful for `callout` blocks. One character as a reader sees it, usually an emoji. */
   icon?: string;
   /** Only meaningful for `toggle` blocks. Hides everything nested under it. */
@@ -138,6 +146,25 @@ export const MAX_LIST_START = 999_999_999;
 /** Whether `value` is a number a numbered list can start from. */
 export function isListStart(value: unknown): value is number {
   return Number.isInteger(value) && (value as number) >= 0 && (value as number) <= MAX_LIST_START;
+}
+
+/** The longest code-block language a document keeps. */
+export const MAX_CODE_LANGUAGE_LENGTH = 32;
+
+const CODE_LANGUAGE = /^[A-Za-z0-9_+#.-]+$/;
+
+/**
+ * Whether `value` is a language a code block can name: 1 to
+ * {@link MAX_CODE_LANGUAGE_LENGTH} letters, digits and `_ + # . -`. That is
+ * every identifier the common highlighters use, and nothing that needs
+ * escaping in a fence's info string, a class name or an attribute.
+ */
+export function isCodeLanguage(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length <= MAX_CODE_LANGUAGE_LENGTH &&
+    CODE_LANGUAGE.test(value)
+  );
 }
 
 /** Every type the editor can render. Anything else is coerced to a paragraph. */
@@ -742,6 +769,10 @@ export function normalizeDocument(doc: Partial<NEditorDocument> | undefined): NE
         normalized.start = block.start;
       }
 
+      if (normalized.type === 'code' && isCodeLanguage(block.language)) {
+        normalized.language = block.language;
+      }
+
       if (normalized.type === 'callout') {
         normalized.icon = normalizeCalloutIcon(block.icon) ?? DEFAULT_CALLOUT_ICON;
       }
@@ -828,6 +859,27 @@ function sameFields(a: Block, b: Block): boolean {
   );
 }
 
+/**
+ * Names the language of the code block `id`, or with `null` names none. Any
+ * other block, and a language that is already the block's, is left as it is.
+ * The caller checks `language` with {@link isCodeLanguage}.
+ */
+export function setCodeLanguage(
+  blocks: readonly Block[],
+  id: string,
+  language: string | null,
+): Block[] {
+  return blocks.map((block) => {
+    if (block.id !== id || block.type !== 'code' || (block.language ?? null) === language) {
+      return block;
+    }
+
+    const { language: _old, ...rest } = block;
+
+    return language === null ? rest : { ...rest, language };
+  });
+}
+
 export function updateBlock(
   blocks: readonly Block[],
   id: string,
@@ -861,6 +913,10 @@ export function setBlockType(blocks: readonly Block[], id: string, type: BlockTy
 
     if (type !== 'numbered_list') {
       delete next.start;
+    }
+
+    if (type !== 'code') {
+      delete next.language;
     }
 
     if (type === 'callout') {
@@ -2541,7 +2597,9 @@ export function toMarkdown(doc: NEditorDocument): string {
                 .join('\n')
             : text;
 
-          return `${indent}${fence}\n${body}\n${indent}${fence}`;
+          // The language is the info string; `isCodeLanguage` holds no
+          // backtick, space or anything else a fence's info string reads.
+          return `${indent}${fence}${block.language ?? ''}\n${body}\n${indent}${fence}`;
         }
         // A display equation is fenced by `$$` lines, which Pandoc, GitHub and
         // KaTeX's auto-render all read, and indented under a list item for the

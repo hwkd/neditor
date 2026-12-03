@@ -3,6 +3,7 @@ import {
   DEFAULT_CALLOUT_ICON,
   MAX_DEPTH,
   createBlock,
+  isCodeLanguage,
   isListStart,
   normalizeCalloutIcon,
 } from '../model/document.ts';
@@ -311,6 +312,29 @@ function fenceOpening(line: string): string | null {
   const match = FENCE_OPEN.exec(line);
 
   return match?.[1] ?? match?.[2] ?? null;
+}
+
+/**
+ * The language a fence's info string names: its first word, without its
+ * backslash escapes, where that is one a code block can hold
+ * (`isCodeLanguage`). Anything else in the info string, and a first word
+ * that is no such language (`{.ts}`, a word past 32 characters), names none.
+ */
+function fenceLanguage(line: string, opening: string): string | undefined {
+  const word = stripEscapes(line.slice(opening.length).trim().split(/\s/, 1)[0] ?? '');
+
+  return isCodeLanguage(word) ? word : undefined;
+}
+
+/** A code block, naming its language where its fence did. */
+function codeBlock(body: string, depth: number, language: string | undefined): Block {
+  const block = createBlock('code', body, depth);
+
+  if (language !== undefined) {
+    block.language = language;
+  }
+
+  return block;
 }
 
 const CHECKED = /\[[xX]\]/;
@@ -1630,6 +1654,7 @@ export function blocksFromMarkdown(text: string): Block[] {
   /** The run that opened the fence: what closes it is the same, as long or longer. */
   let fenceOpen = '';
   let fenceIndent = '';
+  let fenceLanguageName: string | undefined;
   /** The lines of an open `$$` display equation, as a code fence collects its own. */
   let math: string[] | null = null;
   let mathDepth = 0;
@@ -1714,7 +1739,7 @@ export function blocksFromMarkdown(text: string): Block[] {
       // Only a fence at least as long as the opening one closes the block; a
       // shorter one, or one carrying an info string, is code.
       if (closingFenceLength(trimmedStart, fenceOpen) >= fenceOpen.length) {
-        blocks.push(createBlock('code', unindentBody(fence, fenceIndent), fenceDepth));
+        blocks.push(codeBlock(unindentBody(fence, fenceIndent), fenceDepth, fenceLanguageName));
         fence = null;
       } else {
         fence.push(raw);
@@ -1728,6 +1753,7 @@ export function blocksFromMarkdown(text: string): Block[] {
     if (opening !== null) {
       fence = [];
       fenceOpen = opening;
+      fenceLanguageName = fenceLanguage(trimmedStart, opening);
       fenceDepth = depthOf(raw);
       fenceIndent = raw.slice(0, raw.length - trimmedStart.length);
       continue;
@@ -1924,7 +1950,7 @@ export function blocksFromMarkdown(text: string): Block[] {
 
   // An unterminated fence still yields its content.
   if (fence && fence.length > 0) {
-    blocks.push(createBlock('code', unindentBody(fence, fenceIndent), fenceDepth));
+    blocks.push(codeBlock(unindentBody(fence, fenceIndent), fenceDepth, fenceLanguageName));
   }
 
   // So does an unterminated equation -- and an empty one is still the

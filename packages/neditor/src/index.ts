@@ -40,6 +40,7 @@ export type { Block, BlockType, NEditorDocument } from './model/document.ts';
 export type { HistoryEntry, HistoryState, SelectionSnapshot } from './model/history.ts';
 export {
   DEFAULT_CALLOUT_ICON,
+  MAX_CODE_LANGUAGE_LENGTH,
   MAX_DEPTH,
   MAX_LIST_START,
   acceptsChildren,
@@ -54,6 +55,7 @@ export {
   duplicateBlocks,
   hiddenBlockIds,
   indentBlocks,
+  isCodeLanguage,
   isLiteralType,
   isTableType,
   moveBlocks,

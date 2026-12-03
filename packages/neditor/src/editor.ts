@@ -23,6 +23,7 @@ import {
   insertBlockAfter,
   insertBlockAt,
   isBlockType,
+  isCodeLanguage,
   isContinuingType,
   isLiteralType,
   isRichEmpty,
@@ -38,6 +39,7 @@ import {
   sameBlocks,
   sliceDocument,
   setBlockType,
+  setCodeLanguage,
   toMarkdown,
   typeAfterSplit,
   updateBlock,
@@ -3809,6 +3811,31 @@ export class NEditor {
     }
 
     this.#commit(updateBlock(this.#blocks, id, { icon: first }));
+  }
+
+  /**
+   * Names the language of the code block `id` (`'ts'`, `'c++'`), or with
+   * `null` or `''` names none. Returns `false`, changing nothing, for a block
+   * that is no code block, a language `isCodeLanguage` refuses, or an editor
+   * that cannot edit; `true` once the block names what was asked. One undo
+   * step, and a `change`, only where the language changes.
+   */
+  setCodeLanguage(id: string, language: string | null): boolean {
+    const block = findBlock(this.#blocks, id);
+    const named = language === '' ? null : language;
+
+    if (
+      !block ||
+      block.type !== 'code' ||
+      (named !== null && !isCodeLanguage(named)) ||
+      !this.#canEdit()
+    ) {
+      return false;
+    }
+
+    this.#commit(setCodeLanguage(this.#blocks, id, named));
+
+    return true;
   }
 
   toggleTodo(id: string): void {

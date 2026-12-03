@@ -21,6 +21,17 @@
   exported beside it: `MAX_DEPTH` (new), `MAX_LIST_START`, `MAX_TABLE_ROWS`,
   `MAX_TABLE_COLUMNS`. It is never stricter than the editor: every document
   `normalizeDocument` returns passes.
+- **A code block can name its language.** `language` on a `code` block (1 to
+  `MAX_CODE_LANGUAGE_LENGTH`, 32, letters, digits and `_ + # . -`, tested by
+  the new `isCodeLanguage`) is read from a Markdown fence's info string
+  (` ```ts `) and from HTML (`<code class="language-ts">`, `lang-ts`,
+  `data-language`, GitHub's `highlight-source-ts`), written back the same
+  way, and shown in the block's corner in place of "code". The new
+  `editor.setCodeLanguage(id, language | null)` sets it. Nothing is
+  highlighted. A pasted fence that names a language used to lose it; now the
+  block keeps it, so a host that validates stored documents itself must accept
+  the new field, and `validateDocument` refuses a bad one with the new code
+  `language`.
 
 ## 0.2.0 (2026-12-02)
 

@@ -638,9 +638,11 @@ describe('it passes everything the readers make', () => {
     '---\n***\n___',
     Array.from({ length: 40 }, (_, depth) => `${'  '.repeat(depth)}- level ${depth}`).join('\n'),
     `| ${Array.from({ length: 70 }, (_, i) => i).join(' | ')} |\n| ${Array.from({ length: 70 }, () => '---').join(' | ')} |`,
+    '```c\\+\\+ x\ncode\n```\n```{.ts}\ny\n```\n```' + 'x'.repeat(40) + '\nz\n```',
   ];
   const HTML = [
     '<h1>a</h1><h4>b</h4><p>c<br>d</p><blockquote>q</blockquote><pre>code</pre>',
+    '<pre><code class="language-ts">a</code></pre><div class="highlight-source-go"><pre>b</pre></div><pre data-language="a b">c</pre>',
     '<ol start="5"><li>a<ol start="-2"><li>b</li></ol></li></ol><ol start="7"><li>c</li></ol>',
     '<ul><li role="checkbox" aria-checked="true">t</li></ul><details><summary>s</summary><p>x</p></details>',
     '<a href="javascript:alert(1)">j</a><a href="//a.test">p</a><a href="/&#47;evil.com">e</a><img src="data:image/svg+xml,<svg>">',
@@ -687,6 +689,8 @@ describe('it passes everything the readers make', () => {
       '[!x] ',
       '| a |',
       '```',
+      'ts',
+      'a#b ',
       '$$',
       '$x$',
       '[a](',
@@ -721,6 +725,10 @@ describe('it passes everything the readers make', () => {
       'text',
       '<br>',
       '<pre>',
+      '<pre class="language-',
+      '<code data-language="',
+      'c++',
+      '</code></pre>',
     ];
 
     for (let seed = 1; seed <= 1_500; seed += 1) {

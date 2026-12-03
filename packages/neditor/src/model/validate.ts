@@ -2,8 +2,10 @@ import { sanitizeReadImageUrl, sanitizeReadUrl } from '../util/url.ts';
 import type { BlockType, NEditorDocument } from './document.ts';
 import {
   MAX_DEPTH,
+  MAX_CODE_LANGUAGE_LENGTH,
   MAX_LIST_START,
   isBlockType,
+  isCodeLanguage,
   isListStart,
   normalizeDocument,
 } from './document.ts';
@@ -23,6 +25,8 @@ import { MAX_TABLE_COLUMNS, MAX_TABLE_ROWS } from './table.ts';
  *   already has.
  * - `depth`: not a whole number from 0 to `MAX_DEPTH`.
  * - `start`: not a whole number from 0 to `MAX_LIST_START`.
+ * - `language`: a code block's language that is not 1 to
+ *   `MAX_CODE_LANGUAGE_LENGTH` letters, digits and `_ + # . -`.
  * - `url`: a link or image source the editor would drop.
  * - `table_size`: more than `MAX_TABLE_ROWS` rows, or more than
  *   `MAX_TABLE_COLUMNS` cells in a row.
@@ -35,6 +39,7 @@ export type DocumentErrorCode =
   | 'id'
   | 'depth'
   | 'start'
+  | 'language'
   | 'url'
   | 'table_size';
 
@@ -64,6 +69,7 @@ const BLOCK_FIELDS = new Set(['id', 'type', 'content', 'depth']);
 const TYPE_FIELDS: Partial<Record<BlockType, ReadonlySet<string>>> = {
   todo: new Set(['checked']),
   numbered_list: new Set(['start']),
+  code: new Set(['language']),
   callout: new Set(['icon']),
   toggle: new Set(['collapsed']),
   image: new Set(['src', 'alt']),
@@ -207,6 +213,14 @@ function block(raw: unknown, index: number, ids: Set<string>): void {
     );
   }
 
+  if (value.language !== undefined && !isCodeLanguage(value.language)) {
+    fail(
+      'language',
+      [...path, 'language'],
+      `A language is 1 to ${MAX_CODE_LANGUAGE_LENGTH} letters, digits and "_ + # . -".`,
+    );
+  }
+
   for (const text of ['icon', 'alt', 'src'] as const) {
     if (value[text] !== undefined && typeof value[text] !== 'string') {
       fail('type', [...path, text], `"${text}" must be a string.`);
@@ -260,7 +274,8 @@ function block(raw: unknown, index: number, ids: Set<string>): void {
  * - a block type, or a mark, this version does not have;
  * - an empty id, or one an earlier block has;
  * - a link or image source the editor would drop (`javascript:`, a bare host);
- * - a `depth` past `MAX_DEPTH`, a `start` past `MAX_LIST_START`, a table past
+ * - a `depth` past `MAX_DEPTH`, a `start` past `MAX_LIST_START`, a code
+ *   block's `language` that `isCodeLanguage` refuses, a table past
  *   `MAX_TABLE_ROWS` rows or `MAX_TABLE_COLUMNS` cells in a row.
  *
  * Everything else `normalizeDocument` tidies, and the document returned is
