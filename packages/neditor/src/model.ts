@@ -27,6 +27,7 @@ export type { Block, BlockType, NEditorDocument } from './model/document.ts';
 export type { HistoryEntry, HistoryState, SelectionSnapshot } from './model/history.ts';
 export {
   DEFAULT_CALLOUT_ICON,
+  MAX_DEPTH,
   MAX_LIST_START,
   acceptsChildren,
   blockIdRange,
@@ -54,6 +55,9 @@ export {
   visibleBlocks,
   withHiddenDescendants,
 } from './model/document.ts';
+
+export type { DocumentError, DocumentErrorCode, DocumentValidation } from './model/validate.ts';
+export { validateDocument } from './model/validate.ts';
 
 export type { TableRows, TableSize } from './model/table.ts';
 export {

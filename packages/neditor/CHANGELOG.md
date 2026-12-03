@@ -13,6 +13,14 @@
   `<ol start="5">`). As in CommonMark, only `1.` starts a list under a line of
   prose. A host that validates stored documents itself must accept the new
   field.
+- **`validateDocument(value)`**, in both entries: checks an untrusted
+  document and answers `{ ok: true, doc }` with the document normalized, or
+  `{ ok: false, error: { code, path, message } }` for the first problem. It
+  refuses wrong types, unknown fields, types and marks, bad ids, links and
+  image sources the editor would drop, and values past the limits, which are
+  exported beside it: `MAX_DEPTH` (new), `MAX_LIST_START`, `MAX_TABLE_ROWS`,
+  `MAX_TABLE_COLUMNS`. It is never stricter than the editor: every document
+  `normalizeDocument` returns passes.
 
 ## 0.2.0 (2026-12-02)
 

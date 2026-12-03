@@ -2037,6 +2037,54 @@ its text; and reads a callout's `icon` by the rule in
 The last row means a field of your own on a block does not survive
 `setDocument`: keep such data beside the document, keyed by block id.
 
+### Validating a stored document
+
+`normalizeDocument` repairs whatever it is given, which suits loading. A
+server deciding what to store wants to refuse instead, and say why.
+`validateDocument(value)` (in both entries, so it runs in a worker) does
+that, and is never stricter than the editor: every document
+`normalizeDocument` returns passes, and so does every document the editor
+makes. A validator of your own that is stricter than the editor refuses the
+whole document, so a note the reader can open and edit can never be saved
+again.
+
+```ts
+import { validateDocument } from '@neditor/core/model';
+
+const result = validateDocument(JSON.parse(body));
+
+if (!result.ok) {
+  // { code: 'url', path: ['blocks', 3, 'content', 0, 'link'], message: '…' }
+  return reject(result.error);
+}
+
+store(result.doc); // normalized: canonical, and a copy
+```
+
+It returns the first problem it finds, as a `code`, a `path` of keys from
+the document and a `message` in English. It refuses:
+
+| `code`          | what                                                                                                      |
+| --------------- | --------------------------------------------------------------------------------------------------------- |
+| `type`          | a value of the wrong kind, or a missing `content`; a table cell that is a string                          |
+| `unknown_field` | a field the model does not have (`text` from before rich text too), or one the block's type does not hold |
+| `block_type`    | a missing `type`, or one this version does not have                                                       |
+| `mark`          | a mark not in `MARKS`                                                                                     |
+| `id`            | a missing or empty `id`, or one an earlier block has                                                      |
+| `depth`         | a missing `depth`, or one that is not a whole number from 0 to `MAX_DEPTH` (32)                           |
+| `start`         | a `start` that is not a whole number from 0 to `MAX_LIST_START`                                           |
+| `url`           | a link or an image source the editor would drop (`javascript:`, a bare host)                              |
+| `table_size`    | more than `MAX_TABLE_ROWS` (1,000) rows, or more than `MAX_TABLE_COLUMNS` (64) cells in a row             |
+
+Everything else `normalizeDocument` would tidy is accepted, and comes back
+tidied in `doc`: sorted marks, merged runs, `\r` and control characters,
+depths more than one level below the block above, a ragged table, a callout
+icon longer than one character, a `start` no list begins with, text on a
+divider. It sets no limit on size: how much text, how many blocks or how
+large an image a host stores is the host's to bound. The readers' blocks are
+not a document until `normalizeDocument` has clamped their depths, so
+validate what it returns, or what the editor's `getDocument` returns.
+
 The rich-text operations are exported if you want to build content
 programmatically: `richFromPlainText`, `richSlice`, `richSplit`, `richConcat`,
 `richInsert`, `richDelete`, `richSetMark`, `richToggleMark`, `richSetLink`,
@@ -2689,7 +2737,7 @@ entry only_; signatures and doc comments are in the bundled type declarations.
 - Structural operations: `createBlock`, `createEmptyDocument`, `cloneBlock`,
   `cloneDocument`, `normalizeDocument`, `normalizeDepths`, `sameBlocks`,
   `blockText`, `blockIdRange`, `acceptsChildren`, `isLiteralType`,
-  `isTableType`, `DEFAULT_CALLOUT_ICON`, `MAX_LIST_START`, `computeListNumbers`, `descendantsOf`,
+  `isTableType`, `DEFAULT_CALLOUT_ICON`, `computeListNumbers`, `descendantsOf`,
   `hiddenBlockIds`, `visibleBlocks`, `withHiddenDescendants`, `duplicateBlocks`,
   `indentBlocks`, `moveBlocks`, `moveVisibleBlocks`, `removeBlocks`,
   `sliceDocument`.
@@ -2711,10 +2759,13 @@ entry only_; signatures and doc comments are in the bundled type declarations.
 - Labels and commands (main entry only): `DEFAULT_LABELS`, `resolveLabels`,
   `SLASH_COMMANDS`, `filterCommands`.
 - URL sanitisers: `sanitizeUrl`, `sanitizeImageUrl`.
+- Validation: `validateDocument`, and the limits it checks, `MAX_DEPTH`,
+  `MAX_LIST_START`, `MAX_TABLE_ROWS`, `MAX_TABLE_COLUMNS`.
 
 Types, both entries: `Block`, `BlockType`, `NEditorDocument`, `HistoryEntry`,
 `HistoryState`, `SelectionSnapshot`, `TableRows`, `TableSize`, `Mark`,
-`RichText`, `TextRun`, `InputRule`, `InputRuleMatch`, `InlineRuleMatch`. Main
+`RichText`, `TextRun`, `InputRule`, `InputRuleMatch`, `InlineRuleMatch`,
+`DocumentError`, `DocumentErrorCode`, `DocumentValidation`. Main
 entry only: `NEditorOptions`, `NEditorEvents`, `NEditorLabels`,
 `SlashCommandLabel`, `NEditorTheme`, `SelectionState`, `OffsetRange`,
 `CellCoords`, `SlashCommand`, `MathRenderOptions`, `MathRenderer`,
