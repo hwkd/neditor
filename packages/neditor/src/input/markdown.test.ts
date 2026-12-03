@@ -1572,7 +1572,7 @@ describe('a list keeps the numbers it was written with (CB3)', () => {
       ['numbered_list', 0, 'five', 5],
       ['numbered_list', 0, 'six', null],
     ]);
-    expect(toMarkdown({ blocks })).toBe('5. five\n\n6. six');
+    expect(toMarkdown({ blocks })).toBe('5. five\n6. six');
   });
 
   test('0 is a start, and a number of ten digits is no list item (CommonMark)', () => {
@@ -1580,7 +1580,7 @@ describe('a list keeps the numbers it was written with (CB3)', () => {
       ['numbered_list', 0, 'zero', 0],
       ['numbered_list', 0, 'one', null],
     ]);
-    expect(toMarkdown({ blocks: blocksFromMarkdown('0. zero\n1. one') })).toBe('0. zero\n\n1. one');
+    expect(toMarkdown({ blocks: blocksFromMarkdown('0. zero\n1. one') })).toBe('0. zero\n1. one');
     expect(numbered('999999999. x')).toEqual([['numbered_list', 0, 'x', 999_999_999]]);
     expect(numbered('1234567890. x')).toEqual([['paragraph', 0, '1234567890. x', null]]);
   });
@@ -1618,9 +1618,7 @@ describe('a list keeps the numbers it was written with (CB3)', () => {
       ['numbered_list', 0, 'b', null],
       ['numbered_list', 0, 'c', null],
     ]);
-    expect(toMarkdown({ blocks: blocksFromMarkdown('3. a\n9. b\n2. c') })).toBe(
-      '3. a\n\n4. b\n\n5. c',
-    );
+    expect(toMarkdown({ blocks: blocksFromMarkdown('3. a\n9. b\n2. c') })).toBe('3. a\n4. b\n5. c');
   });
 
   test('a written list comes back the same', () => {
@@ -1819,5 +1817,69 @@ describe('a `!` that is no image is no URL opener (VY-1)', () => {
     expect(blocksFromMarkdown('\\*www.a.test/_y_')[0]?.content).toEqual([
       { text: '*www.a.test/_y_' },
     ]);
+  });
+});
+
+describe('a list is written tight wherever every reader still starts the item there', () => {
+  const item = (
+    type: Block['type'],
+    text: string,
+    depth = 0,
+    extra: Partial<Block> = {},
+  ): Block => ({ ...createBlock(type, text), depth, ...extra });
+
+  // Each is written as shown and reads back as the blocks it came from; the
+  // blank lines that stay are the ones CommonMark needs (checked against the
+  // commonmark and markdown-it readers when this went in).
+  test.each([
+    [
+      'items of one list, a nested list, a numbered list from 1 and a to-do',
+      [
+        item('bulleted_list', 'a'),
+        item('bulleted_list', 'b'),
+        item('bulleted_list', 'c', 1),
+        item('numbered_list', 'd'),
+        item('numbered_list', 'e'),
+        item('todo', 'f'),
+      ],
+      '- a\n- b\n  - c\n1. d\n2. e\n- [ ] f',
+    ],
+    [
+      'a numbered list going on past a nested one',
+      [item('numbered_list', 'a'), item('bulleted_list', 'x', 1), item('numbered_list', 'b')],
+      '1. a\n   - x\n2. b',
+    ],
+    [
+      'a paragraph nested under an item, and the item after it',
+      [item('bulleted_list', 'a'), item('paragraph', 'p', 1), item('bulleted_list', 'b')],
+      '- a\n\n  p\n\n- b',
+    ],
+    [
+      'a numbered list opening at 5 under a bullet (it cannot interrupt the bullet’s text)',
+      [item('bulleted_list', 'a'), item('numbered_list', 'b', 0, { start: 5 })],
+      '- a\n\n5. b',
+    ],
+    [
+      'a nested numbered list opening at 3',
+      [item('bulleted_list', 'a'), item('numbered_list', 'b', 1, { start: 3 })],
+      '- a\n\n  3. b',
+    ],
+    [
+      'an empty item, and the item nested in it',
+      [item('bulleted_list', 'a'), item('bulleted_list', ''), item('bulleted_list', 'x', 1)],
+      '- a\n\n-\n  - x',
+    ],
+    [
+      'a toggle, which is no list',
+      [item('bulleted_list', 'a'), item('toggle', 't')],
+      '- a\n\n- ▾ t',
+    ],
+  ])('%s', (_, blocks, markdown) => {
+    expect(toMarkdown({ blocks })).toBe(markdown);
+
+    const back = blocksFromMarkdown(markdown);
+    expect(back.map((block) => [block.type, block.depth, blockText(block)])).toEqual(
+      blocks.map((block) => [block.type, block.depth, blockText(block)]),
+    );
   });
 });

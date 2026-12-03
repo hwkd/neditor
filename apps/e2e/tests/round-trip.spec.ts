@@ -5,13 +5,8 @@ import { shape } from '../helpers/clipboard.ts';
 const GOLDEN = [
   '# Title',
   'Some **bold**, *italic*, `code` and [a link](https://example.com/) text',
-  '- one',
-  '  - nested',
-  '- two',
-  '1. first',
-  '2. second',
-  '- [ ] task',
-  '- [x] done',
+  // One tight run: list items stand on adjacent lines.
+  ['- one', '  - nested', '- two', '1. first', '2. second', '- [ ] task', '- [x] done'].join('\n'),
   '> quote',
   '---',
   'end',

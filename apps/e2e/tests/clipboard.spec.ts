@@ -72,7 +72,7 @@ test.describe('11 · clipboard', () => {
       await page.locator('#paste-target').click();
       await page.keyboard.press(`${MOD}+v`);
       await expect(page.locator('#paste-target')).toHaveValue(
-        '- Level zero\n\n  - Level one\n\n    - Level two',
+        '- Level zero\n  - Level one\n    - Level two',
       );
 
       // Read the HTML flavour the editor wrote, from inside a second real copy.
