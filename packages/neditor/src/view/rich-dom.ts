@@ -1860,6 +1860,9 @@ const BLOCK_TAGS_OUT: Readonly<Record<BlockType, string>> = {
   heading1: 'h1',
   heading2: 'h2',
   heading3: 'h3',
+  heading4: 'h4',
+  heading5: 'h5',
+  heading6: 'h6',
   bulleted_list: 'li',
   numbered_list: 'li',
   todo: 'li',
@@ -2169,10 +2172,9 @@ const HEADING_TYPES: Readonly<Record<string, BlockType>> = {
   H1: 'heading1',
   H2: 'heading2',
   H3: 'heading3',
-  // Nothing deeper exists yet; collapsing beats discarding the structure.
-  H4: 'heading3',
-  H5: 'heading3',
-  H6: 'heading3',
+  H4: 'heading4',
+  H5: 'heading5',
+  H6: 'heading6',
 };
 
 /** Wrappers that carry no meaning of their own; their children are the blocks. */

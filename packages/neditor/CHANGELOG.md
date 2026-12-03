@@ -44,6 +44,13 @@
   four new announcements (`columnAlignedLeft`, `columnAlignedCenter`,
   `columnAlignedRight`, `columnAlignmentCleared`) and three button labels. A
   host that validates stored documents itself must accept the new field.
+- **Headings of the fourth to sixth level**: block types `heading4`,
+  `heading5` and `heading6`, drawn as `<h4>` to `<h6>`, typed as `#### `,
+  `##### ` and `###### `, and read and written at their own level in Markdown
+  and HTML, where they used to be read as `heading3`. They are not in the
+  command menu. `BlockType` has three more members, so an exhaustive `switch`
+  over it in a host's code no longer compiles until it handles them, and a
+  host that validates stored documents itself must accept them.
 
 ### Changed output
 
