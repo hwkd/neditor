@@ -54,12 +54,11 @@ export { normalizeLineBreaks };
  * marker that any trailing-whitespace trim silently turns into a paragraph.
  */
 const BLOCK_PREFIXES: ReadonlyArray<readonly [RegExp, BlockType]> = [
-  // Nothing deeper than a third level exists, and the HTML reader reads
-  // `<h4>` to `<h6>` as one: collapsing beats discarding the structure. Read
-  // as text, `#### Title` kept its hashes, which the writer then escaped for
-  // good. Seven are no heading to any reader. (Typing converts at `### ` at
-  // the latest, so the typed rule stops there.)
-  [/^#{3,6}(?:\s+|$)/, 'heading3'],
+  // Longest first. Seven are no heading to any reader, so `#######` is text.
+  [/^######(?:\s+|$)/, 'heading6'],
+  [/^#####(?:\s+|$)/, 'heading5'],
+  [/^####(?:\s+|$)/, 'heading4'],
+  [/^###(?:\s+|$)/, 'heading3'],
   [/^##(?:\s+|$)/, 'heading2'],
   [/^#(?:\s+|$)/, 'heading1'],
   // A to-do is a list item whose marker is a checkbox, so it wins over the list.

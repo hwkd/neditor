@@ -232,7 +232,8 @@ browser with a word-selection pref).
 
 ### 04 · Markdown input rules — `input-rules.spec.ts` (P0, table-driven)
 
-- R1 Each block prefix typed into an empty paragraph: `# ` `## ` `### ` `- ` `* ` `+ ` `1. ` `1) ` `> ` `[] ` `[ ] ` `[x] ` ` ``` ` `---` `***` → expected type, prefix removed, caret at 0. `[x] ` yields a **checked** to-do (current behaviour, pin it).
+- R1 Each block prefix typed into an empty paragraph: `# ` `## ` `### ` `#### ` `##### ` `###### ` `- ` `* ` `+ ` `1. ` `1) ` `> ` `[] ` `[ ] ` `[x] ` ` ``` ` `---` `***` → expected type, prefix removed, caret at 0. `[x] ` yields a **checked** to-do (current behaviour, pin it).
+- R1c `#### `, `##### ` and `###### ` typed before text draw that text as an `<h4>`, `<h5>` and `<h6>` heading.
 - R2 `---` makes a divider **plus** a paragraph holding the rest, with the caret there.
 - R3 Rules fire only in paragraphs (`# ` in a quote stays literal) and never in table cells.
 - R4 **Deletion never fires a rule**: paragraph `# word`, Backspace ×4 → still a paragraph reading `# `.

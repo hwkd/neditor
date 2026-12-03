@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Headings of the fourth to sixth level**: block types `heading4`,
+  `heading5` and `heading6`, drawn as `<h4>` to `<h6>`, typed as `#### `,
+  `##### ` and `###### `, and read and written at their own level in Markdown
+  and HTML, where they used to be read as `heading3`. They are not in the
+  command menu. `BlockType` has three more members, so an exhaustive `switch`
+  over it in a host's code no longer compiles until it handles them, and a
+  host that validates stored documents itself must accept them.
+
 ## 0.2.0 (2026-12-02)
 
 Found by the end-to-end suite (`apps/e2e`, `docs/e2e-progress.md`) and its audits. Behaviour

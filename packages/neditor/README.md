@@ -820,7 +820,7 @@ URL are no longer protected.
 
 Typing these at the start of a paragraph converts the block:
 
-`# ` `## ` `### ` `- ` `* ` `+ ` `1. ` `1) ` `> ` `[] ` `[ ] ` `[x] ` ` ``` ` `$$` `---` `*** `
+`# ` `## ` `### ` `#### ` `##### ` `###### ` `- ` `* ` `+ ` `1. ` `1) ` `> ` `[] ` `[ ] ` `[x] ` ` ``` ` `$$` `---` `*** `
 
 `[x] ` (or `[X] `) makes a to-do that starts checked. `---` becomes a divider
 the moment the third dash is typed; `***` waits for the space after it, because
@@ -860,6 +860,8 @@ retype the block.
 
 - It lists, in order: Text, Heading 1 to 3, Bulleted list, Numbered list, To-do
   list, Quote, Code, Equation, Callout, Toggle list, Image, Table, Divider.
+  Headings 4 to 6 are not in it: they are typed (`#### `), pasted or set with
+  `setBlockType`.
 - What follows the `/` filters the list, case-insensitively: an entry stays
   while its `label` contains the query or one of its `keywords` starts with it.
   A query that matches nothing closes the menu and leaves the text as typed; so
@@ -1417,7 +1419,9 @@ called by its slash-menu label, and the one default entry (`paragraph:
 'Paragraph'`, since the menu's "Text" is an instruction rather than a name) gives
 way to your own `label` for the paragraph command when you supply one.
 `changedTo` takes the slash-menu label, not `blockTypeNames`, so a paragraph is
-"Changed to Text".
+"Changed to Text". `slashCommands` has entries for `heading4` to `heading6`
+too, though the menu does not list them: their labels name those types in
+announcements, so a translation gives them one as well.
 
 The live-region announcements, and what stands in for one you leave out:
 
@@ -1646,7 +1650,8 @@ other edit. A composition is never taken over.
 
 ## Block types
 
-`paragraph`, `heading1`, `heading2`, `heading3`, `bulleted_list`,
+`paragraph`, `heading1`, `heading2`, `heading3`, `heading4`, `heading5`,
+`heading6`, `bulleted_list`,
 `numbered_list`, `todo`, `quote`, `code`, `math`, `callout`, `toggle`, `image`,
 `table`, `divider`
 
@@ -2388,8 +2393,8 @@ the drag outside the `<details>` takes only the selection.
 
 When the clipboard carries no HTML, the plain text is parsed as **Markdown** —
 `# `, `- `, `1. `, `> `, `- [x] `, `---`, fenced code and `$$` equations, plus the
-inline rules. `####` to `######` are read as a third-level heading, as `<h4>` to
-`<h6>` are from HTML, though typing converts only `# `, `## ` and `### `. An ATX
+inline rules. `####` to `######` are headings of the fourth to sixth level, as
+`<h4>` to `<h6>` are from HTML. An ATX
 closing sequence is dropped (`## Title ##` is the heading "Title"), while
 `Title#` and `Title \#` keep their hashes; seven `#`, or `#a` with no space, is
 a paragraph.

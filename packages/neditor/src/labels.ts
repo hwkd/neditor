@@ -245,6 +245,23 @@ export const DEFAULT_SLASH_COMMANDS: Record<BlockType, SlashCommandLabel> = {
     description: 'Small section heading.',
     keywords: ['heading', 'h3', 'small'],
   },
+  // Not in the menu (`COMMAND_ORDER`): typed as `#### ` and read from
+  // Markdown and HTML. The label names the type in announcements.
+  heading4: {
+    label: 'Heading 4',
+    description: 'Fourth-level heading.',
+    keywords: ['heading', 'h4'],
+  },
+  heading5: {
+    label: 'Heading 5',
+    description: 'Fifth-level heading.',
+    keywords: ['heading', 'h5'],
+  },
+  heading6: {
+    label: 'Heading 6',
+    description: 'Sixth-level heading.',
+    keywords: ['heading', 'h6'],
+  },
   bulleted_list: {
     label: 'Bulleted list',
     description: 'Create a simple bulleted list.',
@@ -352,6 +369,9 @@ export const DEFAULT_LABELS: NEditorLabels = {
     heading1: 'Heading 1',
     heading2: 'Heading 2',
     heading3: 'Heading 3',
+    heading4: 'Heading 4',
+    heading5: 'Heading 5',
+    heading6: 'Heading 6',
     bulleted_list: 'List',
     numbered_list: 'List',
     todo: 'To-do',

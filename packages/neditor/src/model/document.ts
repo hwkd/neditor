@@ -38,6 +38,9 @@ export type BlockType =
   | 'heading1'
   | 'heading2'
   | 'heading3'
+  | 'heading4'
+  | 'heading5'
+  | 'heading6'
   | 'bulleted_list'
   | 'numbered_list'
   | 'todo'
@@ -126,6 +129,9 @@ const BLOCK_TYPES = new Set<BlockType>([
   'heading1',
   'heading2',
   'heading3',
+  'heading4',
+  'heading5',
+  'heading6',
   'bulleted_list',
   'numbered_list',
   'todo',
@@ -2433,6 +2439,12 @@ export function toMarkdown(doc: NEditorDocument): string {
           return marked('##', escapeClosingSequence(oneLineBreaks(text)));
         case 'heading3':
           return marked('###', escapeClosingSequence(oneLineBreaks(text)));
+        case 'heading4':
+          return marked('####', escapeClosingSequence(oneLineBreaks(text)));
+        case 'heading5':
+          return marked('#####', escapeClosingSequence(oneLineBreaks(text)));
+        case 'heading6':
+          return marked('######', escapeClosingSequence(oneLineBreaks(text)));
         // A bullet is the one block whose text can still be misread, because a
         // toggle is written as a bullet led by a triangle. Escaped here and
         // nowhere else: `\▾` is not an escape any CommonMark reader honours,

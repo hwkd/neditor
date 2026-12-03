@@ -238,7 +238,7 @@ export const NEDITOR_STYLES: string = `
 
 /* ------------------------------------------------------------- headings -- */
 
-.neditor-block__content:is(h1, h2, h3) {
+.neditor-block__content:is(h1, h2, h3, h4, h5, h6) {
   font-weight: 600;
   line-height: 1.3;
 }
@@ -255,6 +255,14 @@ export const NEDITOR_STYLES: string = `
   margin-top: 1rem;
 }
 
+.neditor-block:is(
+    [data-block-type='heading4'],
+    [data-block-type='heading5'],
+    [data-block-type='heading6']
+  ) {
+  margin-top: 0.75rem;
+}
+
 .neditor-block__content:is(h1) {
   font-size: 1.875em;
 }
@@ -265,6 +273,19 @@ export const NEDITOR_STYLES: string = `
 
 .neditor-block__content:is(h3) {
   font-size: 1.25em;
+}
+
+.neditor-block__content:is(h4) {
+  font-size: 1.125em;
+}
+
+.neditor-block__content:is(h5) {
+  font-size: 1em;
+}
+
+/* Below the body size, as a sixth level is in every browser's own sheet. */
+.neditor-block__content:is(h6) {
+  font-size: 0.875em;
 }
 
 /* ---------------------------------------------------------------- lists -- */

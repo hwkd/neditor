@@ -115,6 +115,12 @@ function contentTagFor(type: BlockType): string {
       return 'h2';
     case 'heading3':
       return 'h3';
+    case 'heading4':
+      return 'h4';
+    case 'heading5':
+      return 'h5';
+    case 'heading6':
+      return 'h6';
     case 'quote':
       return 'blockquote';
     case 'code':
