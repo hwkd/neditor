@@ -20,6 +20,7 @@ import {
   moveVisibleBlocks,
   normalizeDepths,
   normalizeDocument,
+  removeBlock,
   removeBlocks,
   setBlockType,
   sliceDocument,
@@ -1214,5 +1215,108 @@ describe('moveBlocks keeps every parent it did not move', () => {
       failing: 0,
       first: [],
     });
+  });
+});
+
+describe("a list's start stays on the item that draws it", () => {
+  const numbered = (text: string, start?: number, depth = 0): Block => ({
+    ...createBlock('numbered_list', text, depth),
+    ...(start === undefined ? {} : { start }),
+  });
+  const drawn = (blocks: readonly Block[]) => {
+    const numbers = computeListNumbers(blocks);
+
+    return blocks.map((block) => numbers.get(block.id) ?? blockText(block));
+  };
+  /** What a reload gives: the same document, so the same numbers after the next edit. */
+  const canonical = (blocks: readonly Block[]) =>
+    expect(normalizeDocument({ blocks: [...blocks] }).blocks).toEqual(blocks);
+
+  // DATA-1: "5. A, 6. B" with A moved down, or B moved up, was "1. B, 2. A",
+  // and A kept its 5 as a field nothing drew.
+  test.each([
+    ['A down, by key', (b: Block[]) => moveVisibleBlocks(b, new Set([b[0]!.id]), 1)],
+    ['B up, by key', (b: Block[]) => moveVisibleBlocks(b, new Set([b[1]!.id]), -1)],
+    ['B dropped above A', (b: Block[]) => moveBlocks(b, new Set([b[1]!.id]), 0)],
+    ['B moved up one', (b: Block[]) => moveBlock(b, b[1]!.id, -1)],
+  ])('a block moved in front of the first item takes its number: %s', (_name, move) => {
+    const blocks = deepFreeze([numbered('A', 5), numbered('B')]);
+    const moved = move(blocks);
+
+    expect(texts(moved)).toEqual(['B', 'A']);
+    expect(drawn(moved)).toEqual([5, 6]);
+    expect(moved.map((block) => block.start)).toEqual([5, undefined]);
+    canonical(moved);
+  });
+
+  test('a moved list joining another keeps the earlier one’s number', () => {
+    const blocks = deepFreeze([numbered('X'), createBlock('paragraph', 'P'), numbered('A', 5)]);
+    const moved = moveBlocks(blocks, new Set([blocks[1]!.id]), 3);
+
+    expect(texts(moved)).toEqual(['X', 'A', 'P']);
+    expect(drawn(moved)).toEqual([1, 2, 'P']);
+    canonical(moved);
+  });
+
+  // DATA-2: each of these left `start` on an item that continues a list, so
+  // the next edit numbered it live one way and after a reload another.
+  test('a duplicate of the first item does not carry its number', () => {
+    const blocks = deepFreeze([numbered('A', 5), numbered('B')]);
+    const copied = duplicateBlocks(blocks, new Set([blocks[0]!.id])).blocks;
+
+    expect(drawn(copied)).toEqual([5, 6, 7]);
+    canonical(copied);
+
+    const retyped = setBlockType(copied, blocks[0]!.id, 'paragraph');
+
+    expect(drawn(retyped)).toEqual(['A', 1, 2]);
+    canonical(retyped);
+  });
+
+  test('deleting the block between two lists joins them under the first one’s number', () => {
+    const blocks = deepFreeze([
+      numbered('A', 5),
+      createBlock('paragraph', 'P'),
+      numbered('C', 3),
+      numbered('D'),
+    ]);
+
+    for (const joined of [
+      removeBlocks(blocks, new Set([blocks[1]!.id])),
+      removeBlock(blocks, blocks[1]!.id),
+    ]) {
+      expect(drawn(joined)).toEqual([5, 6, 7]);
+      canonical(joined);
+    }
+
+    // Or by making that block an item of the list.
+    const retyped = setBlockType(blocks, blocks[1]!.id, 'numbered_list');
+
+    expect(drawn(retyped)).toEqual([5, 6, 7, 8]);
+    canonical(retyped);
+  });
+
+  test('outdenting a nested list’s first item into a list drops its number', () => {
+    const blocks = deepFreeze([numbered('A', 5), numbered('N', 3, 1), numbered('M', undefined, 1)]);
+
+    for (const outdented of [
+      indentBlocks(blocks, new Set([blocks[1]!.id]), -1),
+      indentBlock(blocks, blocks[1]!.id, -1),
+    ]) {
+      expect(drawn(outdented)).toEqual([5, 6, 1]);
+      canonical(outdented);
+    }
+  });
+
+  test('normalizeDepths, which every structural edit ends in, takes an idle start off', () => {
+    const blocks = deepFreeze([numbered('A', 5), numbered('B', 7)]);
+    const normalized = normalizeDepths(blocks);
+
+    expect(normalized.map((block) => block.start)).toEqual([5, undefined]);
+    expect(normalized[0]).toBe(blocks[0]);
+    // A document with nothing to take off is handed back block for block.
+    const clean = deepFreeze([numbered('A', 5), numbered('B')]);
+
+    expect(normalizeDepths(clean).every((block, at) => block === clean[at])).toBe(true);
   });
 });

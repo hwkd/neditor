@@ -167,11 +167,59 @@ function decorationLines(value: string): Set<string> {
 }
 
 /**
+ * The document a read of foreign HTML builds its scratch nodes in (the read's
+ * inert one), while one is under way; `null` otherwise, as when `parseRichText`
+ * reads the live view.
+ */
+let styleScratch: Document | null = null;
+
+/** Each pasted element's style, where {@link styleOf} had to build it. */
+const BUILT_STYLES = new WeakMap<Element, CSSStyleDeclaration>();
+
+/**
+ * An element's inline style, as its `style` attribute declares it.
+ *
+ * Chromium, on a page whose `style-src` does not allow `'unsafe-inline'`,
+ * applies no `style` attribute its parser meets, in an inert document too:
+ * the attribute is there and the element's `style` is empty. Read through the
+ * element, a pasted Google Docs span's bold, an italic and a cell's alignment
+ * were all lost on such a page. A declaration given through the CSSOM is not
+ * the policy's to refuse, so where the element's own is empty and its
+ * attribute is not, the attribute is read into a scratch element's, made in
+ * the read's own document. (The parse still reports each attribute to the
+ * page's policy: that is the engine's, and the README says so.)
+ */
+function styleOf(element: Element): CSSStyleDeclaration | undefined {
+  const style = (element as HTMLElement).style as CSSStyleDeclaration | undefined;
+
+  if (!style || style.length > 0 || !styleScratch) {
+    return style;
+  }
+
+  const declared = element.getAttribute('style');
+
+  if (!declared || !/[^\s;]/.test(declared)) {
+    return style;
+  }
+
+  let built = BUILT_STYLES.get(element);
+
+  if (!built) {
+    const scratch = styleScratch.createElement('span');
+    scratch.style.cssText = declared;
+    built = scratch.style;
+    BUILT_STYLES.set(element, built);
+  }
+
+  return built;
+}
+
+/**
  * Whether an element states a decoration line of its own: any line keyword
  * but `none`, read as `marksForElement` reads it.
  */
 function statesLine(element: Element): boolean {
-  const style = (element as HTMLElement).style as CSSStyleDeclaration | undefined;
+  const style = styleOf(element);
 
   if (!style) {
     return false;
@@ -291,7 +339,7 @@ function marksForElement(element: Element): MarkChange {
     add.add(tagMark);
   }
 
-  const style = (element as HTMLElement).style as CSSStyleDeclaration | undefined;
+  const style = styleOf(element);
 
   if (!style) {
     return { add: [...add], remove: [...remove] };
@@ -720,13 +768,15 @@ export function richTextToHtml(
     ]);
   }
 
-  const host = doc.createElement('span');
+  // Built where nothing loads: see `blocksToHtml`.
+  const scratch = inertDocument(doc);
+  const host = scratch.createElement('span');
   host.style.whiteSpace = 'pre-wrap';
-  host.append(renderRichText(doc, content));
+  host.append(renderRichText(scratch, content));
 
   // NodeFilter.SHOW_TEXT, spelled out: the constant belongs to a realm, and
   // the document may be another one's.
-  const walker = doc.createTreeWalker(host, 4);
+  const walker = scratch.createTreeWalker(host, 4);
   const texts: Text[] = [];
 
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -742,15 +792,15 @@ export function richTextToHtml(
 
     // One fragment, not a spread: a copy can hold more lines than the engine
     // takes arguments in one call.
-    const parts = doc.createDocumentFragment();
+    const parts = scratch.createDocumentFragment();
 
     lines.forEach((line, index) => {
       if (index > 0) {
-        parts.append(doc.createElement('br'));
+        parts.append(scratch.createElement('br'));
       }
 
       if (line.length > 0) {
-        parts.append(doc.createTextNode(line));
+        parts.append(scratch.createTextNode(line));
       }
     });
 
@@ -1984,7 +2034,12 @@ function listWrapperFor(type: BlockType): string | null {
  * would look right but would not survive being parsed back.
  */
 export function blocksToHtml(doc: Document, blocks: readonly Block[]): string {
-  const host = doc.createElement('div');
+  // Every node is built in a document with no browsing context, never in
+  // the one handed in: for a copy that is the live page, and each `<img src>`
+  // made there was fetched as it was written, a collapsed toggle's hidden
+  // pictures too. Serialized, the HTML is the same.
+  const scratch = inertDocument(doc);
+  const host = scratch.createElement('div');
   const numbers = computeListNumbers(blocks);
 
   /**
@@ -1999,7 +2054,7 @@ export function blocksToHtml(doc: Document, blocks: readonly Block[]): string {
    */
   const textInto = (element: HTMLElement, content: RichText): void => {
     element.style.whiteSpace = 'pre-wrap';
-    element.append(renderRichText(doc, content, { breaks: true }));
+    element.append(renderRichText(scratch, content, { breaks: true }));
   };
 
   /** Open lists, innermost last. */
@@ -2010,7 +2065,7 @@ export function blocksToHtml(doc: Document, blocks: readonly Block[]): string {
 
     if (!wrapper) {
       open = [];
-      const element = doc.createElement(BLOCK_TAGS_OUT[block.type]);
+      const element = scratch.createElement(BLOCK_TAGS_OUT[block.type]);
 
       if (block.depth > 0) {
         // The attribute is what round-trips; the margin is for other editors.
@@ -2020,7 +2075,7 @@ export function blocksToHtml(doc: Document, blocks: readonly Block[]): string {
 
       if (block.type === 'image') {
         if (block.src) {
-          const image = doc.createElement('img');
+          const image = scratch.createElement('img');
           image.setAttribute('src', block.src);
           image.setAttribute('alt', block.alt ?? '');
           element.append(image);
@@ -2033,7 +2088,7 @@ export function blocksToHtml(doc: Document, blocks: readonly Block[]): string {
         }
 
         if (!isRichEmpty(block.content)) {
-          const caption = doc.createElement('figcaption');
+          const caption = scratch.createElement('figcaption');
           textInto(caption, block.content);
           element.append(caption);
         }
@@ -2043,7 +2098,7 @@ export function blocksToHtml(doc: Document, blocks: readonly Block[]): string {
       }
 
       if (block.type === 'table') {
-        element.append(...tableSections(doc, block.rows ?? [], block.align));
+        element.append(...tableSections(scratch, block.rows ?? [], block.align));
         host.append(element);
         continue;
       }
@@ -2073,7 +2128,7 @@ export function blocksToHtml(doc: Document, blocks: readonly Block[]): string {
         // Marked as every block is: see the code block's, below.
         element.style.whiteSpace = 'pre-wrap';
 
-        const summary = doc.createElement('summary');
+        const summary = scratch.createElement('summary');
         textInto(summary, block.content);
         element.append(summary);
       } else if (block.type !== 'divider') {
@@ -2087,14 +2142,14 @@ export function blocksToHtml(doc: Document, blocks: readonly Block[]): string {
           // the newline instead would have worked in a browser and been wrong
           // under the DOM this package is tested against, which does not
           // implement that rule.
-          const code = doc.createElement('code');
+          const code = scratch.createElement('code');
 
           // The class the highlighters and the reader here all read.
           if (block.language) {
             code.className = `language-${block.language}`;
           }
 
-          code.append(renderRichText(doc, block.content));
+          code.append(renderRichText(scratch, block.content));
           element.append(code);
           // Every block this writer emits declares `white-space`, the block
           // element itself: that is what tells an empty one at a copy's edge
@@ -2126,7 +2181,7 @@ export function blocksToHtml(doc: Document, blocks: readonly Block[]): string {
     let current = open[open.length - 1];
 
     if (!current || current.depth < block.depth) {
-      const list = doc.createElement(wrapper);
+      const list = scratch.createElement(wrapper);
       list.setAttribute(LIST_ATTR, '');
 
       if (block.type === 'numbered_list') {
@@ -2146,7 +2201,7 @@ export function blocksToHtml(doc: Document, blocks: readonly Block[]): string {
       open.push(current);
     }
 
-    const item = doc.createElement('li');
+    const item = scratch.createElement('li');
 
     if (block.depth > 0) {
       // Structural nesting alone is lost the moment a non-list block resets the
@@ -2159,17 +2214,17 @@ export function blocksToHtml(doc: Document, blocks: readonly Block[]): string {
       // — and the attribute beside it, because reading that text back is a
       // guess we should never have to make about our own output.
       item.setAttribute(TODO_ATTR, String(block.checked === true));
-      item.append(doc.createTextNode(block.checked ? '\u2611 ' : '\u2610 '));
+      item.append(scratch.createTextNode(block.checked ? '\u2611 ' : '\u2610 '));
     }
 
     item.style.whiteSpace = 'pre-wrap';
-    const text = renderRichText(doc, block.content, { breaks: true });
+    const text = renderRichText(scratch, block.content, { breaks: true });
 
     // Text that is only whitespace reads as the HTML's own formatting, and an
     // item with nothing else in it but a nested list is read as a holder for
     // that list: in a span it is text.
     if (block.content.length > 0 && richToPlainText(block.content).trim() === '') {
-      const span = doc.createElement('span');
+      const span = scratch.createElement('span');
       span.append(text);
       item.append(span);
     } else {
@@ -3897,7 +3952,7 @@ const WORD_PICTURE_GAP = /^[\s\u00a0]+/;
  * locales, inches from US and Mac Word (`.5in` a level), centimetres or
  * millimetres from metric ones, and pixels once a browser has computed it.
  */
-const MARGIN_LEFT = /(?:^|;)\s*margin-left\s*:\s*(\d*\.?\d+)\s*(pt|in|cm|mm|px)\b/i;
+const MARGIN_LEFT = /(?:^|;)\s*margin-left\s*:\s*(\d+(?:\.\d+)?|\.\d+)\s*(pt|in|cm|mm|px)\b/i;
 /** Points per unit, for {@link MARGIN_LEFT}. */
 const POINTS_PER: Readonly<Record<string, number>> = {
   pt: 1,
@@ -4025,10 +4080,19 @@ function hasWordSpacer(element: Element, picture?: Element): boolean {
 /** The largest picture, in points, that is a bullet: 24px. */
 const BULLET_POINTS = 18;
 
-/** A picture's declared `width` and `height`, in the units {@link POINTS_PER} knows. */
+/**
+ * A picture's declared `width` and `height`, in the units {@link POINTS_PER} knows.
+ *
+ * A number here, as in {@link MARGIN_LEFT} and `pictureSide`'s attribute, is
+ * spelled `\d+(?:\.\d+)?|\.\d+`, never `\d*\.?\d+`: that accepts the same
+ * strings, but can split a run of digits between its two halves every way,
+ * and a pasted `width="111…1x"` that fails afterwards was retried at each
+ * split: 16,000 digits took half a second, 64,000 ran Firefox out of stack.
+ * For the same reason no two optional whitespace runs stand side by side.
+ */
 const PICTURE_SIDE = {
-  width: /(?:^|;)\s*width\s*:\s*(\d*\.?\d+)\s*(pt|in|cm|mm|px)\b/i,
-  height: /(?:^|;)\s*height\s*:\s*(\d*\.?\d+)\s*(pt|in|cm|mm|px)\b/i,
+  width: /(?:^|;)\s*width\s*:\s*(\d+(?:\.\d+)?|\.\d+)\s*(pt|in|cm|mm|px)\b/i,
+  height: /(?:^|;)\s*height\s*:\s*(\d+(?:\.\d+)?|\.\d+)\s*(pt|in|cm|mm|px)\b/i,
 };
 
 /** A picture's `width` or `height`, in points, from its style or else its attribute. */
@@ -4039,7 +4103,7 @@ function pictureSide(image: Element, side: 'width' | 'height'): number | null {
     return Number.parseFloat(declared[1]!) * POINTS_PER[declared[2]!.toLowerCase()]!;
   }
 
-  const attribute = /^\s*(\d*\.?\d+)\s*(?:px)?\s*$/i.exec(image.getAttribute(side) ?? '');
+  const attribute = /^\s*(\d+(?:\.\d+)?|\.\d+)(?:\s*px)?\s*$/i.exec(image.getAttribute(side) ?? '');
 
   return attribute ? Number.parseFloat(attribute[1]!) * POINTS_PER.px! : null;
 }
@@ -6027,7 +6091,7 @@ function spanOf(cell: Element, name: 'colspan' | 'rowspan', most: number): numbe
  * three a table can hold. `start`, `end` and `justify` are none of them.
  */
 function alignOf(cell: Element): TableAlign | null {
-  const styled = (cell as HTMLElement).style?.textAlign?.trim().toLowerCase();
+  const styled = styleOf(cell)?.textAlign?.trim().toLowerCase();
 
   if (styled) {
     return isTableAlign(styled) ? styled : null;
@@ -8831,9 +8895,70 @@ function visitBlocksInner(
  * read and passed down as `doc`. (A copy, made by `cloneNode`, stays in its
  * source's document: the template's, or this one once it has been adopted
  * here.)
+ *
+ * The writers build in one too (`blocksToHtml`, `richTextToHtml`): an
+ * `<img src>` they made in the live document was fetched as it was written.
  */
 function inertDocument(doc: Document): Document {
   return doc.implementation.createHTMLDocument('');
+}
+
+/**
+ * The name of the Trusted Types policy foreign HTML is parsed through. A page
+ * that names its allowed policies (`trusted-types`) lists it to let a paste
+ * in; the README's Content Security Policy section says so.
+ */
+const HTML_POLICY_NAME = 'neditor';
+
+/** The one thing read of a Trusted Types policy: it makes the HTML. */
+interface HtmlPolicy {
+  createHTML(input: string): unknown;
+}
+
+interface TrustedTypesFactory {
+  createPolicy(name: string, rules: { createHTML(input: string): string }): HtmlPolicy;
+}
+
+/** Per window, the policy made there, or `null` where the page refused it. */
+const HTML_POLICIES = new WeakMap<object, HtmlPolicy | null>();
+
+/**
+ * Parses `html` into a template of `inert`'s, a document with no browsing
+ * context, where nothing it holds loads or runs.
+ *
+ * Under Trusted Types (`require-trusted-types-for 'script'`) `innerHTML` takes
+ * no string, and every paste threw. The HTML goes through a policy of the
+ * editor's own instead, made once per window the first time one is read, and
+ * only where the window has Trusted Types at all: what it makes is only ever
+ * parsed here, inert, and read by the readers, which take nothing from it
+ * they have not checked. A page whose `trusted-types` directive does not name
+ * the policy refuses it, and the string is assigned as before: the page's
+ * default policy, if it has one, decides, and without one the paste fails as
+ * the page asked.
+ */
+function parseInert(doc: Document, inert: Document, html: string): HTMLTemplateElement {
+  const template = inert.createElement('template');
+  const view = doc.defaultView as (object & { trustedTypes?: TrustedTypesFactory }) | null;
+  const factory = view?.trustedTypes;
+  let policy: HtmlPolicy | null | undefined = null;
+
+  if (view && factory) {
+    policy = HTML_POLICIES.get(view);
+
+    if (policy === undefined) {
+      try {
+        policy = factory.createPolicy(HTML_POLICY_NAME, { createHTML: (input) => input });
+      } catch {
+        policy = null;
+      }
+
+      HTML_POLICIES.set(view, policy);
+    }
+  }
+
+  template.innerHTML = (policy ? policy.createHTML(html) : html) as string;
+
+  return template;
 }
 
 /** How {@link blocksFromHtml} reads what the HTML does not say for itself. */
@@ -9446,8 +9571,24 @@ function readBlocksFromHtml(doc: Document, html: string, options: HtmlReadOption
   // Never `doc`: every scratch node a reader makes is made by the document
   // threaded through it, and one the live document makes loads what it holds.
   const inert = inertDocument(doc);
-  const template = inert.createElement('template');
-  template.innerHTML = html;
+  const template = parseInert(doc, inert, html);
+  const outerScratch = styleScratch;
+
+  styleScratch = inert;
+
+  try {
+    return readParsed(inert, template, html, options);
+  } finally {
+    styleScratch = outerScratch;
+  }
+}
+
+function readParsed(
+  inert: Document,
+  template: HTMLTemplateElement,
+  html: string,
+  options: HtmlReadOptions,
+): Block[] {
   canonicalizeMath(inert, template.content, html);
 
   const out: Block[] = [];
@@ -9515,13 +9656,19 @@ function readBlocksFromHtml(doc: Document, html: string, options: HtmlReadOption
 export function parseRichTextFromHtml(doc: Document, html: string): RichText {
   // An inert document's template, as in `blocksFromHtml`.
   const inert = inertDocument(doc);
-  const template = inert.createElement('template');
-  template.innerHTML = html;
+  const template = parseInert(doc, inert, html);
+  const outerScratch = styleScratch;
 
-  return readingMath(() => {
-    // Past the template, the formulas' replacements are the only elements
-    // this read makes.
-    canonicalizeMath(inert, template.content, html);
-    return parseRichText(template.content);
-  });
+  styleScratch = inert;
+
+  try {
+    return readingMath(() => {
+      // Past the template, the formulas' replacements are the only elements
+      // this read makes.
+      canonicalizeMath(inert, template.content, html);
+      return parseRichText(template.content);
+    });
+  } finally {
+    styleScratch = outerScratch;
+  }
 }

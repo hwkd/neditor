@@ -8,6 +8,8 @@ import {
 } from '../model/document.ts';
 import type { NEditorLabels } from '../labels.ts';
 import { asElement } from '../util/dom.ts';
+import type { IconPart } from '../ui/icon.ts';
+import { drawIcon } from '../ui/icon.ts';
 import type { TableRows } from '../model/table.ts';
 import { tableSize } from '../model/table.ts';
 import type { RichText } from '../model/rich-text.ts';
@@ -47,6 +49,20 @@ export interface BlockView {
   cellKeys: string[][] | null;
   /** Shape of the view, as opposed to its content. See {@link viewKey}. */
   key: string;
+  /**
+   * The block object and list number the view was last brought up to date
+   * from (`render`), or `undefined` once something else wrote into it.
+   *
+   * The model never changes a block in place -- every edit hands back new
+   * objects for what it changed and the very same ones for the rest -- so a
+   * view drawn from this object, numbered the same, needs nothing from the
+   * next render. Everything else `#updateView` reads is either the block's,
+   * the number, or kept current on every view by its own sweep (`setSelected`,
+   * `setEditable`, `setRenderMath`). `syncFromDom` and `syncCellFromDom`
+   * forget the object, since the DOM then holds text that block does not: an
+   * undo hands that same object back, and it has to be drawn again.
+   */
+  drawn?: { readonly block: Block; readonly number: number | undefined };
 }
 
 /** The common shape of a freshly built view. */
@@ -101,10 +117,22 @@ export interface RendererHooks {
   onEditImage(id: string, anchor: HTMLElement): void;
 }
 
-/** A right-pointing triangle; CSS rotates it when the toggle is open. */
-const CHEVRON_ICON =
-  '<svg viewBox="0 0 12 12" width="10" height="10" fill="currentColor" aria-hidden="true">' +
-  '<path d="M4 2.5 8.5 6 4 9.5z"/></svg>';
+/**
+ * A right-pointing triangle; CSS rotates it when the toggle is open. Built
+ * with DOM calls (`drawIcon`), never assigned as markup: under Trusted Types a
+ * string assigned to `innerHTML` throws (SECOUT P3 #1).
+ */
+const CHEVRON_ICON: IconPart = {
+  tag: 'svg',
+  attributes: {
+    viewBox: '0 0 12 12',
+    width: '10',
+    height: '10',
+    fill: 'currentColor',
+    'aria-hidden': 'true',
+  },
+  children: [{ tag: 'path', attributes: { d: 'M4 2.5 8.5 6 4 9.5z' } }],
+};
 
 /** The semantic element each block type renders its text into. */
 function contentTagFor(type: BlockType): string {
@@ -442,12 +470,31 @@ export class Renderer {
    *
    * Selection is presentation over the same blocks, so this only flips an
    * attribute — it never rebuilds a view and so never disturbs the caret.
+   *
+   * Only the views whose membership changed are written: a drag across a long
+   * document calls this on every move, and sweeping every view each time cost
+   * as much as the move itself. Every other view already shows its state,
+   * since a view is marked from `#selected` whenever `render` draws it. Kept
+   * as a copy, so a caller's later change to its set cannot hide a difference.
    */
   setSelected(ids: ReadonlySet<string>): void {
-    this.#selected = ids;
+    const previous = this.#selected;
+    this.#selected = new Set(ids);
 
-    for (const [id, view] of this.#views) {
-      this.#applySelected(view, ids.has(id));
+    for (const id of previous) {
+      const view = ids.has(id) ? undefined : this.#views.get(id);
+
+      if (view) {
+        this.#applySelected(view, false);
+      }
+    }
+
+    for (const id of ids) {
+      const view = previous.has(id) ? undefined : this.#views.get(id);
+
+      if (view) {
+        this.#applySelected(view, true);
+      }
     }
   }
 
@@ -506,6 +553,15 @@ export class Renderer {
 
     const order = blocks.map((block) => {
       let view = this.#views.get(block.id);
+      const number = numbers.get(block.id);
+
+      // Drawn from this very block, numbered the same: nothing to do. A
+      // one-block edit in a long document visited every other view, with its
+      // DOM queries and a content fingerprint each, for blocks the edit
+      // handed back untouched (`BlockView.drawn`).
+      if (view?.drawn?.block === block && view.drawn.number === number) {
+        return view.root;
+      }
 
       // A change of shape swaps the elements, so the view is rebuilt.
       if (!view || view.key !== viewKey(block)) {
@@ -518,7 +574,8 @@ export class Renderer {
         this.#views.set(block.id, view);
       }
 
-      this.#updateView(view, block, numbers.get(block.id));
+      this.#updateView(view, block, number);
+      view.drawn = { block, number };
 
       return view.root;
     });
@@ -970,7 +1027,7 @@ export class Renderer {
       const chevron = doc.createElement('button');
       chevron.type = 'button';
       chevron.className = 'neditor-block__chevron';
-      chevron.innerHTML = CHEVRON_ICON;
+      chevron.append(drawIcon(doc, CHEVRON_ICON));
       // Focusable: collapsing is the only way to reach a toggle's children, and
       // a keyboard user who cannot expand one can never read them.
       chevron.tabIndex = 0;
@@ -1133,9 +1190,7 @@ export class Renderer {
       const key = contentKey(block.content);
 
       if (view.contentKey !== key) {
-        content.replaceChildren(
-          renderRichText(content.ownerDocument, block.content, this.#richOptions),
-        );
+        this.#drawRuns(content, block.content);
         view.contentKey = key;
       }
     }
@@ -1163,6 +1218,62 @@ export class Renderer {
     }
   }
 
+  /**
+   * Draws `content` into an editable host, in place of what it held.
+   *
+   * The pictures of the formulas the host already shows are moved into the
+   * new runs, one per formula of the same TeX, rather than drawn again: an
+   * edit that rewrites a block (Enter, an undo, a mark) sent every formula in
+   * it back through the host's typesetter, 50 ms for a paragraph of 100 KaTeX
+   * formulas. They were drawn by the renderer in use, since `setRenderMath`
+   * draws every formula on screen again. Only new TeX is drawn.
+   */
+  #drawRuns(host: HTMLElement, content: RichText): void {
+    const doc = host.ownerDocument;
+    const renderer = this.#renderMath;
+    const drawn = new Map<string, HTMLElement[]>();
+
+    if (renderer) {
+      for (const formula of host.querySelectorAll<HTMLElement>(`.neditor-math[${MATH_ATTR}]`)) {
+        const tex = formula.getAttribute(MATH_ATTR) ?? '';
+        const same = drawn.get(tex);
+
+        if (same) {
+          same.push(formula);
+        } else {
+          drawn.set(tex, [formula]);
+        }
+      }
+    }
+
+    if (drawn.size === 0) {
+      host.replaceChildren(renderRichText(doc, content, this.#richOptions));
+      return;
+    }
+
+    // Drawn as source first, which costs nothing, then given its picture.
+    const runs = renderRichText(doc, content, { ...this.#richOptions, renderMath: undefined });
+
+    for (const formula of runs.querySelectorAll<HTMLElement>(`.neditor-math[${MATH_ATTR}]`)) {
+      const tex = formula.getAttribute(MATH_ATTR) ?? '';
+      const kept = drawn.get(tex)?.shift();
+
+      if (kept) {
+        // Moved one by one: a spread into one call's arguments is capped
+        // by the engine, and a typesetter's string can make any number.
+        formula.replaceChildren();
+
+        while (kept.firstChild) {
+          formula.append(kept.firstChild);
+        }
+      } else {
+        drawMath(formula, tex, false, renderer);
+      }
+    }
+
+    host.replaceChildren(runs);
+  }
+
   /** Writes only the cells whose content has drifted from the model. */
   #updateCells(view: BlockView, rows: TableRows): void {
     const { cells, cellKeys } = view;
@@ -1186,7 +1297,7 @@ export class Renderer {
           return;
         }
 
-        element.replaceChildren(renderRichText(element.ownerDocument, cell, this.#richOptions));
+        this.#drawRuns(element, cell);
         keys[columnIndex] = key;
       });
     });
@@ -1198,6 +1309,7 @@ export class Renderer {
 
     if (keys) {
       keys[column] = contentKey(content);
+      this.#views.get(id)!.drawn = undefined;
     }
   }
 
@@ -1213,6 +1325,7 @@ export class Renderer {
 
     if (view) {
       view.contentKey = contentKey(content);
+      view.drawn = undefined;
 
       // Typing does not re-render, but a display equation's picture lives
       // outside the host the browser edited, so it is redrawn here: the

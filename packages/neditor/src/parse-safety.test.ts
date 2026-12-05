@@ -5,6 +5,7 @@ import { blocksFromMarkdown } from './input/markdown.ts';
 import type { Block } from './model/document.ts';
 import { toMarkdown } from './model/document.ts';
 import { MATH_ATOM, richToPlainText } from './model/rich-text.ts';
+import { growth as measuredGrowth } from './test-timing.ts';
 import { blocksFromHtml, parseRichTextFromHtml } from './view/rich-dom.ts';
 
 /**
@@ -365,5 +366,81 @@ describe('empty block children inside a list item are read once each', () => {
       .join('|');
 
     expect(text).toBe(expected);
+  });
+});
+
+describe('a pasted number is read once, however many digits it has', () => {
+  /**
+   * `(\d*\.?\d+)` can split a run of digits between `\d*` and `\d+` every way,
+   * and a number that fails what follows it was retried at each split: a
+   * checklist picture's `width="111…1x"` with 16,000 digits (a 16 KB paste)
+   * took half a second, and 64,000 ran Firefox out of stack, losing the paste.
+   * Sized so the large call took a few hundred milliseconds with the defect.
+   */
+  const digits = (size: number) => '1'.repeat(size);
+
+  test.each([
+    [
+      "a checklist picture's width attribute",
+      (n: number) =>
+        `<ul><li role="checkbox"><img src="https://e.test/a.png" width="${digits(n)}x"><p>task</p></li></ul>`,
+    ],
+    [
+      "a checklist picture's styled width",
+      (n: number) =>
+        `<ul><li role="checkbox"><img src="https://e.test/a.png" style="width:${digits(n)}x"><p>task</p></li></ul>`,
+    ],
+    [
+      'whitespace after a width attribute',
+      (n: number) =>
+        `<ul><li role="checkbox"><img src="https://e.test/a.png" width="1${' '.repeat(n)}x"><p>task</p></li></ul>`,
+    ],
+    [
+      "a Word list paragraph's indent",
+      (n: number) =>
+        `<p class=MsoListParagraph style='margin-left:${digits(n)}x'>·&nbsp;&nbsp;&nbsp; item</p>`,
+    ],
+  ])('%s', (_name, html) => {
+    expect(
+      measuredGrowth((size) => {
+        blocksFromHtml(document, html(size));
+      }, 1000),
+    ).toBeLessThan(LINEAR);
+  });
+
+  // The spelling accepts what it did: a checklist's bullet-sized box, in any
+  // of the forms it is written in, is still the to-do's box and not a picture,
+  // and one larger than a bullet is still a picture.
+  test.each([
+    ['width="16"', ['todo']],
+    ['width=" 16 PX "', ['todo']],
+    ['width="16 px"', ['todo']],
+    ['width=".5"', ['todo']],
+    ['width="12.5"', ['todo']],
+    ['style="width: 12pt"', ['todo']],
+    ['style="width:.25in"', ['todo']],
+    ['width="16." height="200"', ['todo', 'image']],
+    ['width="200"', ['todo', 'image']],
+  ])('a box drawn with %s reads as %j', (size, types) => {
+    const blocks = blocksFromHtml(
+      document,
+      `<ul><li role="checkbox"><img src="https://e.test/a.png" ${size}><p>task</p></li></ul>`,
+    );
+
+    expect(blocks.map((block) => block.type)).toEqual(types);
+  });
+
+  test.each([
+    ['margin-left:72pt', 2],
+    ['margin-left:1.0in', 2],
+    ['margin-left:.5in', 1],
+    ['margin-left: 108 PT', 3],
+  ])("a Word list paragraph's %s is depth %i", (style, level) => {
+    const blocks = blocksFromHtml(
+      document,
+      `<p class=MsoListParagraph style='${style}'>·&nbsp;&nbsp;&nbsp; item</p>`,
+    );
+
+    expect(blocks).toMatchObject([{ type: 'bulleted_list', depth: level - 1 }]);
   });
 });

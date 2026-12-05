@@ -179,7 +179,7 @@ page over a CDN. Call `destroy()` when the host component unmounts.
 
 ### From a CDN
 
-Use a full, versioned path to `dist/index.mjs`:
+Use a full path to `dist/index.mjs`, pinned to an exact version:
 
 ```html
 <script type="module">
@@ -188,17 +188,24 @@ Use a full, versioned path to `dist/index.mjs`:
 </script>
 ```
 
-Not the bare `https://cdn.jsdelivr.net/npm/@neditor/core`. The ESM build is code
-split (`index.mjs` imports sibling chunks such as `./editor-*.mjs`), and jsDelivr serves a
-bare package URL with a 200 rather than a redirect, so the response URL stays at
-`/npm/@neditor/`, the relative specifier resolves against that, and the chunk
-404s. What works:
+Pin the exact version. A URL with no version or with a range (`@0`, `@latest`)
+runs whatever is published next, in your page, on the day it is published.
 
-- any path ending in `/dist/index.mjs`, with or without the `@0.1.3`: it puts
-  the base URL inside `dist/`, which is the only thing that matters;
-- `https://cdn.jsdelivr.net/npm/@neditor/core/+esm`, because jsDelivr inlines
-  the chunk for that path;
-- unpkg either way, since it redirects into `dist/`.
+Keep the path ending in `/dist/index.mjs`. The ESM build is code split:
+`index.mjs` imports sibling chunks such as `./editor-*.mjs`. jsDelivr serves a
+bare package URL with a 200 rather than a redirect, so the relative specifier
+resolves against `/npm/@neditor/` and the chunk 404s. unpkg's
+`https://unpkg.com/@neditor/core@0.3.0/dist/index.mjs` works the same way.
+jsDelivr's `/+esm` is a bundle jsDelivr builds itself, not the published
+files.
+
+To check the files' bytes as well (Subresource Integrity), the browser needs a
+hash for every file the page loads, the chunks included: an `integrity`
+attribute on the `<script>` covers only that script. List each file of the
+version's `dist/` that the page imports (`index.mjs` and the chunks it names)
+in an import map's `integrity` map; jsDelivr shows each file's SHA-384. Or host
+the files yourself. A browser without import-map integrity loads them
+unchecked.
 
 ## Options
 
@@ -2038,9 +2045,15 @@ formula does nothing.
 | `toMarkdown`   | `$TeX$`                                      | `$$` line, the TeX, `$$` line                      |
 | `blocksToHtml` | `<span data-neditor-math="TeX">$TeX$</span>` | `<div data-neditor-math-block="TeX">$$TeX$$</div>` |
 
-The TeX between the dollars is written exactly as it stands, and read back from
-the source between them -- so `\_`, `\|` and `*` inside a formula survive in
-this reader. A `$` in ordinary text is written escaped, `\$` (inside a backtick
+The TeX between the dollars is written as it stands, and read back from the
+source between them -- so `\_`, `\|` and `*` inside a formula survive in this
+reader. The one exception is a `<` followed by a letter, `/`, `!` or `?`,
+which is written with a space after it (`$a< b$`), in a display equation's
+lines too: written raw, it opens an HTML tag in any Markdown renderer without
+a math extension, so a formula holding `<img onerror=…>` or `<script>` ran as
+markup wherever the export was rendered. Math mode ignores the space; this
+reader keeps it, so `a<b` comes back as `a< b`, and later trips leave it as
+it is. A `$` in ordinary text is written escaped, `\$` (inside a backtick
 code span it stays bare), and a digit straight after a formula as a numeric
 reference (`$x$&#50;`), because a bare one would stop the formula closing. In a
 table cell a `|` in TeX is written `\|`, as GFM requires. Pasted HTML is
@@ -2087,7 +2100,8 @@ safe markup for any input. KaTeX does unless you enable its `trust` option.
   inline reader looks back for an opening `$`. (A `](` or an autolink opener
   such as `<https://` inside TeX is the TeX's own: only a link whose `[`, or
   an autolink whose `<`, came before the formula holds its dollars as the
-  URL's.)
+  URL's.) A `<` before a letter, `/`, `!` or `?` comes back with a space after
+  it (above).
 - Inline TeX is one line with no edge whitespace: a line break becomes a space,
   and U+FFFC and U+FFFF, which mean nothing in TeX, are dropped.
 - Safari strips the `<annotation>` from HTML on the clipboard, so KaTeX copied
@@ -2222,7 +2236,7 @@ the document and a `message` in English. It refuses:
 | `start`         | a `start` that is not a whole number from 0 to `MAX_LIST_START`                                           |
 | `language`      | a code block's `language` that `isCodeLanguage` refuses                                                   |
 | `align`         | a table's `align` that is not a list of `'left'`, `'center'`, `'right'` and `null`                        |
-| `url`           | a link or an image source the editor would drop (`javascript:`, a bare host)                              |
+| `url`           | a link or an image source the editor would drop as unsafe (`javascript:`, a bare host)                    |
 | `table_size`    | more than `MAX_TABLE_ROWS` (1,000) rows, or more than `MAX_TABLE_COLUMNS` (64) cells in a row             |
 
 Everything else `normalizeDocument` would tidy is accepted, and comes back
@@ -2230,7 +2244,7 @@ tidied in `doc`: sorted marks, merged runs, `\r` and control characters,
 depths more than one level below the block above, a ragged table, an `align`
 longer or shorter than the table is wide, a callout
 icon longer than one character, a `start` no list begins with, text on a
-divider. It sets no limit on size: how much text, how many blocks or how
+divider, marks or a link on a formula. It sets no limit on size: how much text, how many blocks or how
 large an image a host stores is the host's to bound. The readers' blocks are
 not a document until `normalizeDocument` has clamped their depths, so
 validate what it returns, or what the editor's `getDocument` returns.
@@ -2327,6 +2341,12 @@ enters the document.
 - Pasted plain text, pasted HTML, Markdown, a callout's icon and a stored
   document through `normalizeDocument` are all cleaned the same way, so what is
   pasted is what is saved and what is loaded again.
+
+Pasted HTML is parsed by the browser's own parser before the editor reads
+anything. Past a few thousand levels of nesting, Chromium's parser takes time
+that grows with the square of the depth: 16,000 nested `<details>` (about
+450 KB) take about 6 seconds there. No application writes HTML that deep; it
+is a known limit, and the editor's own reading is bounded and linear.
 
 ### HTML becomes blocks
 
@@ -3204,6 +3224,24 @@ import '@neditor/core/styles.css';
 
 To take over completely, pass `injectStyles: false` and import `NEDITOR_STYLES`
 as a starting point.
+
+Under Trusted Types (`require-trusted-types-for 'script'`) the editor assigns
+none of its own markup as a string. Pasted and dropped HTML is parsed, in a
+document with no browsing context, through a policy of the editor's own named
+`neditor`: a page that lists its allowed policies (`trusted-types …`) adds
+`neditor` to the list, or a paste fails. A page that may load the library
+twice (an ESM and a CommonJS copy, or two bundles) adds `'allow-duplicates'`
+as well: each copy creates its own `neditor` policy, and without it the
+second copy's pastes fail. A `renderMath` that returns a string
+is assigned as HTML, which such a page refuses, and the formula is drawn as its
+TeX source; return a `Node` instead.
+
+Chromium reports a `style-src-attr` violation for every `style` attribute in
+pasted HTML when `style-src` does not allow `'unsafe-inline'`, though the HTML
+is parsed inertly and its formatting is still read: a page that collects
+reports gets one per styled element of a paste (a Google Docs paste styles
+every span). Firefox and WebKit report none. No way of parsing HTML in Chromium
+avoids it.
 
 ## Roadmap
 

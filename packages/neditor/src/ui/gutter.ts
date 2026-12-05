@@ -1,4 +1,6 @@
 import type { NEditorLabels } from '../labels.ts';
+import type { IconPart } from './icon.ts';
+import { drawIcon } from './icon.ts';
 
 /**
  * The block gutter: the add button and drag handle that follow the pointer.
@@ -23,24 +25,39 @@ export interface GutterHooks {
  * so the pair reads as one size: at 14px, with the cross wider than the dots
  * were tall, the handle looked a size smaller than the `+` beside it.
  */
-const ADD_ICON =
-  '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" ' +
-  'stroke-width="1.5" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>';
+const ADD_ICON: IconPart = {
+  tag: 'svg',
+  attributes: {
+    viewBox: '0 0 16 16',
+    width: '16',
+    height: '16',
+    fill: 'none',
+    stroke: 'currentColor',
+    'stroke-width': '1.5',
+    'stroke-linecap': 'round',
+  },
+  children: [{ tag: 'path', attributes: { d: 'M8 3v10M3 8h10' } }],
+};
 
 /** Six dots, the universal "grab me" affordance. */
-const HANDLE_ICON =
-  '<svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true">' +
-  [
+const HANDLE_ICON: IconPart = {
+  tag: 'svg',
+  attributes: {
+    viewBox: '0 0 16 16',
+    width: '16',
+    height: '16',
+    fill: 'currentColor',
+    'aria-hidden': 'true',
+  },
+  children: [
     [5.5, 3.5],
     [10.5, 3.5],
     [5.5, 8],
     [10.5, 8],
     [5.5, 12.5],
     [10.5, 12.5],
-  ]
-    .map(([x, y]) => `<circle cx="${x}" cy="${y}" r="1.4"/>`)
-    .join('') +
-  '</svg>';
+  ].map(([x, y]) => ({ tag: 'circle', attributes: { cx: `${x}`, cy: `${y}`, r: '1.4' } })),
+};
 
 export class Gutter {
   readonly #element: HTMLElement;
@@ -208,11 +225,17 @@ export class Gutter {
     return revealed;
   }
 
-  #createButton(doc: Document, className: string, icon: string, label: string): HTMLButtonElement {
+  #createButton(
+    doc: Document,
+    className: string,
+    icon: IconPart,
+    label: string,
+  ): HTMLButtonElement {
     const button = doc.createElement('button');
     button.type = 'button';
     button.className = `neditor-gutter__button ${className}`;
-    button.innerHTML = icon;
+    // Built, not parsed: see `ui/icon.ts`.
+    button.append(drawIcon(doc, icon));
     button.title = label;
     button.setAttribute('aria-label', label);
     // Keeps the caret where it is when the control is pressed.

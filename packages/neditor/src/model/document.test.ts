@@ -1172,3 +1172,55 @@ describe('a stored relative destination is no host (CB1)', () => {
     expect(q!.content[0]!.link).toBe('https://example.com/');
   });
 });
+
+describe('toMarkdown checks a destination again on the way out, as blocksToHtml does', () => {
+  // SECOUT P3: a document that never went through `normalizeDocument` --
+  // built by a host, or read from storage and handed straight over -- wrote
+  // its `javascript:` link and image source as Markdown destinations.
+  test('an unsafe link is written as its text, an unsafe image source as none', () => {
+    const blocks = [
+      {
+        id: 'p',
+        type: 'paragraph',
+        depth: 0,
+        content: [
+          { text: 'x', link: 'javascript:alert(1)' },
+          { text: ' and ' },
+          { text: 'y', link: 'https://a.test/' },
+        ],
+      },
+      { id: 'i', type: 'image', depth: 0, content: [], src: 'javascript:alert(1)', alt: 'a' },
+      { id: 'j', type: 'image', depth: 0, content: [], src: 'https://a.test/b.png', alt: 'b' },
+    ] as Block[];
+    const markdown = toMarkdown({ blocks });
+
+    expect(markdown).toBe('x and [y](https://a.test/)\n\n![a]()\n\n![b](https://a.test/b.png)');
+    expect(markdown).not.toMatch(/javascript/i);
+    // The same as the normalized document writes.
+    expect(markdown).toBe(toMarkdown(normalizeDocument({ blocks })));
+  });
+});
+
+describe('a list numbered past nine digits', () => {
+  // DATA P3: a list from 999,999,999 reaches ten digits, which no CommonMark
+  // reader takes for a marker; written on the next line, the item was more
+  // of the text above to every other reader.
+  test('its ten-digit item is written after a blank line, and still reads back', () => {
+    const doc = normalizeDocument({
+      blocks: [
+        { id: 'a', type: 'numbered_list', depth: 0, content: [{ text: 'A' }], start: 999_999_999 },
+        { id: 'b', type: 'numbered_list', depth: 0, content: [{ text: 'B' }] },
+      ],
+    } as unknown as Parameters<typeof normalizeDocument>[0]);
+    const markdown = toMarkdown(doc);
+
+    expect(markdown).toBe('999999999. A\n\n1000000000. B');
+
+    const read = normalizeDocument({ blocks: blocksFromMarkdown(markdown) }).blocks;
+
+    expect(read.map((block) => [block.type, blockText(block), block.start])).toEqual([
+      ['numbered_list', 'A', 999_999_999],
+      ['numbered_list', 'B', undefined],
+    ]);
+  });
+});

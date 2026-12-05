@@ -1,6 +1,8 @@
 import type { NEditorLabels } from '../labels.ts';
 import type { Mark } from '../model/rich-text.ts';
 import { isApplePlatform } from '../util/dom.ts';
+import type { IconPart } from './icon.ts';
+import { drawIcon } from './icon.ts';
 import type { PortalTheme } from './portal.ts';
 import { createPortal, positionPortal } from './portal.ts';
 
@@ -38,10 +40,28 @@ const BUTTONS: readonly ToolbarButton[] = [
   { mark: 'code', glyph: '</>', shortcut: 'Mod+E' },
 ];
 
-const LINK_ICON =
-  '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" ' +
-  'stroke-width="1.5" stroke-linecap="round"><path d="M6.5 9.5a2.5 2.5 0 0 0 3.54 0l2-2a2.5 2.5 0 0 0-3.54-3.54l-.7.7"/>' +
-  '<path d="M9.5 6.5a2.5 2.5 0 0 0-3.54 0l-2 2a2.5 2.5 0 0 0 3.54 3.54l.7-.7"/></svg>';
+const LINK_ICON: IconPart = {
+  tag: 'svg',
+  attributes: {
+    viewBox: '0 0 16 16',
+    width: '14',
+    height: '14',
+    fill: 'none',
+    stroke: 'currentColor',
+    'stroke-width': '1.5',
+    'stroke-linecap': 'round',
+  },
+  children: [
+    {
+      tag: 'path',
+      attributes: { d: 'M6.5 9.5a2.5 2.5 0 0 0 3.54 0l2-2a2.5 2.5 0 0 0-3.54-3.54l-.7.7' },
+    },
+    {
+      tag: 'path',
+      attributes: { d: 'M9.5 6.5a2.5 2.5 0 0 0-3.54 0l-2 2a2.5 2.5 0 0 0 3.54 3.54l.7-.7' },
+    },
+  ],
+};
 
 /**
  * Apple's modifier symbols, in the order the system's own menus write them
@@ -113,7 +133,8 @@ export class FormatToolbar {
     this.#linkButton = doc.createElement('button');
     this.#linkButton.type = 'button';
     this.#linkButton.className = 'neditor-toolbar__button neditor-toolbar__button--link';
-    this.#linkButton.innerHTML = LINK_ICON;
+    // Built, not parsed: see `ui/icon.ts`.
+    this.#linkButton.append(drawIcon(doc, LINK_ICON));
     this.#linkButton.tabIndex = -1;
     this.#linkButton.title = `${labels.link} (${shortcutLabel('Mod+K', doc)})`;
     this.#linkButton.setAttribute('aria-label', labels.link);

@@ -286,8 +286,12 @@ const CORPUS: Record<string, Block[]> = {
   // prose has a case here inside a formula.
   'inline formula': [b({ content: [{ text: 'Let ' }, m('x^2'), { text: ' be' }] })],
   'formula holding Markdown punctuation': [
-    b({ content: [m('a_1 * b_2 + \\|x\\| + [0,1](y) + \\#\\&\\_ + `c` + <u>')] }),
+    // `<1>`: a `<` no tag can start with goes out as it stands. One that can
+    // is written with a space after it, registered below.
+    b({ content: [m('a_1 * b_2 + \\|x\\| + [0,1](y) + \\#\\&\\_ + `c` + <1>')] }),
   ],
+  'formula holding a tag opener': [b({ content: [m('a<b + <u> + </i> + <!x + <?y')] })],
+  'display TeX holding a tag opener': [b({ type: 'math', content: t('x\n<script>y</script>') })],
   'formula holding emphasis that would close': [b({ content: [m('a*b*c + __d__ + ~~e~~')] })],
   'formula with an escaped dollar': [b({ content: [m('\\$5 + x')] })],
   'formula ending in a TeX line break': [b({ content: [m('a \\\\')] })],
@@ -530,6 +534,15 @@ const KNOWN_MARKDOWN_FAILURES: Record<string, string> = {
   // pins: the writer percent-encodes the atom, so the same resource comes
   // back under another spelling, as `/a b` comes back `/a%20b`.
   'relative link whose href holds U+FFFC': 'the atom comes back percent-encoded, %EF%BF%BC',
+  // A `<` a letter, `/`, `!` or `?` follows is written with a space after
+  // it, which math mode ignores: TeX written raw was HTML -- an `<img
+  // onerror>`, a `<script>` line -- to every reader with no math extension
+  // (SECOUT-1). The reader keeps the space, so `a<b` comes back `a< b`, and
+  // a second trip keeps that as it is. HTML carries the TeX in an attribute.
+  'formula holding a tag opener': 'a < that could open a tag comes back with a space after it',
+  'display TeX holding a tag opener': 'a < that could open a tag comes back with a space after it',
+  'inline TeX holding an autolink opener':
+    'a < that could open a tag comes back with a space after it',
 };
 
 /** Currently broken through `blocksToHtml` -> `blocksFromHtml`. */

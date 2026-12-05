@@ -20,13 +20,35 @@ if (NEDITOR_STYLES.includes('/*')) {
 // The stylesheet string belongs to the main entry alone: `@neditor/core/
 // unstyled` exists to leave it out, and a shared chunk that took it in would
 // hand it back to every host of that entry.
-for (const name of await readdir(fileURLToPath(dist))) {
-  if (/\.(m|c)js$/.test(name) && !/^index\.(m|c)js$/.test(name)) {
-    const code = await readFile(new URL(name, dist), 'utf8');
+//
+// And the JavaScript is minified (`minify` in `vite.config.ts`): the source's
+// comments, 7,500 lines of them, are its record, not the product's. A build
+// that lost that step would ship them again, silently. A legal comment
+// (`/*!`, `@license`, `@preserve`) is the one kind kept; the minified code
+// has no other `/*`, and no line that opens with `//`.
+const LEGAL = /^\/\*!|@license|@preserve/;
 
-    if (code.includes('--neditor-font-mono:')) {
-      throw new Error(`emit-css: ${name} carries the stylesheet string`);
+for (const name of await readdir(fileURLToPath(dist))) {
+  if (!/\.(m|c)js$/.test(name)) {
+    continue;
+  }
+
+  const code = await readFile(new URL(name, dist), 'utf8');
+
+  if (!/^index\.(m|c)js$/.test(name) && code.includes('--neditor-font-mono:')) {
+    throw new Error(`emit-css: ${name} carries the stylesheet string`);
+  }
+
+  for (let at = code.indexOf('/*'); at !== -1; at = code.indexOf('/*', at + 2)) {
+    const end = code.indexOf('*/', at + 2);
+
+    if (!LEGAL.test(code.slice(at, end === -1 ? undefined : end))) {
+      throw new Error(`emit-css: ${name} carries a source comment: ${code.slice(at, at + 60)}`);
     }
+  }
+
+  if (/^[ \t]*\/\//m.test(code)) {
+    throw new Error(`emit-css: ${name} carries a source comment line`);
   }
 }
 

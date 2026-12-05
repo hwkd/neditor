@@ -29,7 +29,7 @@ import { MAX_TABLE_COLUMNS, MAX_TABLE_ROWS, isTableAlign } from './table.ts';
  *   `MAX_CODE_LANGUAGE_LENGTH` letters, digits and `_ + # . -`.
  * - `align`: a table's `align` that is not a list of `'left'`, `'center'`,
  *   `'right'` and `null`.
- * - `url`: a link or image source the editor would drop.
+ * - `url`: a link or image source the editor would drop as unsafe.
  * - `table_size`: more than `MAX_TABLE_ROWS` rows, or more than
  *   `MAX_TABLE_COLUMNS` cells in a row.
  */
@@ -288,7 +288,8 @@ function block(raw: unknown, index: number, ids: Set<string>): void {
  *   and any field the model or the block's type does not have;
  * - a block type, or a mark, this version does not have;
  * - an empty id, or one an earlier block has;
- * - a link or image source the editor would drop (`javascript:`, a bare host);
+ * - a link or image source the editor would drop as unsafe (`javascript:`, a
+ *   bare host);
  * - a `depth` past `MAX_DEPTH`, a `start` past `MAX_LIST_START`, a code
  *   block's `language` that `isCodeLanguage` refuses, a table past
  *   `MAX_TABLE_ROWS` rows or `MAX_TABLE_COLUMNS` cells in a row, a table's
@@ -299,7 +300,8 @@ function block(raw: unknown, index: number, ids: Set<string>): void {
  * text, depths re-clamped so no block is more than one level below the one
  * above it, a ragged table squared, a callout icon cut to one character, a
  * `start` no list begins with dropped, a table's `align` cut or padded to its
- * width. An empty `blocks` comes back as one
+ * width, marks or a link on a formula dropped (a formula takes neither, and a
+ * safe link there is no `url` error). An empty `blocks` comes back as one
  * empty paragraph.
  *
  * It sets no size limit of its own: how much text or how many blocks a host
