@@ -1,5 +1,47 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- `toMarkdown` no longer writes formula or display-equation TeX that a
+  Markdown renderer without math support reads as HTML (`<img onerror>`,
+  `<script>`): a `<` that could open a tag gets a space after it. It also
+  checks link and image sources again on the way out, as `blocksToHtml` does.
+- `release.yml` is read-only by default, its actions are pinned to commit
+  SHAs, and the main-ancestry check runs first.
+
+### Fixed
+
+- Moving a numbered list's first item no longer renumbers the list from 1.
+  Duplicating, deleting, retyping or outdenting next to a numbered list no
+  longer leaves a number that a reload draws differently. A list numbered
+  past 999,999,999 is no longer written where other readers merge it into the
+  item above.
+- A pasted picture's `width`/`height`, or a Word paragraph's `margin-left`,
+  holding a long run of digits took time quadratic in its length (16,000
+  digits: half a second; at 64,000 Firefox threw and lost the paste).
+- Under a page `style-src` without `'unsafe-inline'`, Chromium lost pasted
+  bold, italic, strikethrough and table alignment.
+- `createEditor` threw under Trusted Types, and so did every paste. Pasted HTML
+  is parsed through a policy named `neditor`.
+- Copying (and `blocksToHtml(document, …)`) fetched every image it wrote, a
+  collapsed toggle's hidden ones too.
+
+### Performance
+
+- Large documents: an edit, undo or redo, Tab, a block move or a host's
+  `setDocument` redraws only the blocks it changed, where before it revisited
+  every block (Enter at 10,000 blocks went from 28 to 16 ms of CPU in
+  Chromium). A drag across blocks measures a logarithmic number of blocks per
+  pointer move. Redrawing a block no longer sends its unchanged formulas back
+  through `renderMath`.
+
+### Changed
+
+- `dist` is minified, with no source comments: the CDN path is 96 KB gzipped,
+  down from 292 KB. The declarations and their JSDoc are unchanged.
+
 ## 0.3.0 (2026-12-03)
 
 ### Added

@@ -1,4 +1,4 @@
-import { sanitizeReadImageUrl } from '../util/url.ts';
+import { sanitizeReadImageUrl, sanitizeReadUrl } from '../util/url.ts';
 import { createBlockId } from './ids.ts';
 import type { Mark, RichText, TextRun } from './rich-text.ts';
 import { BARE_URL_START, INLINE_SPAN_LIMIT } from '../input/inline-rules.ts';
@@ -835,9 +835,7 @@ export function normalizeDocument(doc: Partial<NEditorDocument> | undefined): NE
 
   // Imported documents have never been through the indent invariant that every
   // internal edit maintains, so establish it here rather than trusting it.
-  return blocks.length > 0
-    ? { blocks: withoutIdleStarts(normalizeDepths(blocks)) }
-    : createEmptyDocument();
+  return blocks.length > 0 ? { blocks: normalizeDepths(blocks) } : createEmptyDocument();
 }
 
 export function findBlockIndex(blocks: readonly Block[], id: string): number {
@@ -863,8 +861,13 @@ export function insertBlockAfter(blocks: readonly Block[], afterId: string, bloc
   return insertBlockAt(blocks, index === -1 ? blocks.length : index + 1, block);
 }
 
+/**
+ * `blocks` without the block `id`. Removing the block between two lists joins
+ * them, and the second one's first item, which now continues the first, loses
+ * its `start`, as `normalizeDepths` takes it.
+ */
 export function removeBlock(blocks: readonly Block[], id: string): Block[] {
-  return blocks.filter((block) => block.id !== id);
+  return withoutIdleStarts(blocks.filter((block) => block.id !== id));
 }
 
 /**
@@ -987,6 +990,12 @@ export function withTableAlign(block: Block, align: TableAlignment | undefined):
 
 /** Converts a block to another type, clearing state that does not apply. */
 export function setBlockType(blocks: readonly Block[], id: string, type: BlockType): Block[] {
+  // A block made a numbered item between two lists joins them, and the
+  // second one's `start` then continues a list (see `normalizeDepths`).
+  return withoutIdleStarts(retyped(blocks, id, type));
+}
+
+function retyped(blocks: readonly Block[], id: string, type: BlockType): Block[] {
   return blocks.map((block) => {
     if (block.id !== id) {
       return block;
@@ -1087,7 +1096,7 @@ export function moveBlock(blocks: readonly Block[], id: string, delta: number): 
   // Re-clamped like every other structural op. Without this a block moved above
   // its parent keeps a depth nothing supports — the first block in the document
   // sitting at depth 1, indented under nothing.
-  return normalizeDepths(next);
+  return handOverListStarts(blocks, normalizeDepths(next));
 }
 
 /** Clamps indentation so a block can never be more than one level below its predecessor. */
@@ -1164,27 +1173,49 @@ export function computeListNumbers(blocks: readonly Block[]): Map<string, number
 }
 
 /**
- * `blocks` without the `start` of an item that continues a list, where nothing
- * draws it. Blocks that change are copies.
+ * For each block, the position of the first item of the numbered list it is
+ * in -- its own for a list's first item -- or -1 for a block in no list. The
+ * lists are `computeListNumbers`' own: consecutive numbered items at one
+ * depth, which a deeper block does not interrupt and any other block at that
+ * depth or shallower does. One pass, with the open lists on a stack whose
+ * depths only rise from the bottom.
  */
-function withoutIdleStarts(blocks: Block[]): Block[] {
-  const numbered = new Set<number>();
+function listHeads(blocks: readonly Block[]): number[] {
+  const open: Array<{ depth: number; head: number }> = [];
 
-  return blocks.map((block) => {
-    for (const depth of [...numbered]) {
-      if (block.type === 'numbered_list' ? depth > block.depth : depth >= block.depth) {
-        numbered.delete(depth);
-      }
+  return blocks.map((block, at) => {
+    const numbered = block.type === 'numbered_list';
+
+    while (
+      open.length > 0 &&
+      (numbered ? open.at(-1)!.depth > block.depth : open.at(-1)!.depth >= block.depth)
+    ) {
+      open.pop();
     }
 
-    if (block.type !== 'numbered_list') {
-      return block;
+    if (!numbered) {
+      return -1;
     }
 
-    const continues = numbered.has(block.depth);
-    numbered.add(block.depth);
+    if (open.at(-1)?.depth === block.depth) {
+      return open.at(-1)!.head;
+    }
 
-    if (!continues || block.start === undefined) {
+    open.push({ depth: block.depth, head: at });
+
+    return at;
+  });
+}
+
+/**
+ * `blocks` without the `start` of an item that continues a list, where nothing
+ * draws it. Blocks that change are copies; the rest are reused.
+ */
+function withoutIdleStarts(blocks: readonly Block[]): Block[] {
+  const heads = listHeads(blocks);
+
+  return blocks.map((block, at) => {
+    if (block.start === undefined || heads[at] === at) {
       return block;
     }
 
@@ -1192,6 +1223,67 @@ function withoutIdleStarts(blocks: Block[]): Block[] {
 
     return rest;
   });
+}
+
+/**
+ * `after`, a reordering of `before`, with a list's number handed to the item
+ * a move put in front of its first one (AGENTS: "A path that puts a new first
+ * item in front of a list's first item hands the number over", as Enter at its
+ * start does). Without it the steps "5. A, 6. B" with B moved up were drawn
+ * "1. B, 2. A", and A kept its 5 as a field nothing drew.
+ *
+ * Only to an item that began no list before the move: one that did is a list
+ * joining another, and the earlier list's number stands there, as it does
+ * when the block between two lists is deleted. `after` has been through
+ * `normalizeDepths`, which has already taken the start off the item now
+ * behind, so the number is read from `before`.
+ */
+function handOverListStarts(before: readonly Block[], after: Block[]): Block[] {
+  const headsBefore = listHeads(before);
+  const began = new Set<string>();
+  const startOf = new Map<string, number>();
+
+  before.forEach((block, at) => {
+    if (headsBefore[at] === at) {
+      began.add(block.id);
+
+      if (block.start !== undefined) {
+        startOf.set(block.id, block.start);
+      }
+    }
+  });
+
+  if (startOf.size === 0) {
+    return after;
+  }
+
+  const heads = listHeads(after);
+  // Each list's first item that began none, and the number it takes: that of
+  // the first item in its list that began a list with one.
+  const handed = new Map<number, number>();
+
+  after.forEach((block, at) => {
+    const head = heads[at]!;
+    const start = startOf.get(block.id);
+
+    if (
+      head !== -1 &&
+      head !== at &&
+      start !== undefined &&
+      !began.has(after[head]!.id) &&
+      !handed.has(head)
+    ) {
+      handed.set(head, start);
+    }
+  });
+
+  return handed.size === 0
+    ? after
+    : after.map((block, at) => {
+        const start = handed.get(at);
+
+        return start === undefined ? block : { ...block, start };
+      });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1223,8 +1315,19 @@ function withoutIdleStarts(blocks: Block[]): Block[] {
  * The ceiling belongs here rather than only in `normalizeDocument`, because
  * this is the one function every structural edit ends in: a limit applied on
  * load alone is not a limit, it is a document that changes shape when reloaded.
+ *
+ * For the same reason it also takes the `start` off a numbered item that now
+ * continues a list (`withoutIdleStarts`), as `normalizeDocument` does on load.
+ * Kept, it was drawn by nothing until the next edit made the item a list's
+ * first again, and then drawn live and not after a reload: a duplicated "5."
+ * item, its original turned into a paragraph, numbered its copy 5 live and 1
+ * once reloaded.
  */
 export function normalizeDepths(blocks: readonly Block[]): Block[] {
+  return withoutIdleStarts(clampDepths(blocks));
+}
+
+function clampDepths(blocks: readonly Block[]): Block[] {
   // The open ancestors of the current block: their depths as given, which
   // strictly increase from the bottom, and the depths they were given here,
   // which do too until the ceiling holds several at MAX_DEPTH.
@@ -1383,8 +1486,12 @@ export function moveBlocks(
     lift === 0 ? moving : moving.map((block) => ({ ...block, depth: block.depth + lift }));
 
   // Not `splice(at, 0, ...moving)`: spread into one call, a selection of a
-  // hundred thousand blocks passed the engine's limit on arguments.
-  return normalizeDepths([...rest.slice(0, at), ...landing, ...rest.slice(at)]);
+  // hundred thousand blocks passed the engine's limit on arguments. A block
+  // landing in front of a list's first item takes the list's number.
+  return handOverListStarts(
+    blocks,
+    normalizeDepths([...rest.slice(0, at), ...landing, ...rest.slice(at)]),
+  );
 }
 
 /**
@@ -2138,7 +2245,8 @@ interface RunContext {
 }
 
 /**
- * An inline formula as Markdown: `$TeX$`, the TeX exactly as it stands.
+ * An inline formula as Markdown: `$TeX$`, the TeX as it stands but for a
+ * `<` that could open a tag (below).
  *
  * Nothing inside is escaped: this reader and Pandoc take the text between the
  * dollars literally, so an escape written here would be a backslash in the
@@ -2160,9 +2268,33 @@ interface RunContext {
  * pipes before any inline parsing, and `\|` is how it spells a literal pipe --
  * in code spans and formulas alike -- turning it back into `|` before the cell
  * is read. A TeX `\|` therefore goes out as `\\|`.
+ *
+ * And a `<` that could open a tag is written with a space after it
+ * (`untagged`), which math mode ignores.
  */
 function mathToMarkdown(tex: string, inTable: boolean): string {
-  return `$${inTable ? tex.replaceAll('|', '\\|') : tex}$`;
+  return `$${untagged(inTable ? tex.replaceAll('|', '\\|') : tex)}$`;
+}
+
+/**
+ * TeX with a space after each `<` that a letter, `/`, `!` or `?` follows: the
+ * characters that make a `<` open an HTML tag, comment, declaration or
+ * processing instruction to a CommonMark reader, inline or as an HTML block.
+ *
+ * The TeX between dollars is otherwise written as it stands, so a reader with
+ * no math extension -- most of them, `marked` and markdown-it among them, and
+ * any page that renders Markdown with raw HTML on -- took the formula
+ * `<img src=x onerror=…>` for an element and ran it, and a display equation's
+ * `<script>` line for an HTML block; in prose the writer escapes `<`, so the
+ * formula was the one place document text became markup in the output. TeX
+ * math mode ignores the space, so the formula draws the same; only inside
+ * `\text{…}` is it seen. The reader keeps the space: a Markdown round trip
+ * of `a<b` gives `a< b` (registered in `round-trip.test.ts`), which a second
+ * one keeps as it is. The space goes in after a backslash too, uncounted:
+ * `\<` is an escaped `<`, but `\\<` an escaped backslash and a bare `<`.
+ */
+function untagged(tex: string): string {
+  return tex.replace(/<(?=[A-Za-z/!?])/g, '< ');
 }
 
 const PUNCTUATION = /[\p{P}\p{S}]/u;
@@ -2509,6 +2641,25 @@ export function richToMarkdown(
     );
   }
 
+  // A link is sanitized again on the way out, as `blocksToHtml` does: the
+  // model guarantees it, but a document that never went through
+  // `normalizeDocument` wrote `[x](<javascript:alert(1)>)`. One the read rule
+  // refuses is written as its text, which is what normalizing would leave.
+  if (content.some((run) => run.link !== undefined && sanitizeReadUrl(run.link) === null)) {
+    return richToMarkdown(
+      content.map((run) => {
+        if (run.link === undefined || sanitizeReadUrl(run.link) !== null) {
+          return run;
+        }
+
+        const { link: _unsafe, ...rest } = run;
+
+        return rest;
+      }),
+      options,
+    );
+  }
+
   let previous = '';
   // A formula's neighbours stand against its `$`, which is what flanking
   // has to judge -- not the atom character the model holds in its place.
@@ -2613,7 +2764,10 @@ const LIST_ITEM_TYPES = new Set<BlockType>(['bulleted_list', 'numbered_list', 't
  * the item must be one that may interrupt a paragraph: a bullet or a to-do, or
  * a numbered item that goes on with a list or opens one at 1 -- `5. x` right
  * under `- a` is more of `a`'s text to every other reader. An empty item
- * cannot interrupt one either, so it keeps its blank line.
+ * cannot interrupt one either, so it keeps its blank line. Nor can a number
+ * past `MAX_LIST_START`, which a list from 999,999,999 reaches: ten digits are
+ * no marker to any other reader, and on the next line it was more of the
+ * text above. After a blank line it is at least a paragraph of its own.
  */
 function tightAfter(
   blocks: readonly Block[],
@@ -2633,6 +2787,10 @@ function tightAfter(
 
   if (block.type !== 'numbered_list') {
     return true;
+  }
+
+  if ((numbers.get(block.id) ?? 1) > MAX_LIST_START) {
+    return false;
   }
 
   // The nearest block above at this item's depth or shallower: a numbered
@@ -2762,8 +2920,9 @@ export function toMarkdown(doc: NEditorDocument): string {
       // A display equation is fenced by `$$` lines, which Pandoc, GitHub and
       // KaTeX's auto-render all read, and indented under a list item for the
       // reason a code block's body is. Its TeX goes between them as it
-      // stands; the reader takes the lines back verbatim, as it does a code
-      // fence's. A line of the TeX that is itself `$$` would close the fence
+      // stands but for a `<` that could open a tag (`untagged`): a `<script>`
+      // line was an HTML block to every other reader. The reader takes the
+      // lines back verbatim, as it does a code fence's. A line of the TeX that is itself `$$` would close the fence
       // early -- in TeX it would end display math there too.
       case 'math': {
         const body = indent
@@ -2773,13 +2932,16 @@ export function toMarkdown(doc: NEditorDocument): string {
               .join('\n')
           : text;
 
-        return `${indent}$$\n${body}\n${indent}$$`;
+        return `${indent}$$\n${untagged(body)}\n${indent}$$`;
       }
       // The caption follows after a hard break: every other reader shows the
       // picture with the caption beneath it, and this one reads it back.
       case 'image': {
+        // Its source checked again on the way out, as a link's is: an unsafe
+        // one is written as none, which is what normalizing would leave.
+        const src = sanitizeReadImageUrl(block.src ?? '') === null ? '' : (block.src ?? '');
         const image = `${indent}![${escapeMarkdownLabel(block.alt ?? '')}](${destinationToMarkdown(
-          block.src ?? '',
+          src,
         )})`;
 
         // The caption's first line follows a break too, so its marker is

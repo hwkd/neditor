@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
-import { beforeEach, describe, expect, test } from 'vitest';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
 
 import type { Block } from '../model/document.ts';
 import { DEFAULT_LABELS } from '../labels.ts';
+import { MATH_ATOM } from '../model/rich-text.ts';
 import type { RendererHooks } from './renderer.ts';
 import { Renderer } from './renderer.ts';
 
@@ -766,5 +767,236 @@ describe("a callout's icon is on its block", () => {
 
     expect(renderer.getView('a')!.root.getAttribute('data-callout-icon')).toBe('🔥');
     expect(root.querySelector('[data-icon]')).toBeNull();
+  });
+});
+
+describe('a render draws only the views whose block changed (PERFED-1)', () => {
+  /*
+   * A one-block edit in a long document revisited every view: DOM queries for
+   * its marker, checkbox, chevron and icon, a content fingerprint, attributes
+   * rewritten. The model hands back the very same object for every block an
+   * edit did not touch, so a view drawn from it is left alone. Counted, not
+   * timed: the queries a render makes are the work it does per view.
+   */
+  const mixed = (count: number): Block[] =>
+    Array.from({ length: count }, (_, index) => {
+      const types = ['paragraph', 'todo', 'toggle', 'numbered_list', 'callout', 'bulleted_list'];
+      return block({
+        id: `b${index}`,
+        type: types[index % types.length] as Block['type'],
+        content: [{ text: `Block ${index}` }],
+      });
+    });
+
+  /** DOM queries made while `act` runs. */
+  const queries = (act: () => void): number => {
+    const owner = Object.getPrototypeOf(HTMLElement.prototype) as Element;
+    const one = vi.spyOn(owner, 'querySelector');
+    const all = vi.spyOn(owner, 'querySelectorAll');
+
+    try {
+      act();
+
+      // Read before the restore, which forgets the calls.
+      return one.mock.calls.length + all.mock.calls.length;
+    } finally {
+      one.mockRestore();
+      all.mockRestore();
+    }
+  };
+
+  test('the queries of a one-block edit do not grow with the document', () => {
+    const counted = (count: number): number => {
+      document.body.replaceChildren(root);
+      root.replaceChildren();
+      renderer = new Renderer(root, hooks, DEFAULT_LABELS);
+      const blocks = mixed(count);
+      renderer.render(blocks);
+      const edited = blocks.map((b, index) =>
+        index === 3 ? { ...b, content: [{ text: 'edited' }] } : b,
+      );
+
+      return queries(() => renderer.render(edited));
+    };
+
+    const small = counted(60);
+    const large = counted(960);
+
+    // Every view was visited: 64 and 1,024 queries.
+    expect(large).toBe(small);
+    expect(small).toBeLessThan(10);
+  });
+
+  test('an unchanged block whose number changed is numbered again', () => {
+    const items = ['a', 'b', 'c'].map((id) =>
+      block({ id, type: 'numbered_list', content: [{ text: id }] }),
+    );
+    renderer.render(items);
+    const marker = (id: string): string | null | undefined =>
+      renderer.getView(id)?.root.querySelector('.neditor-block__marker')?.textContent;
+    expect(marker('c')).toBe('3.');
+
+    // A new first item: b and c are the same objects, numbered one further.
+    renderer.render([block({ id: 'z', type: 'numbered_list' }), ...items]);
+
+    expect([marker('a'), marker('b'), marker('c')]).toEqual(['2.', '3.', '4.']);
+    expect(renderer.getView('c')!.root.dataset.listNumber).toBe('4');
+  });
+
+  test('a block object handed back after syncFromDom is drawn again', () => {
+    // Typing writes the DOM and hands the renderer no block; an undo then
+    // hands back the object it last drew, which no longer matches the DOM.
+    const original = block({ id: 'a', content: [{ text: 'ab' }] });
+    renderer.render([original]);
+    const content = renderer.getView('a')!.content!;
+
+    content.textContent = 'abc';
+    renderer.syncFromDom('a', [{ text: 'abc' }]);
+    renderer.render([original]);
+
+    expect(content.textContent).toBe('ab');
+  });
+
+  test('so is a table handed back after syncCellFromDom', () => {
+    const table = block({ id: 't', type: 'table', rows: [[[{ text: 'x' }], [{ text: 'y' }]]] });
+    renderer.render([table]);
+    const cell = renderer.getView('t')!.cells![0]![1]!;
+
+    cell.textContent = 'yz';
+    renderer.syncCellFromDom('t', 0, 1, [{ text: 'yz' }]);
+    renderer.render([table]);
+
+    expect(cell.textContent).toBe('y');
+  });
+
+  test('a view the block selection reached since it was drawn keeps its mark', () => {
+    const blocks = [block({ id: 'a' }), block({ id: 'b' })];
+    renderer.render(blocks);
+    renderer.setSelected(new Set(['b']));
+    renderer.render(blocks);
+
+    expect(renderer.getView('b')!.root.dataset.selected).toBe('true');
+    expect(renderer.getView('a')!.root.dataset.selected).toBeUndefined();
+  });
+});
+
+describe('setSelected writes only the views whose membership changed (PERFED-2)', () => {
+  /** `data-selected` writes made while `act` runs. */
+  const writes = (act: () => void): string[] => {
+    const observer = new MutationObserver(() => {});
+    observer.observe(root, { subtree: true, attributeFilter: ['data-selected'] });
+    act();
+    const records = observer.takeRecords();
+    observer.disconnect();
+
+    return records.map((record) => (record.target as HTMLElement).dataset.blockId ?? '?');
+  };
+
+  test('one more block selected is one write', () => {
+    // A drag calls this on every move; every view was written each time.
+    const ids = Array.from({ length: 50 }, (_, index) => `b${index}`);
+    renderer.render(ids.map((id) => block({ id })));
+    renderer.setSelected(new Set(ids.slice(0, 20)));
+
+    expect(writes(() => renderer.setSelected(new Set(ids.slice(0, 21))))).toEqual(['b20']);
+    expect(writes(() => renderer.setSelected(new Set(ids.slice(5, 21))))).toEqual([
+      'b0',
+      'b1',
+      'b2',
+      'b3',
+      'b4',
+    ]);
+    expect(rendered().filter((id) => renderer.getView(id)!.root.dataset.selected)).toEqual(
+      ids.slice(5, 21),
+    );
+  });
+
+  test('a set changed after it was handed over still counts as a change', () => {
+    renderer.render([block({ id: 'a' }), block({ id: 'b' })]);
+    const ids = new Set(['a']);
+    renderer.setSelected(ids);
+
+    ids.add('b');
+    renderer.setSelected(ids);
+
+    expect(renderer.getView('b')!.root.dataset.selected).toBe('true');
+  });
+});
+
+describe('a redrawn host keeps the pictures of the formulas it shows (PERFED P3 #1)', () => {
+  // An edit that rewrites a block sent every formula in it back through the
+  // host's typesetter: 50 ms for Enter in a paragraph of 100 KaTeX formulas.
+  const drawnTex: string[] = [];
+  const typeset = (tex: string): string => {
+    drawnTex.push(tex);
+    return `<span class="typeset">${tex}</span>`;
+  };
+  const formula = (tex: string): Block['content'][number] => ({ text: MATH_ATOM, math: tex });
+
+  beforeEach(() => {
+    drawnTex.length = 0;
+    renderer = new Renderer(root, hooks, DEFAULT_LABELS, { renderMath: typeset });
+  });
+
+  const pictures = (host: HTMLElement): string[] =>
+    [...host.querySelectorAll('.neditor-math')].map(
+      (span) => `${span.getAttribute('data-neditor-math')}=${span.textContent}`,
+    );
+
+  test('only TeX the host did not show is typeset', () => {
+    renderer.render([
+      block({ id: 'a', content: [formula('x'), { text: ' and ' }, formula('x'), formula('y')] }),
+    ]);
+    expect(drawnTex).toEqual(['x', 'x', 'y']);
+    const host = renderer.getView('a')!.content!;
+    const picture = host.querySelector('.typeset');
+
+    renderer.render([
+      block({
+        id: 'a',
+        content: [formula('y'), { text: 'bold', marks: ['bold'] }, formula('x'), formula('z')],
+      }),
+    ]);
+    renderer.render([
+      block({
+        id: 'a',
+        content: [formula('y'), { text: 'bold', marks: ['bold'] }, formula('x'), formula('z')],
+      }),
+    ]);
+
+    expect(drawnTex).toEqual(['x', 'x', 'y', 'z']);
+    expect(pictures(host)).toEqual(['y=y', 'x=x', 'z=z']);
+    expect(host.contains(picture)).toBe(true);
+  });
+
+  test('a formula the host shows twice is reused twice, and a third is typeset', () => {
+    renderer.render([block({ id: 'a', content: [formula('x'), formula('x')] })]);
+    renderer.render([
+      block({ id: 'a', content: [formula('x'), { text: '-' }, formula('x'), formula('x')] }),
+    ]);
+
+    expect(drawnTex).toEqual(['x', 'x', 'x']);
+    expect(pictures(renderer.getView('a')!.content!)).toEqual(['x=x', 'x=x', 'x=x']);
+  });
+
+  test('in a table cell too', () => {
+    const table = (text: string): Block =>
+      block({ id: 't', type: 'table', rows: [[[formula('x'), { text }]]] });
+    renderer.render([table('1')]);
+    renderer.render([table('2')]);
+
+    expect(drawnTex).toEqual(['x']);
+    expect(pictures(renderer.getView('t')!.cells![0]![0]!)).toEqual(['x=x']);
+  });
+
+  test('without a typesetter the TeX is shown, as before', () => {
+    renderer = new Renderer(root, hooks, DEFAULT_LABELS);
+    renderer.render([block({ id: 'a', content: [formula('x')] })]);
+    renderer.render([block({ id: 'a', content: [formula('x'), { text: '!' }] })]);
+
+    expect(pictures(renderer.getView('a')!.content!)).toEqual(['x=x']);
+    expect(
+      renderer.getView('a')!.content!.querySelector('code.neditor-math__source'),
+    ).not.toBeNull();
   });
 });

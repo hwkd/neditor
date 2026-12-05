@@ -40,6 +40,14 @@ export default defineConfig({
     // Off deliberately: tsdown embeds every source file in the map, so shipping
     // one publishes the full commented source alongside the bundle.
     sourcemap: false,
+    // The JavaScript's comments are the source's record, not the product's,
+    // as the stylesheet's are (below): unminified, `dist` carried some 7,500
+    // lines of them, and the CDN path a bare page loads was 292 KB gzipped
+    // where minified it is about 97 KB. A bundling host minifies anyway, so
+    // only the hosts with no build step paid. Names the public surface
+    // exports are kept; the declarations, and the JSDoc a host reads in them,
+    // are untouched. `emit-css.mjs` fails the build if a comment is left.
+    minify: true,
     clean: true,
     // Declarations only. The bundler still opens the JavaScript with the blank
     // line the (absent) `js` banner would have occupied; one byte is a fair

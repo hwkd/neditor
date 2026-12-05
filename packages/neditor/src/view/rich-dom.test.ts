@@ -9549,7 +9549,7 @@ describe('math audit round 6: a display equation in a list item changes no order
     // any other way (`globalThis.Reflect`), any other destructuring. This is a
     // tripwire for the forms this code writes, not a proof that none is left.
     const bounded = new Set([
-      'view/rich-dom.ts: element.append(...tableSections(doc, block.rows ?? [], block.align))',
+      'view/rich-dom.ts: element.append(...tableSections(scratch, block.rows ?? [], block.align))',
       'view/selection.ts: composed?.apply(selection, args)',
       // A selection's boxes are the one or two lines a caret can be drawn on
       // (`selectionBoxes`), never a paste's length.
@@ -12524,4 +12524,262 @@ describe('the placeholder <br> a deletion leaves before a formula', () => {
       }, 150),
     ).toBeLessThan(LINEAR);
   }, 60_000);
+});
+
+describe('the writers build in a document of their own', () => {
+  /**
+   * `blocksToHtml` built its `<img src>` in the document it was handed, which
+   * for a copy is the live page: every picture in the copy (a collapsed
+   * toggle's hidden ones too) was fetched as it was written, and a host
+   * calling it with `document` on stored blocks fetched every source. The
+   * writers now build in a document with no browsing context, as the readers
+   * read in one.
+   *
+   * happy-dom fetches nothing, so the load cannot be observed here. What is
+   * pinned is what decides it in a browser -- the handed document's factories
+   * are never called -- and that the HTML written is, byte for byte, what it
+   * was when it was built in the handed document.
+   */
+  const FACTORIES = [
+    'createElement',
+    'createElementNS',
+    'createDocumentFragment',
+    'createTextNode',
+    'importNode',
+    'adoptNode',
+  ] as const;
+
+  const blocks: Block[] = [
+    { id: 'a', type: 'heading2', depth: 0, content: [{ text: 'Title' }] },
+    {
+      id: 'b',
+      type: 'paragraph',
+      depth: 0,
+      content: [
+        { text: 'bold', marks: ['bold'] },
+        { text: ' and ' },
+        { text: 'a link', link: 'https://e.test/x?a=1&b=2', marks: ['italic'] },
+        { text: ' then ￼', math: 'a<b' },
+        { text: '  two\nlines\n' },
+      ],
+    },
+    { id: 'c', type: 'bulleted_list', depth: 0, content: [{ text: 'one' }] },
+    { id: 'd', type: 'bulleted_list', depth: 1, content: [{ text: '   ' }] },
+    { id: 'e', type: 'numbered_list', depth: 0, content: [{ text: 'seven' }], start: 7 },
+    { id: 'f', type: 'todo', depth: 0, content: [{ text: 'done' }], checked: true },
+    {
+      id: 'g',
+      type: 'image',
+      depth: 0,
+      content: [{ text: 'cap' }],
+      src: 'https://e.test/a.png',
+      alt: 'A "q"',
+    },
+    { id: 'h', type: 'image', depth: 1, content: [], alt: 'none yet' },
+    {
+      id: 'i',
+      type: 'table',
+      depth: 0,
+      content: [],
+      rows: [
+        [[{ text: 'H1' }], [{ text: 'H2', marks: ['code'] }]],
+        [[{ text: '1\n2' }], [{ text: '<3>' }]],
+      ],
+      align: [null, 'right'],
+    },
+    { id: 'j', type: 'math', depth: 0, content: [{ text: '\\frac{1}{2}' }] },
+    { id: 'k', type: 'callout', depth: 0, content: [{ text: 'note' }], icon: '!' },
+    { id: 'l', type: 'toggle', depth: 0, content: [{ text: 'more' }], collapsed: true },
+    { id: 'm', type: 'image', depth: 1, content: [], src: 'https://e.test/hidden.png', alt: '' },
+    { id: 'n', type: 'code', depth: 0, content: [{ text: '\nx < 1' }], language: 'ts' },
+    { id: 'o', type: 'quote', depth: 0, content: [{ text: 'q' }] },
+    { id: 'p', type: 'divider', depth: 0, content: [] },
+  ];
+
+  test("the handed document's factories are never called", () => {
+    const calls = FACTORIES.map((name) => vi.spyOn(document, name));
+
+    try {
+      blocksToHtml(document, blocks);
+      richTextToHtml(document, blocks[1]!.content);
+      richTextToHtml(document, [{ text: 'x\ny' }], { code: true });
+
+      for (const call of calls) {
+        expect(call).not.toHaveBeenCalled();
+      }
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  test('the HTML written is what it was', () => {
+    expect(blocksToHtml(document, blocks)).toBe(
+      [
+        '<h2 style="white-space: pre-wrap;">Title</h2>',
+        '<p style="white-space: pre-wrap;"><strong>bold</strong> and <a class="neditor-link" href="https://e.test/x?a=1&amp;b=2" rel="noopener noreferrer"><em>a link</em></a><span data-neditor-math="a<b">$a&lt;b$</span>  two<br>lines<br><br></p>',
+        '<ul data-neditor-list=""><li style="white-space: pre-wrap;">one<ul data-neditor-list=""><li data-neditor-depth="1" style="white-space: pre-wrap;"><span>   </span></li></ul>',
+        '</li></ul>',
+        '<ol data-neditor-list="" start="7"><li style="white-space: pre-wrap;">seven</li></ol>',
+        '<ul data-neditor-list=""><li data-neditor-checked="true" style="white-space: pre-wrap;">☑ done</li></ul>',
+        '<figure><img src="https://e.test/a.png" alt="A &quot;q&quot;"><figcaption style="white-space: pre-wrap;">cap</figcaption></figure>',
+        '<figure data-neditor-depth="1" style="margin-left: 1.5em;" data-neditor-image="" data-neditor-alt="none yet"></figure>',
+        '<table><thead><tr><th style="white-space: pre-wrap;">H1</th><th style="white-space: pre-wrap; text-align: right;"><code>H2</code></th></tr></thead><tbody><tr><td style="white-space: pre-wrap;">1<br>2</td><td style="white-space: pre-wrap; text-align: right;">&lt;3&gt;</td></tr></tbody></table>',
+        '<div data-neditor-math-block="\\frac{1}{2}">$$\\frac{1}{2}$$</div>',
+        '<blockquote data-neditor-callout="!" style="white-space: pre-wrap;">note</blockquote>',
+        '<details style="white-space: pre-wrap;"><summary style="white-space: pre-wrap;">more</summary></details>',
+        '<figure data-neditor-depth="1" style="margin-left: 1.5em;"><img src="https://e.test/hidden.png" alt=""></figure>',
+        '<pre style="white-space: pre-wrap;"><code class="language-ts">\nx &lt; 1</code></pre>',
+        '<blockquote style="white-space: pre-wrap;">q</blockquote>',
+        '<hr>',
+      ].join(''),
+    );
+    expect(richTextToHtml(document, blocks[1]!.content)).toBe(
+      '<span style="white-space: pre-wrap;"><strong>bold</strong> and <a class="neditor-link" href="https://e.test/x?a=1&amp;b=2" rel="noopener noreferrer"><em>a link</em></a><span data-neditor-math="a<b">$a&lt;b$</span>  two<br>lines<br><br></span>',
+    );
+    expect(richTextToHtml(document, [{ text: 'x\ny' }], { code: true })).toBe(
+      '<pre style="white-space: pre-wrap;"><code>x\ny</code></pre>',
+    );
+  });
+});
+
+describe('a pasted style is read where the page refuses to apply it', () => {
+  /**
+   * Chromium, on a page whose `style-src` does not allow `'unsafe-inline'`,
+   * applies no `style` attribute its parser meets, in an inert document too:
+   * the attribute is there and the element's `style` is empty. Read through
+   * the element, a Google Docs span's bold, an italic and a cell's alignment
+   * were lost on such a page (measured in Chromium; Firefox and WebKit apply
+   * them).
+   *
+   * happy-dom enforces no policy, so the refusal is stood in for: every
+   * element the paste's parse made reports an empty `style`, as Chromium's do
+   * there. (In happy-dom a template's contents belong to the live document;
+   * the reader's own scratch nodes are in a document of the read's, which the
+   * stand-in leaves alone, as the CSSOM is no policy's to refuse.)
+   */
+  test('bold, italic, a line and a cell alignment survive', () => {
+    const descriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'style')!;
+    const refused = document.createElement('span').style;
+
+    vi.spyOn(HTMLElement.prototype, 'style', 'get').mockImplementation(
+      function (this: HTMLElement) {
+        return this.ownerDocument === document && this.hasAttribute('style')
+          ? refused
+          : (descriptor.get!.call(this) as CSSStyleDeclaration);
+      },
+    );
+
+    try {
+      const blocks = blocksFromHtml(
+        document,
+        '<b style="font-weight:normal" id="docs-internal-guid-1"><p>' +
+          '<span style="font-weight:700">bold</span> <span style="font-style:italic">it</span> ' +
+          '<span style="text-decoration:line-through">gone</span></p></b>' +
+          '<table><tr><td style="text-align:right">r</td></tr></table>',
+      );
+
+      expect(blocks.map((block) => [block.type, block.content, block.align])).toEqual([
+        [
+          'paragraph',
+          [
+            { text: 'bold', marks: ['bold'] },
+            { text: ' ' },
+            { text: 'it', marks: ['italic'] },
+            { text: ' ' },
+            { text: 'gone', marks: ['strikethrough'] },
+          ],
+          undefined,
+        ],
+        ['table', [], ['right']],
+      ]);
+      expect(parseRichTextFromHtml(document, '<span style="font-weight:700">b</span>')).toEqual([
+        { text: 'b', marks: ['bold'] },
+      ]);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+});
+
+describe('foreign HTML is parsed through a policy of its own under Trusted Types', () => {
+  /**
+   * Under `require-trusted-types-for 'script'` (Chromium) `innerHTML` takes no
+   * string, and every paste threw: the HTML was assigned to the inert
+   * template as one. It goes through the editor's own policy, `neditor`,
+   * where the window has Trusted Types; where the page refuses that name, the
+   * string is assigned as before.
+   *
+   * happy-dom has no Trusted Types, so the window is given a stand-in and
+   * `innerHTML` refuses a string, as an enforcing page does.
+   */
+  class Trusted {
+    constructor(readonly html: string) {}
+
+    toString(): string {
+      return this.html;
+    }
+  }
+
+  const enforce = (refuse: boolean) => {
+    const made: string[] = [];
+    // The template's own setter where the DOM has one (happy-dom's writes
+    // into its contents).
+    const owner = Object.getOwnPropertyDescriptor(HTMLTemplateElement.prototype, 'innerHTML')
+      ? HTMLTemplateElement.prototype
+      : Element.prototype;
+    const descriptor = Object.getOwnPropertyDescriptor(owner, 'innerHTML')!;
+
+    vi.spyOn(owner, 'innerHTML', 'set').mockImplementation(function (
+      this: Element,
+      value: unknown,
+    ) {
+      if (typeof value === 'string') {
+        throw new TypeError('This document requires TrustedHTML assignment.');
+      }
+
+      descriptor.set!.call(this, String(value));
+    });
+
+    // A window of its own, so the policy a test makes is not one another
+    // test's window already holds.
+    const view = Object.create(window) as Window & { trustedTypes?: unknown };
+    view.trustedTypes = {
+      createPolicy(name: string, rules: { createHTML(input: string): string }) {
+        if (refuse) {
+          throw new TypeError(`Policy "${name}" disallowed.`);
+        }
+
+        made.push(name);
+        return { createHTML: (input: string) => new Trusted(rules.createHTML(input)) };
+      },
+    };
+
+    const doc = Object.create(document, { defaultView: { value: view } }) as Document;
+
+    return { doc, made };
+  };
+
+  test('a paste is read through the policy', () => {
+    try {
+      const { doc, made } = enforce(false);
+
+      expect(blocksFromHtml(doc, '<p><b>a</b></p><p>b</p>').map(blockText)).toEqual(['a', 'b']);
+      expect(parseRichTextFromHtml(doc, '<i>c</i>')).toEqual([{ text: 'c', marks: ['italic'] }]);
+      // Made once for the window, and named as the README tells a page.
+      expect(made).toEqual(['neditor']);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  test('a page that refuses the name gets what it asked for', () => {
+    try {
+      const { doc, made } = enforce(true);
+
+      expect(() => blocksFromHtml(doc, '<p>a</p>')).toThrow(TypeError);
+      expect(made).toEqual([]);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
 });

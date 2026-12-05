@@ -1111,6 +1111,29 @@ const AUTOSCROLL_EDGE_PX = 48;
 const AUTOSCROLL_MAX_STEP_PX = 24;
 
 /**
+ * The first index below `length` at which `past` holds, or `length` where it
+ * holds at none. `past` must be false and then true along the indices, as
+ * "this block's bottom is at or below the pointer" is down the blocks on
+ * screen, which are laid out in order (`#blockIdAtY`, `#dropGapFor`).
+ */
+function firstWhere(length: number, past: (index: number) => boolean): number {
+  let low = 0;
+  let high = length;
+
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+
+    if (past(middle)) {
+      high = middle;
+    } else {
+      low = middle + 1;
+    }
+  }
+
+  return low;
+}
+
+/**
  * How far to autoscroll this frame for a pointer at viewport Y, against the
  * on-screen span `top`..`bottom` of a scroller: negative is up. Zero outside
  * the edge bands, and for a span too short to hold two of them.
@@ -2014,7 +2037,7 @@ function indentTargets(
  * it holds text the reader already had or sits in a fold that was already in
  * the document, and a closed `<details>` pasted last otherwise stays closed.
  */
-function keepVisible(
+export function keepVisible(
   before: readonly Block[],
   after: Block[],
   alsoShow: readonly string[] = [],
@@ -2024,39 +2047,91 @@ function keepVisible(
   for (const id of alsoShow) {
     seen.add(id);
   }
-  let result = after;
 
-  // Each pass opens the innermost toggle hiding something; nested toggles can
-  // need more than one, and each pass opens at least one or stops.
-  for (;;) {
-    const shown = new Set(visibleBlocks(result).map((block) => block.id));
-    const lost = result.findIndex((block) => seen.has(block.id) && !shown.has(block.id));
+  // One pass down `after`, holding the chain of blocks each one is nested
+  // under (its parent is the nearest shallower block above it). A block hides
+  // exactly when a collapsed toggle is in that chain, so one the reader saw
+  // opens every collapsed toggle in its chain, and a block further down is
+  // judged with those open. Opening the innermost first and looking again,
+  // once per toggle opened, came to the same toggles at the cost of the whole
+  // document per toggle.
+  const chain: { depth: number; index: number; collapsed: boolean }[] = [];
+  let collapsedInChain = 0;
+  let result: Block[] | null = null;
 
-    if (lost === -1) {
-      return result;
+  for (let index = 0; index < after.length; index += 1) {
+    const block = after[index]!;
+
+    while (chain.length > 0 && chain[chain.length - 1]!.depth >= block.depth) {
+      collapsedInChain -= chain.pop()!.collapsed ? 1 : 0;
     }
 
-    let depth = result[lost]!.depth;
-    let opened = false;
+    if (collapsedInChain > 0 && seen.has(block.id)) {
+      result ??= [...after];
 
-    for (let index = lost - 1; index >= 0 && depth > 0; index -= 1) {
-      const candidate = result[index]!;
-
-      if (candidate.depth < depth) {
-        depth = candidate.depth;
-
-        if (candidate.type === 'toggle' && candidate.collapsed) {
-          result = updateBlock(result, candidate.id, { collapsed: false });
-          opened = true;
-          break;
+      for (const link of chain) {
+        if (link.collapsed) {
+          result[link.index] = { ...result[link.index]!, collapsed: false };
+          link.collapsed = false;
         }
       }
+
+      collapsedInChain = 0;
     }
 
-    if (!opened) {
-      return result;
-    }
+    const collapsed = block.type === 'toggle' && block.collapsed === true;
+    chain.push({ depth: block.depth, index, collapsed });
+    collapsedInChain += collapsed ? 1 : 0;
   }
+
+  return result ?? after;
+}
+
+/** Whether two values read from a document hold the same data, all the way down. */
+function sameData(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) {
+    return true;
+  }
+
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) {
+    return false;
+  }
+
+  if (Array.isArray(a) !== Array.isArray(b)) {
+    return false;
+  }
+
+  const one = a as Record<string, unknown>;
+  const other = b as Record<string, unknown>;
+  const keys = Object.keys(one);
+
+  return (
+    keys.length === Object.keys(other).length &&
+    keys.every(
+      (key) => Object.prototype.hasOwnProperty.call(other, key) && sameData(one[key], other[key]),
+    )
+  );
+}
+
+/**
+ * `next`, with each block that holds exactly what the block of its id in
+ * `previous` held replaced by that block.
+ *
+ * A host's `setDocument` arrives as fresh objects, a peer's one-word change
+ * included, and the renderer passes over a view only when it is handed the
+ * very block it drew (`BlockView.drawn`): every view of a 10,000-block
+ * document was visited for each update. The model never changes a block in
+ * place, so an equal block kept is the same as the new one in every way but
+ * identity.
+ */
+function keepUnchanged(previous: readonly Block[], next: Block[]): Block[] {
+  const old = new Map(previous.map((block) => [block.id, block]));
+
+  return next.map((block) => {
+    const before = old.get(block.id);
+
+    return before && sameData(before, block) ? before : block;
+  });
 }
 
 /** The elements an editor is mounted on, so a second mount can be refused. */
@@ -2855,7 +2930,7 @@ export class NEditor {
     const formatShown = this.#toolbar.isOpen;
     const tableShown = this.#tableToolbar.isOpen || this.#tableToolbarScrolledAway;
     const pending = this.#pending;
-    this.#blocks = normalizeDocument(doc).blocks;
+    this.#blocks = keepUnchanged(previous, normalizeDocument(doc).blocks);
     this.#pending = null;
     this.#typingOver = null;
     // The run of ↑/↓ was through the document being replaced.
@@ -8752,37 +8827,54 @@ export class NEditor {
    * block, where the same step below selected to the end.
    */
   #blockIdAtY(clientY: number, inGaps = true): string | null {
-    let above: string | null = null;
-    let first: string | null = null;
-    let below = false;
+    // Searched, not scanned: the blocks on screen are laid out top to bottom
+    // in this order, so their bottoms only grow, and the first one at or
+    // past the pointer is found in a logarithmic number of measurements. A
+    // scan measured every block above the pointer on every move of a drag,
+    // 5.7 ms a move half way down 10,000 blocks.
+    const views = this.#visibleViews();
+    const rects = new Map<number, DOMRect>();
+    const rectAt = (index: number): DOMRect => {
+      let rect = rects.get(index);
+
+      if (!rect) {
+        rect = views[index]!.root.getBoundingClientRect();
+        rects.set(index, rect);
+      }
+
+      return rect;
+    };
+    // The first block whose bottom is not above the pointer; every one
+    // before it is (`above`), and it and every one after it are not.
+    const index = firstWhere(views.length, (at) => clientY <= rectAt(at).bottom);
+
+    if (index < views.length && clientY >= rectAt(index).top) {
+      return views[index]!.id;
+    }
+
+    if (index === 0) {
+      return views[0]?.id ?? null;
+    }
+
+    // In a gap below `above`, with a block below it; or past the last block.
+    const below = index < views.length;
+
+    return inGaps || !below ? views[index - 1]!.id : null;
+  }
+
+  /** The blocks on screen, in order, with the view each is drawn in. */
+  #visibleViews(): { id: string; root: HTMLElement }[] {
+    const views: { id: string; root: HTMLElement }[] = [];
 
     for (const block of this.#visible()) {
       const view = this.#renderer.getView(block.id);
 
-      if (!view) {
-        continue;
-      }
-
-      const rect = view.root.getBoundingClientRect();
-
-      if (clientY >= rect.top && clientY <= rect.bottom) {
-        return block.id;
-      }
-
-      first ??= block.id;
-
-      if (clientY > rect.bottom) {
-        above = block.id;
-      } else {
-        below = true;
+      if (view) {
+        views.push({ id: block.id, root: view.root });
       }
     }
 
-    if (above === null) {
-      return first;
-    }
-
-    return inGaps || !below ? above : null;
+    return views;
   }
 
   /** Steps from a caret or range whose focus is at a block edge into a block selection. */
@@ -9175,21 +9267,18 @@ export class NEditor {
   #dropGapFor(clientY: number): number {
     // Measured against what is on screen, but reported in full-document
     // coordinates — so a drop below a collapsed toggle lands after its children.
-    for (const block of this.#visible()) {
-      const view = this.#renderer.getView(block.id);
+    // The first block whose middle is below the pointer, searched as
+    // `#blockIdAtY` searches: the middles only grow down the list.
+    const views = this.#visibleViews();
+    const index = firstWhere(views.length, (at) => {
+      const rect = views[at]!.root.getBoundingClientRect();
 
-      if (!view) {
-        continue;
-      }
+      return clientY < rect.top + rect.height / 2;
+    });
 
-      const rect = view.root.getBoundingClientRect();
-
-      if (clientY < rect.top + rect.height / 2) {
-        return findBlockIndex(this.#blocks, block.id);
-      }
-    }
-
-    return this.#blocks.length;
+    return index < views.length
+      ? findBlockIndex(this.#blocks, views[index]!.id)
+      : this.#blocks.length;
   }
 
   #showDropIndicator(gap: number): void {

@@ -255,6 +255,54 @@ describe('the Markdown reader', () => {
 
     expect(markdown).toBe('cost \\$5, $x_1$\n\n$$\na\nb\n$$');
   });
+
+  // SECOUT-1. Written raw, the TeX was markup to every CommonMark reader with
+  // no math extension: the formula's `<img onerror>` an inline element and
+  // the equation's `<script>` line an HTML block, both run where exported
+  // Markdown is rendered. happy-dom has no such reader, so the artifact is
+  // pinned: no `<` that could open a tag, unescaped, anywhere in the output.
+  test('TeX that could open a tag is written with a space after each such <', () => {
+    const doc = normalizeDocument({
+      blocks: [
+        block({
+          content: [
+            { text: 'Plain <img src=x onerror=alert(1)> then ' },
+            m('<img src=x onerror=alert(2)>'),
+          ],
+        }),
+        block({ type: 'math', content: [{ text: 'x\n<script>alert(3)</script>' }] }),
+        block({
+          type: 'bulleted_list',
+          content: [m('a</b'), { text: ' ' }, m('<!-- c'), { text: ' ' }, m('<?d')],
+        }),
+        block({ type: 'math', content: [{ text: '<!DOCTYPE x>' }], depth: 1 }),
+        block({ type: 'table', rows: [[[m('<u>|')]]] }),
+      ],
+    });
+    const markdown = toMarkdown(doc);
+
+    expect(markdown).toBe(
+      [
+        'Plain \\<img src=x onerror=alert(1)\\> then $< img src=x onerror=alert(2)>$',
+        '$$\nx\n< script>alert(3)< /script>\n$$',
+        '- $a< /b$ $< !-- c$ $< ?d$\n\n  $$\n  < !DOCTYPE x>\n  $$',
+        '| $< u>\\|$ |\n| --- |',
+      ].join('\n\n'),
+    );
+    expect(markdown).not.toMatch(/(?<!\\)<[A-Za-z/!?]/);
+  });
+
+  test('a < that opens no tag is written as it stands, and a spaced one reads back spaced', () => {
+    expect(toMarkdown({ blocks: [block({ content: [m('a<1 + b < c + d<')] })] })).toBe(
+      '$a<1 + b < c + d<$',
+    );
+
+    const once = blocksFromMarkdown(toMarkdown({ blocks: [block({ content: [m('a<b')] })] }));
+
+    expect(once[0]?.content).toEqual([m('a< b')]);
+    // A second trip writes the same Markdown: the change happens once.
+    expect(toMarkdown({ blocks: once })).toBe('$a< b$');
+  });
 });
 
 describe('math in HTML', () => {
