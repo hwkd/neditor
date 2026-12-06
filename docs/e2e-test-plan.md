@@ -501,6 +501,10 @@ Files from `packages/neditor/dist` served through `page.route`, so headers are c
 
 - DS1 `apps/web` index loads with no console errors; every seed block type renders; `/sample.png` loads.
 - DS2 Undo/Redo buttons enable/disable and work without stealing the caret; the Markdown/JSON inspector tabs switch and update on typing.
+- DS3 Undo pressed from the keyboard (Space on the focused button) until the history is empty disables it and hands focus to Redo, and back again: the next Space redoes rather than typing a space into the document.
+- DS4 A reload leaves Undo and Redo disabled: Firefox's form-state restoration does not bring back the buttons enabled over a history that no longer exists.
+- DS5 The lede keeps the space before every element that opens a source line (`Type **bold**`, not `Type**bold**`), which Astro's HTML compression dropped.
+- DS6 The shortcuts in the copy (every `<kbd>` and the Undo/Redo hint) name the keys of the platform, for `navigator.platform` answered as `MacIntel` and as `Win32`: Apple's glyphs (`⌘Z / ⇧⌘Z`) on the one, `Ctrl+Z / Ctrl+Shift+Z` on the other, modifiers in that order, and neither spelling on the other platform.
 - DS7 The demo is served without Astro's dev toolbar (`DEMO_NO_TOOLBAR`), whose own console errors would otherwise fail a test that reloads the page.
 
 ### 28 · Robustness & performance — `perf.spec.ts` (P2, `@slow`, Chromium only)
