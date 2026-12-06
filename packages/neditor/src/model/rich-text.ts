@@ -1,3 +1,4 @@
+import { normalizeControlCharacters } from '../input/line-breaks.ts';
 import { sanitizeReadUrl } from '../util/url.ts';
 
 /**
@@ -56,7 +57,8 @@ export function isMathRun(run: TextRun | undefined): boolean {
 }
 
 /**
- * Canonical inline TeX: one line, no edge whitespace, no barrier character.
+ * Canonical inline TeX: one line, no edge whitespace, no control character
+ * but the tab, no barrier character.
  *
  * Inline math is written `$…$`, and that spelling can neither hold a line break
  * nor open or close against whitespace -- so a formula that did would be one
@@ -64,6 +66,16 @@ export function isMathRun(run: TextRun | undefined): boolean {
  * where a line break is a space and space at the edge of math mode is ignored.
  * Split and trimmed rather than matched with `\s*[\r\n]+\s*`, which is retried
  * from every character of a long whitespace run.
+ *
+ * A control character is no more TeX than it is prose, so it goes as it goes
+ * from any text the model holds (`normalizeControlCharacters`, which also
+ * makes every line break a `\n`, a vertical tab and a form feed included).
+ * This is the one door a formula's TeX comes through -- a stored document, a
+ * pasted `data-neditor-math`, the editor's own clipboard type, `richMath` --
+ * and it used to let them all in: a formula was the one field of a normalized
+ * document that still held a NUL, and `<\u0001script>` in it went out to
+ * Markdown without the space the writer puts after a `<` that opens a tag,
+ * to be a tag again wherever something later dropped the control (OUT-2).
  *
  * Neither of the formula rule's two barriers means anything in TeX: the atom
  * character, where the rule reads a finished formula, and U+FFFF, which is
@@ -73,7 +85,8 @@ export function isMathRun(run: TextRun | undefined): boolean {
  * back from Markdown as text. So both are dropped.
  */
 export function normalizeInlineTex(tex: string): string {
-  const one = /[\r\n]/.test(tex) ? tex.split(/[\r\n]+/).join(' ') : tex;
+  const clean = normalizeControlCharacters(tex);
+  const one = clean.includes('\n') ? clean.split(/\n+/).join(' ') : clean;
 
   return (/[\uFFFC\uFFFF]/.test(one) ? one.replace(/[\uFFFC\uFFFF]/g, '') : one).trim();
 }

@@ -1965,6 +1965,12 @@ function isInsertion(event: Event): boolean {
  * Each of these has an editor-owned path that parses the payload instead, so
  * reaching `beforeinput` at all means something slipped past one of them.
  *
+ * `insertLink` is the browser's own link command (WebKit announces
+ * `document.execCommand('createLink', false, url)` with it): an `<a href>`
+ * written into the host with a URL no rule was asked about. The editor's
+ * links are made in the model, through its dialog and `setLink`, so the
+ * browser's is never wanted.
+ *
  * `insertReplacementText` is deliberately absent: that is the spellchecker
  * correcting a word, which is text the user's own document already held.
  */
@@ -1973,15 +1979,21 @@ const UNPARSED_INPUT_TYPES: ReadonlySet<string> = new Set([
   'insertFromPaste',
   'insertFromPasteAsQuotation',
   'insertHTML',
+  'insertLink',
 ]);
 
-/** Single-letter shortcuts, all under the platform modifier. */
-const MARK_SHORTCUTS: Readonly<Record<string, Mark>> = {
-  b: 'bold',
-  i: 'italic',
-  u: 'underline',
-  e: 'code',
-};
+/**
+ * Single-letter shortcuts, all under the platform modifier.
+ *
+ * A map, asked by a key's name: an object answers `constructor` and
+ * `__proto__` too, with what every object inherits.
+ */
+const MARK_SHORTCUTS: ReadonlyMap<string, Mark> = new Map<string, Mark>([
+  ['b', 'bold'],
+  ['i', 'italic'],
+  ['u', 'underline'],
+  ['e', 'code'],
+]);
 
 /**
  * The ids an indent moves: each visible anchor with whatever it hides, minus
@@ -10667,6 +10679,8 @@ export class NEditor {
     // kind arriving here is a path neither of them saw — a host that would not
     // resolve, an unusual browser ordering — and the safe answer to markup we
     // cannot account for is to refuse it, not to let the DOM win by default.
+    // The browser's own link command is refused with them: it has no handler
+    // to slip past, and writes an anchor no rule was asked about.
     if (UNPARSED_INPUT_TYPES.has(event.inputType)) {
       event.preventDefault();
       return;
@@ -12012,23 +12026,32 @@ export class NEditor {
   /* ------------------------------------------------------------ clipboard -- */
 
   #handlePaste = (event: ClipboardEvent): void => {
-    if (!this.#editable || !event.clipboardData) {
+    // A read-only view has no host to paste into, so there the event stays
+    // the page's, as it always was.
+    if (!this.#editable) {
       return;
     }
 
     // Always take over: an unhandled paste injects arbitrary markup that the
     // parser would have to guess at, and scripts along with it. Cancelled up
-    // front, so a target we cannot resolve refuses the paste rather than
-    // handing it back to the browser.
+    // front, as a drop is, before anything below can give up: a target we
+    // cannot resolve, or an event that carries no clipboard to read, refuses
+    // the paste rather than handing it back to the browser.
     event.preventDefault();
 
-    if (this.#offerFiles(event.clipboardData, 'paste', () => this.#insertionPoint())) {
+    const data = event.clipboardData;
+
+    if (!data) {
       return;
     }
 
-    const html = event.clipboardData.getData('text/html');
-    const plain = event.clipboardData.getData('text/plain');
-    const own = event.clipboardData.getData(OWN_CLIPBOARD_TYPE);
+    if (this.#offerFiles(data, 'paste', () => this.#insertionPoint())) {
+      return;
+    }
+
+    const html = data.getData('text/html');
+    const plain = data.getData('text/plain');
+    const own = data.getData(OWN_CLIPBOARD_TYPE);
     const fragment = this.#ownFragment(own);
 
     if (this.#selected.size > 0) {
@@ -13074,7 +13097,7 @@ export class NEditor {
 
     if (modifier && !event.altKey) {
       const key = event.key.toLowerCase();
-      const mark = MARK_SHORTCUTS[key];
+      const mark = MARK_SHORTCUTS.get(key);
 
       if (mark && !event.shiftKey) {
         event.preventDefault();

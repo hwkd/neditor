@@ -104,6 +104,9 @@ const INLINE_RULES: readonly InlineRule[] = [
   { closer: '>', pattern: /(?<!\]\(|<)<(https?:\/\/[^\s<>]*)>$/i, open: 1, autolink: true },
   // The angle-bracket form first: it is how a destination holding a `)` — the
   // character that would otherwise close the link — is written.
+  // Unanchored at its start, so it is tried from every `[` it is given, each
+  // try reading on to the end: what bounds that is the window it is run on,
+  // from `linkOpener`'s `[` and never longer than `INLINE_SPAN_LIMIT`.
   {
     closer: ')',
     pattern: /\[([^\]]+)\]\(<([^<>\n]*)>\)$/,
@@ -478,7 +481,12 @@ const BANG = 33;
 export const MARKDOWN_IMAGE = '\uFDD6';
 /** A label made of pictures alone. Anchored at both ends, so it is linear. */
 const ONLY_IMAGES = /^\uFDD6+$/;
-/** The link patterns with an empty label allowed, for `![](src)`. */
+/**
+ * The link patterns with an empty label allowed, for `![](src)`. The angled
+ * one is unanchored at its start, as the rule's own is, but linear whatever
+ * it is given: a try needs `](<` straight after its `[`, and reads no
+ * further than the next `<`.
+ */
 const EMPTY_LABEL_LINK = /^\[()\]\(([^\s<][^\s]*)\)$/;
 const EMPTY_LABEL_ANGLED = /\[()\]\(<([^<>\n]*)>\)$/;
 

@@ -1,5 +1,6 @@
 import type { Block, BlockType } from '../model/document.ts';
 import { nextId } from '../util/ids.ts';
+import { sanitizeReadImageUrl } from '../util/url.ts';
 import {
   DEFAULT_CALLOUT_ICON,
   computeListNumbers,
@@ -87,6 +88,48 @@ function contentKey(content: RichText): string {
 }
 
 /**
+ * The source an image block is drawn with: the model's, asked once more by
+ * the rule `normalizeDocument` puts to it, as a link's href is where it is
+ * drawn. Every way into the model asks already, so a normalized document
+ * draws exactly as it did; this is the last place to ask, and a path that one
+ * day forgets is a `data:image/svg+xml` or a `javascript:` source in the
+ * page's own `<img>`. A source the rule refuses is none: the block draws as
+ * an image with no picture.
+ */
+function imageSource(block: Block): string {
+  return typeof block.src === 'string' ? (sanitizeReadImageUrl(block.src) ?? '') : '';
+}
+
+/**
+ * A block id as one token of a DOM id.
+ *
+ * A block id is any string a document holds, and an `id` is read as one
+ * token of a list wherever it is referred to: `aria-labelledby` and
+ * `aria-describedby` split on ASCII whitespace. Written as it stands, the id
+ * `a host-el b` made a to-do's checkbox `aria-labelledby="neditor-1-a host-el
+ * b-content"`, three ids, the middle one an element of the page's own, which
+ * named the checkbox.
+ *
+ * An id with no such whitespace is written as it always was, after a `-`, so
+ * what a page or a test selects by is unchanged. One that has any goes after
+ * a `_` with each whitespace character, and each `%`, percent-encoded. The
+ * separator is what keeps the two apart: `a b` is `_a%20b` and the id
+ * `a%20b` is `-a%20b`, so no two ids of a document share a DOM id.
+ */
+function idToken(blockId: string): string {
+  if (!/[\t\n\f\r ]/.test(blockId)) {
+    return `-${blockId}`;
+  }
+
+  const escaped = blockId.replace(
+    /[\t\n\f\r %]/g,
+    (unsafe) => `%${unsafe.charCodeAt(0).toString(16).padStart(2, '0')}`,
+  );
+
+  return `_${escaped}`;
+}
+
+/**
  * Identity of a view's *structure*.
  *
  * A change here means the elements themselves must be rebuilt — a table gaining
@@ -95,7 +138,7 @@ function contentKey(content: RichText): string {
  */
 function viewKey(block: Block): string {
   if (block.type === 'image') {
-    return `image:${block.src ? 'set' : 'empty'}`;
+    return `image:${imageSource(block) ? 'set' : 'empty'}`;
   }
 
   if (block.type === 'table') {
@@ -240,9 +283,12 @@ export class Renderer {
    * the same document therefore emitted the same `id` twice, and every
    * `aria-labelledby` resolves to the first match in the document -- so the
    * second editor's to-do announced the first editor's text.
+   *
+   * Every DOM id and id reference made from a block id is made here, with the
+   * block id as one token (`idToken`).
    */
   #domId(blockId: string): string {
-    return `neditor-${this.#instance}-${blockId}-content`;
+    return `neditor-${this.#instance}${idToken(blockId)}-content`;
   }
 
   /**
@@ -898,7 +944,9 @@ export class Renderer {
     const figure = doc.createElement('figure');
     figure.className = 'neditor-image';
 
-    if (block.src) {
+    const src = imageSource(block);
+
+    if (src) {
       // The picture and the control that edits it are two separate things, and
       // a <button> wrapped around an <img> can only be one of them: `button`
       // makes its children presentational, and an author `aria-label` beats
@@ -911,7 +959,7 @@ export class Renderer {
 
       const image = doc.createElement('img');
       image.className = 'neditor-image__img';
-      image.src = block.src;
+      image.src = src;
       image.alt = block.alt ?? '';
       frame.append(image);
 
@@ -1167,11 +1215,12 @@ export class Renderer {
 
     if (block.type === 'image') {
       const image = root.querySelector('img');
+      const src = imageSource(block);
 
       // Compared as written, not as resolved: `image.src` is absolute, so a
       // relative source would look different on every pass.
-      if (image && image.getAttribute('src') !== (block.src ?? '')) {
-        image.setAttribute('src', block.src ?? '');
+      if (image && image.getAttribute('src') !== src) {
+        image.setAttribute('src', src);
       }
 
       if (image && image.alt !== (block.alt ?? '')) {

@@ -193,15 +193,16 @@ export class IconPicker {
     const style = view?.getComputedStyle(this.#grid);
     const columns = Math.max(1, style?.gridTemplateColumns.split(' ').filter(Boolean).length ?? 1);
     const forward = style?.direction === 'rtl' ? -1 : 1;
-    const steps: Record<string, number> = {
-      ArrowRight: forward,
-      ArrowLeft: -forward,
-      ArrowDown: columns,
-      ArrowUp: -columns,
-      Home: -from,
-      End: buttons.length - 1 - from,
-    };
-    const step = steps[event.key];
+    // A map, asked by the key's name: an object answers `constructor` too.
+    const steps = new Map<string, number>([
+      ['ArrowRight', forward],
+      ['ArrowLeft', -forward],
+      ['ArrowDown', columns],
+      ['ArrowUp', -columns],
+      ['Home', -from],
+      ['End', buttons.length - 1 - from],
+    ]);
+    const step = steps.get(event.key);
 
     if (step === undefined) {
       return;

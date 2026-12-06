@@ -892,6 +892,53 @@ test.describe('30 · math: keys and clicks at a formula', () => {
     expect((await editor.blockData('g'))?.content).toEqual([f('d'), { text: 'y' }]);
   });
 
+  test('K3b a formula a renderer drew as bare text takes a click on every line it wraps to', async ({
+    editor,
+    page,
+  }) => {
+    await editor.load({ doc: 'paragraphs' });
+    // Bare text has no element of the renderer's to take the press, and the
+    // box it is drawn in takes none: only the last line reached the formula.
+    await page.evaluate(() => {
+      window.__e2e.editor.element.style.width = '260px';
+      window.__e2e.editor.setRenderMath(
+        () => 'alpha beta gamma delta epsilon zeta eta theta iota kappa',
+      );
+    });
+    await editor.setDocument(around([{ text: 'a' }, f('x'), { text: 'b' }]));
+
+    const lines = await editor
+      .content('g')
+      .locator('[data-neditor-math]')
+      .evaluate((atom) => {
+        const range = atom.ownerDocument.createRange();
+        const tops: { x: number; y: number }[] = [];
+
+        // The text's own boxes, one a line: the box it is drawn in has a
+        // rectangle too, whose middle can fall between two lines.
+        range.selectNodeContents(atom.firstElementChild!);
+
+        for (const rect of range.getClientRects()) {
+          const y = rect.top + rect.height / 2;
+
+          if (rect.width > 2 && !tops.some((line) => Math.abs(line.y - y) < 4)) {
+            tops.push({ x: rect.left + Math.min(rect.width / 2, 20), y });
+          }
+        }
+
+        return tops;
+      });
+
+    expect(lines.length).toBeGreaterThan(1);
+
+    for (const line of lines) {
+      await page.mouse.click(line.x, line.y);
+      await expect(editor.portal('math-editor')).toBeVisible();
+      await editor.press('Escape');
+      await expect(editor.portal('math-editor')).toBeHidden();
+    }
+  });
+
   test('K1d a press in the gutter beside the second line puts the caret at that line\u2019s start, whatever the first line draws', async ({
     editor,
     page,

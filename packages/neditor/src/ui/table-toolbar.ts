@@ -31,8 +31,9 @@ export const ALIGN_COMMANDS: Readonly<Record<TableAlignCommand, TableAlign>> = {
   alignRight: 'right',
 };
 
+/** Asked of the table's own entries: `in` answers for `constructor` too, and `setAlign` asks with an attribute's value. */
 export function isAlignCommand(command: TableCommand): command is TableAlignCommand {
-  return command in ALIGN_COMMANDS;
+  return Object.prototype.hasOwnProperty.call(ALIGN_COMMANDS, command);
 }
 
 export interface TableToolbarHooks {

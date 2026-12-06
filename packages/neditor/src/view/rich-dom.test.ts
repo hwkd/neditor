@@ -19,7 +19,7 @@ import {
   renderRichText,
   richTextToHtml,
 } from './rich-dom.ts';
-import { LINEAR, growth, growthOf } from '../test-timing.ts';
+import { LINEAR, growth, growthOf, perCall } from '../test-timing.ts';
 
 function render(content: RichText): string {
   const host = document.createElement('div');
@@ -7146,21 +7146,34 @@ describe('a `<details>` that opens a copy without its own summary is its body', 
 
   test('nested without end, it costs the nesting once', () => {
     // A hostile copy can open as many summary-less `<details>` as it likes.
+    // Four times the nesting: 3x to 4.5x measured when it costs the nesting
+    // once, over 10x when every level walks what is under it. Load only ever
+    // adds time to a sample, so each size keeps the fastest it was measured
+    // at: three single runs of two milliseconds read 10x on linear code with
+    // the type checker running beside them.
     const time = (levels: number): number => {
       const html = `${'<details>'.repeat(levels)}<p>deep</p>`;
-      let best = Infinity;
 
-      for (let run = 0; run < 3; run += 1) {
-        const start = performance.now();
+      return perCall(() => {
         blocksFromHtml(document, html);
-        best = Math.min(best, performance.now() - start);
-      }
-
-      return Math.max(best, 0.1);
+      });
     };
 
     time(100);
-    expect(time(1600) / time(400)).toBeLessThan(8);
+
+    let small = Infinity;
+    let large = Infinity;
+
+    for (let round = 0; round < 4; round += 1) {
+      small = Math.min(small, time(400));
+      large = Math.min(large, time(1600));
+
+      if (large / small < 6) {
+        break;
+      }
+    }
+
+    expect(large / small).toBeLessThan(8);
     expect(read(`${'<details>'.repeat(3)}<p>deep</p>`)).toEqual(['paragraph@0:deep']);
   });
 });

@@ -287,11 +287,16 @@ const CORPUS: Record<string, Block[]> = {
   'inline formula': [b({ content: [{ text: 'Let ' }, m('x^2'), { text: ' be' }] })],
   'formula holding Markdown punctuation': [
     // `<1>`: a `<` no tag can start with goes out as it stands. One that can
-    // is written with a space after it, registered below.
-    b({ content: [m('a_1 * b_2 + \\|x\\| + [0,1](y) + \\#\\&\\_ + `c` + <1>')] }),
+    // is written with a space after it, registered below. So is a `]` a `(`
+    // or a `:` follows; `[0,1]` before anything else goes out as it stands.
+    b({ content: [m('a_1 * b_2 + \\|x\\| + [0,1][y] + \\#\\&\\_ + `c` + <1>')] }),
   ],
   'formula holding a tag opener': [b({ content: [m('a<b + <u> + </i> + <!x + <?y')] })],
   'display TeX holding a tag opener': [b({ type: 'math', content: t('x\n<script>y</script>') })],
+  'formula holding a label closer': [b({ content: [m('f[0,1](y) + [a,b]:=c')] })],
+  'display TeX holding a label closer': [
+    b({ type: 'math', content: t('x\n[r]: y\n![a](b) + [c](d)') }),
+  ],
   'formula holding emphasis that would close': [b({ content: [m('a*b*c + __d__ + ~~e~~')] })],
   'formula with an escaped dollar': [b({ content: [m('\\$5 + x')] })],
   'formula ending in a TeX line break': [b({ content: [m('a \\\\')] })],
@@ -451,7 +456,9 @@ const CORPUS: Record<string, Block[]> = {
   // A link opener or an autolink opener inside TeX is the TeX's: only one
   // that opened before the formula's `$` holds it. Asked of the whole line,
   // each held the formula open, and `$[0,1](x$)` -- an interval in
-  // parentheses -- came back as text.
+  // parentheses -- came back as text. The writer no longer writes a `](` in
+  // TeX (registered below), so what the reader makes of one is pinned from
+  // the Markdown itself, in `audit-6dec-markdown.test.ts`.
   'inline TeX holding an unclosed link opener': [b({ content: [m('x \\in ]0,1](')] })],
   'inline TeX holding a labelled link opener, in parentheses': [
     b({ content: [...t('(see '), m('[0,1](x'), ...t(')')] }),
@@ -543,6 +550,22 @@ const KNOWN_MARKDOWN_FAILURES: Record<string, string> = {
   'display TeX holding a tag opener': 'a < that could open a tag comes back with a space after it',
   'inline TeX holding an autolink opener':
     'a < that could open a tag comes back with a space after it',
+  // A `]` a `(` or a `:` follows is written with a space after it too, for
+  // the same reason: TeX written raw was a link (`[click](javascript:…)`),
+  // an image that loads, or a reference definition to every reader with no
+  // math extension, and to the rest once a `$` in the TeX ended the span
+  // early (OUT-1). The reader keeps the space, so `[0,1](x)` comes back
+  // `[0,1] (x)`, and a second trip keeps that as it is. HTML carries the TeX
+  // in an attribute.
+  'formula holding a label closer': 'a ] that could close a label comes back with a space after it',
+  'display TeX holding a label closer':
+    'a ] that could close a label comes back with a space after it',
+  'inline TeX holding an unclosed link opener':
+    'a ] that could close a label comes back with a space after it',
+  'inline TeX holding a labelled link opener, in parentheses':
+    'a ] that could close a label comes back with a space after it',
+  'inline TeX holding a link opener, a ")" straight after':
+    'a ] that could close a label comes back with a space after it',
 };
 
 /** Currently broken through `blocksToHtml` -> `blocksFromHtml`. */
@@ -3510,7 +3533,7 @@ describe("an image's `!` is the source's, generated (VX-1)", () => {
    * on the line and turns the reader's image mode on -- and image blocks
    * between the text blocks. The generator stays inside the round trip's
    * bounds, the classes `KNOWN_MARKDOWN_FAILURES` names: no empty text
-   * block, no `$` and no trailing backslash in TeX, nothing near
+   * block, no `$`, no trailing backslash and no `](` in TeX, nothing near
    * `INLINE_SPAN_LIMIT`, no U+FFFC in a destination. So every case is held
    * to the property itself, as `survives` asks it. Seeded, so a failure
    * names its case.
@@ -3554,7 +3577,7 @@ describe("an image's `!` is the source's, generated (VX-1)", () => {
     '../q',
     'https://a.test/?q=!',
   ];
-  const TEX = ['a![b]', '!', '[x]', 'a!', '![b](c)', 'x_1', '[0,1)'];
+  const TEX = ['a![b]', '!', '[x]', 'a!', '![b] (c)', 'x_1', '[0,1)'];
   const MARKS = [['bold'], ['italic'], ['strikethrough'], ['code']] as const;
   const word = (): string => pick(WORDS) + (random() < 0.4 ? '!' : '');
 

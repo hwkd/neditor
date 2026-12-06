@@ -457,10 +457,18 @@ export const NEDITOR_STYLES: string = `
   white-space: nowrap;
 }
 
+/* The picture is the page's renderer's, drawn from TeX that whoever wrote the
+   document chose, and TeX places boxes where it likes (see .neditor-math).
+   The scroller clips what is positioned against something inside it, as
+   KaTeX's own output is; paint containment makes the preview what everything
+   else in it is positioned against too -- a fixed box included, which no
+   overflow value holds -- so a wide equation scrolls here and nothing is
+   drawn past this box. */
 .neditor-math-block__preview {
   direction: ltr;
   unicode-bidi: isolate;
   overflow-x: auto;
+  contain: paint;
   text-align: center;
 }
 
@@ -497,6 +505,75 @@ export const NEDITOR_STYLES: string = `
   direction: ltr;
   unicode-bidi: isolate;
   border-radius: 3px;
+}
+
+/* What is drawn in it stays in it. The drawing is the page's renderer's,
+   from TeX that whoever wrote the document chose, and TeX sizes and places
+   boxes freely: with KaTeX's defaults a rule inside an rlap and a smash is an
+   opaque, absolutely positioned square hundreds of ems wide that takes up no
+   room in the line, and a kern or a raisebox puts text of the document's
+   wording anywhere around it. Drawn in a plain inline box, that covered the
+   page the editor is on, its header and its buttons included.
+
+   Paint containment is the one property that does all of it: it clips to
+   its box, it is what absolutely and fixed positioned boxes inside are
+   positioned against, and what it clips adds to no scroller's size. It
+   needs a box of its own, which an inline element has not, so the span the
+   editor puts a renderer's drawing in (drawMath) is an inline-block. That
+   keeps its place in the line, since an inline-block sits on its last
+   line's baseline for as long as its overflow computes to visible, which
+   containment leaves alone. Not overflow: hidden, under which it sits on its
+   bottom edge and every formula drops; not layout or size containment,
+   under which it has no baseline at all.
+
+   The box is that span and not the atom, which takes no margin and no
+   padding: with the padding and negative margin below on the atom itself,
+   an inline-block or not, Firefox put End and a click past a formula that
+   ends its block in front of the formula, and Backspace there deleted the
+   letter before it. Nor is it what
+   the renderer hands back: Firefox applies no paint containment to a math
+   element. The source shown where nothing drew the TeX is text, places
+   nothing, and wraps in its line as it did.
+
+   The box is bounded too, by the text it stands in: a rule 400em wide with
+   nothing around it is in the line, and without the cap the drawing was
+   that wide and lay over whatever the page has beside the editor. A formula
+   that breaks nowhere and is wider than its block is cut at the block's
+   edge, where it used to run on over the page; the popover shows all of it.
+   In a table cell the column is as wide as the formula, and the table
+   scrolls.
+
+   The clip is at the padding edge, and the side padding, taken back by an
+   equal negative margin so the drawing stands exactly where it did, is room
+   for the ink a renderer draws just past its own boxes: an italic p or j
+   that starts a formula reaches 0.05 to 0.09em left of its glyph's box, and
+   the arrow of a vector over an i overhangs the letter on both sides. Cut at
+   the content edge those lost a serif and both ends of the arrow. Padding
+   and not overflow-clip-margin, the property for this, which the oldest
+   engines the package supports do not have. The cap counts the padding in,
+   since the editor sizes by the border box: at a bare 100% a formula that
+   sets its table column's width, a cell holding nothing else, was 0.2em
+   narrower than its own drawing and lost its right edge.
+
+   That room is for ink and not for the pointer: the span itself takes no
+   press, and the one inside it, which holds all the renderer drew (drawMath),
+   does. Left to take presses, the tenth of an em on each side was the
+   formula's: a click on the edge of the letter beside one, or just left of
+   one that starts its block, opened its popover and placed no caret. The
+   drawing has a span of its own for that because bare text has no element
+   to take a press: wrapped in the box, it reached the formula on its last
+   line only. */
+.neditor-math > .neditor-math__drawn {
+  display: inline-block;
+  max-width: calc(100% + 0.2em);
+  margin: 0 -0.1em;
+  padding: 0 0.1em;
+  contain: paint;
+  pointer-events: none;
+}
+
+.neditor-math > .neditor-math__drawn > * {
+  pointer-events: auto;
 }
 
 /* The caret position after a formula that ends a block (see renderRichText):
@@ -1297,15 +1374,21 @@ export const NEDITOR_STYLES: string = `
   font-family: var(--neditor-font-mono);
 }
 
-/* The picture of the TeX being typed, on a line of its own under the field. */
+/* The picture of the TeX being typed, on a line of its own under the field.
+   It is the TeX of a formula from the document too, so it holds what is
+   drawn in it as the equation's preview does. And it is bounded in height,
+   which an equation in the page's own flow need not be: the popover is
+   fixed over the page, and a rule 400em tall made it cover the window. */
 .neditor-math-editor__preview {
   direction: ltr;
   unicode-bidi: isolate;
   order: 1;
   flex-basis: 100%;
   min-width: 0;
+  max-height: 40vh;
   padding: 0.25rem 0.5rem;
   overflow-x: auto;
+  contain: paint;
   text-align: center;
 }
 
