@@ -74,8 +74,10 @@ Consequences:
   gating.
 - The harness is served on `E2E_PORT` (4390) and the demo on `DEMO_PORT` (4391);
   set them when another checkout holds the defaults, since a reused server
-  would be that checkout's code. Desktop projects use a 1100×800 viewport;
-  `chromium-touch` is a Pixel 7. Clipboard permissions are granted to the
+  would be that checkout's code. The demo is started with `DEMO_NO_TOOLBAR=1`
+  (Astro's dev toolbar off, §3.4); a demo started by hand, for `DEMO_URL` or
+  for reuse on `DEMO_PORT`, needs it too or DS7 fails. Desktop projects use a
+  1100×800 viewport; `chromium-touch` is a Pixel 7. Clipboard permissions are granted to the
   `chromium` project only.
 - `Mod` key: use Playwright's `ControlOrMeta`. The editor picks Cmd on Apple
   platforms and Ctrl elsewhere, and Playwright maps `ControlOrMeta` the same way
@@ -183,6 +185,11 @@ editor, so every spec is also a regression net for the core invariants
   fixpoint: `toMarkdown(blocksFromMarkdown(md)) === md`.
 - The live region is the root's last child; read-only ⇒ no portal visible.
 - No `pageerror`, no `console.error`, `__e2e.errors` empty (unless expected).
+  The check filters no message. A tool that logs errors of its own into the
+  page under test is switched off where the server starts instead: Astro's dev
+  toolbar, whose image audit logged a cancelled fetch when DS4 reloaded the
+  demo (see DS7). A filter would have had to match WebKit's generic message for
+  any cancelled fetch, which the page's own code can log too.
 
 ## 4. Spec catalogue
 
@@ -435,7 +442,8 @@ set in the source's `dragstart`.
 ### 19 · Embedding — `embedding.spec.ts` (P1)
 
 - E1 `mount=shadow`: stylesheet inside the shadow root; portals are appended there with computed `position: fixed` and the theme tokens resolved; outside-click dismissal works with real retargeting; drops resolve the caret through the shadow root.
-- E2 `mount=iframe` (editor module from the parent realm, mounted into the iframe's document): typing, paste and popovers all work (a drop into an iframe mount is **not yet tested**, though the test's title says so) — the duck-typed `util/dom.ts` guards under a genuine second realm.
+- E2 `mount=iframe` (editor module from the parent realm, mounted into the iframe's document): typing, paste and popovers all work — the duck-typed `util/dom.ts` guards under a genuine second realm.
+- E2b A native drop from the parent page into the iframe mount lands where the pointer let go, since the hit test asks the frame's document, not the one the editor's script runs in. Skipped in Firefox and in WebKit on Linux, so in CI it runs in Chromium alone: Playwright starts no drag there once the pointer is carried into a child frame (not even the source's `dragstart`).
 - E3 `mount=dialog` with `portalContainer` = the modal `<dialog>`: the format toolbar is on top (`elementFromPoint` at its centre hits it).
 
 ### 20 · Theming & visual — `theming.spec.ts` (P2, mostly `@visual`)
@@ -501,6 +509,11 @@ Files from `packages/neditor/dist` served through `page.route`, so headers are c
 
 - DS1 `apps/web` index loads with no console errors; every seed block type renders; `/sample.png` loads.
 - DS2 Undo/Redo buttons enable/disable and work without stealing the caret; the Markdown/JSON inspector tabs switch and update on typing.
+- DS3 Undo pressed from the keyboard (Space on the focused button) until the history is empty disables it and hands focus to Redo, and back again: the next Space redoes rather than typing a space into the document.
+- DS4 A reload leaves Undo and Redo disabled: Firefox's form-state restoration does not bring back the buttons enabled over a history that no longer exists.
+- DS5 The lede keeps the space before every element that opens a source line (`Type **bold**`, not `Type**bold**`), which Astro's HTML compression dropped.
+- DS6 The shortcuts in the copy (every `<kbd>` and the Undo/Redo hint) name the keys of the platform, for `navigator.platform` answered as `MacIntel` and as `Win32`: Apple's glyphs (`⌘Z / ⇧⌘Z`) on the one, `Ctrl+Z / Ctrl+Shift+Z` on the other, modifiers in that order, and neither spelling on the other platform.
+- DS7 The demo is served without Astro's dev toolbar (`DEMO_NO_TOOLBAR`), whose own console errors would otherwise fail a test that reloads the page.
 
 ### 28 · Robustness & performance — `perf.spec.ts` (P2, `@slow`, Chromium only)
 

@@ -4,7 +4,7 @@ import { expect, test } from '../helpers/test.ts';
  * A smoke test of the Astro demo site in apps/web. playwright.config.ts starts
  * its dev server on :4391, and a server that fails to start fails the whole
  * run, as any web server in that config does. DEMO_URL points the spec at a
- * demo running elsewhere; if that one is unreachable, these two skip.
+ * demo running elsewhere; if that one is unreachable, its tests skip.
  */
 const DEMO_URL = process.env.DEMO_URL ?? `http://localhost:${process.env.DEMO_PORT ?? 4391}/`;
 
@@ -16,7 +16,10 @@ test.describe('27 · demo site smoke', () => {
       .get(DEMO_URL)
       .then((response) => response.ok())
       .catch(() => false);
-    test.skip(!up, `the demo site is not running at ${DEMO_URL} (start it with: vp dev)`);
+    test.skip(
+      !up,
+      `the demo site is not running at ${DEMO_URL} (start it in apps/web with DEMO_NO_TOOLBAR=1 vp run dev and set DEMO_URL to its address)`,
+    );
   });
 
   test('DS1 the demo loads cleanly and renders every seeded block type', async ({ page }) => {
@@ -173,4 +176,18 @@ test.describe('27 · demo site smoke', () => {
       }
     });
   }
+
+  test("DS7 the page under test does not load Astro's dev toolbar", async ({ page }) => {
+    // The toolbar's audit fetches the seed's image, and a reload under that
+    // fetch put its error in this page's console: DS4 failed on it 1 run in
+    // 30 in WebKit, and 37 in 100 on a busy machine. playwright.config.ts
+    // starts the demo without it (DEMO_NO_TOOLBAR). Asked of the script tag
+    // the server writes into the page, since the toolbar's own element is
+    // only added once that script has run. A demo of your own behind DEMO_URL
+    // has to be started the same way.
+    await page.goto(DEMO_URL);
+    await page.locator('#editor.neditor').waitFor();
+    await expect(page.locator('script[src*="dev-toolbar"]')).toHaveCount(0);
+    await expect(page.locator('astro-dev-toolbar')).toHaveCount(0);
+  });
 });
