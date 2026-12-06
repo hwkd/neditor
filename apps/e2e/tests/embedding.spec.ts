@@ -82,7 +82,7 @@ test.describe('19 · embedding', () => {
     });
   });
 
-  test('E2 mounted into an iframe from the parent realm: typing, menus, paste and drop all work', async ({
+  test('E2 mounted into an iframe from the parent realm: typing, menus and paste work', async ({
     page,
   }) => {
     const editor = new EditorPage(page, 0, page.frameLocator('#frame'));
@@ -129,6 +129,35 @@ test.describe('19 · embedding', () => {
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     expect(await editor.selected()).toEqual([]);
+  });
+
+  test('E2b a drop from the parent page into an iframe mount lands at the pointer', async ({
+    page,
+    browserName,
+  }) => {
+    // Playwright's Firefox starts no drag at all, not even the source's
+    // `dragstart`, when the pointer is carried into a child frame; the same
+    // drag onto the page's own textarea drops.
+    test.skip(browserName === 'firefox', 'Playwright cannot drag into a frame in Firefox');
+    const editor = new EditorPage(page, 0, page.frameLocator('#frame'));
+    await editor.load({ mount: 'iframe', doc: 'paragraphs' });
+    await editor.placeCaret('p3', 0, 7);
+
+    // The point is asked of the frame's document, not the page the editor's
+    // script runs in, so the payload lands where the pointer let go: neither
+    // over the range left in p3 nor at the end of the host aimed at.
+    await page.evaluate(() => window.__e2e.setDragPayload({ html: '<b>DROP</b>', text: 'DROP' }));
+    const point = await editor.pointAt(editor.content('p1'), 5);
+    await page.locator('#foreign-source').hover();
+    await page.mouse.down();
+    await page.mouse.move(point.x, point.y, { steps: 8 });
+    await page.mouse.up();
+    expect(await editor.texts()).toEqual(['AlphaDROP one', 'Bravo two', 'Charlie three']);
+    expect((await editor.blockData('p1'))?.content).toEqual([
+      { text: 'Alpha' },
+      { text: 'DROP', marks: ['bold'] },
+      { text: ' one' },
+    ]);
   });
 
   test('E3 inside a modal <dialog>, the portals paint on top of it', async ({ editor, page }) => {
