@@ -304,26 +304,40 @@ function parseTableLines(lines: readonly string[]): TableRows {
   return rows;
 }
 /**
- * An opening fence: three or more backticks, plus an optional info string.
+ * The run of backticks or tildes a line opens with, three or more: an opening
+ * fence's, where its info string allows (`fenceOpening`).
+ */
+const FENCE_RUN = /^(?:`{3,}|~{3,})/;
+
+/**
+ * The run that opens a fence -- backticks, or CommonMark's tildes -- or null.
  *
  * A backtick fence's info string may not hold a backtick (CommonMark), so
  * ```` ```npm install``` ```` on a line of its own -- the way chat apps write
  * inline code -- is a paragraph with a code span. Read as a fence it dropped
  * the line's text as an info string and made code of every line after it.
- */
-const FENCE_OPEN = /^(?:(`{3,})(?![^\n]*`)|(~{3,})(?![^\n]*~))/;
-
-/**
- * The run that opens a fence -- backticks, or CommonMark's tildes -- or null.
+ *
  * A tilde fence's info string holds no tilde either, unlike CommonMark's: a
  * line like `~~~a~~~` is struck-through text in every reader that strikes
  * through with three tildes, and read as a fence it made code of every line
  * after it. (The writer escapes every `~`, so it never writes one.)
+ *
+ * The info string is the rest of the line the run stands on, searched once.
+ * As one pattern, the run and a lookahead for a later one of its character,
+ * a long run with one more after it was given back a character at a time,
+ * and the rest of the line read again for each (DOS-3).
  */
 function fenceOpening(line: string): string | null {
-  const match = FENCE_OPEN.exec(line);
+  const run = FENCE_RUN.exec(line)?.[0];
 
-  return match?.[1] ?? match?.[2] ?? null;
+  if (run === undefined) {
+    return null;
+  }
+
+  const again = line.indexOf(run[0]!, run.length);
+  const lineEnd = line.indexOf('\n');
+
+  return again === -1 || (lineEnd !== -1 && again > lineEnd) ? run : null;
 }
 
 /**
@@ -529,6 +543,31 @@ const ESCAPED = '\u0000';
  * picture is read in one parse, as the HTML reader reads one (`IMAGE_ATOM`).
  */
 const INLINE_IMAGE = MARKDOWN_IMAGE;
+
+/**
+ * Put before an `INLINE_IMAGE` the line itself holds, and before itself,
+ * while the line is read in the image mode, so that a character of the text
+ * is never taken for a picture: the HTML reader's `LITERAL`, the same
+ * noncharacter doing the same job. Without it a line that held U+FDD6 could
+ * not be told from one whose pictures had been read, and was read with none:
+ * `a \uFDD6 b ![p](https://a.test/x.png)` kept its picture as text.
+ */
+const OWN_CHARACTER = '\uFDD3';
+/** A character {@link OWN_CHARACTER} has to mark. */
+const NEEDS_MARK = /[\uFDD3\uFDD6]/;
+const NEEDS_MARK_ALL = /[\uFDD3\uFDD6]/g;
+/** A marked character, which is itself, or a picture's atom. */
+const MARKED_OR_IMAGE = /\uFDD3([\uFDD3\uFDD6])|\uFDD6/g;
+
+/**
+ * Text of the image mode as itself: each character {@link OWN_CHARACTER}
+ * marks without its mark, and each picture's atom as `picture` gives it.
+ */
+function unmarked(text: string, picture: () => string = () => INLINE_IMAGE): string {
+  return text.includes(OWN_CHARACTER) || text.includes(INLINE_IMAGE)
+    ? text.replace(MARKED_OR_IMAGE, (_whole, own?: string) => own ?? picture())
+    : text;
+}
 
 interface InlineImage {
   readonly src: string;
@@ -1174,6 +1213,16 @@ function readInline(source: string, images?: InlineImage[]): RichText {
       projected = NO_BANG;
     }
 
+    // In the image mode a picture is one `INLINE_IMAGE` in the content, so
+    // one the text holds itself -- written raw, or as a reference -- is
+    // marked as the text's own (`OWN_CHARACTER`), and the mark with it. The
+    // projection holds the mark for both, a noncharacter like the one it
+    // stands for, so a rule reads the same text and counts no picture.
+    if (images !== undefined && NEEDS_MARK.test(literal)) {
+      literal = literal.replace(NEEDS_MARK_ALL, (own) => OWN_CHARACTER + own);
+      projected = OWN_CHARACTER.repeat(literal.length);
+    }
+
     pending += literal;
     matchable += projected;
 
@@ -1289,6 +1338,7 @@ function readInline(source: string, images?: InlineImage[]): RichText {
         tail.includes(ESCAPED) ||
         tail.includes(NO_BANG) ||
         tail.includes(CODE_DOLLAR) ||
+        tail.includes(OWN_CHARACTER) ||
         DESTINATION_ESCAPE.test(tail)
       ) {
         const raw = richToPlainText(content).slice(innerEnd - base, match.end - base);
@@ -1301,7 +1351,10 @@ function readInline(source: string, images?: InlineImage[]): RichText {
         }
       }
 
-      return tail.startsWith('](<') ? closing.slice(3, -2) : closing.slice(2, -1);
+      const written = tail.startsWith('](<') ? closing.slice(3, -2) : closing.slice(2, -1);
+
+      // The image mode's marks are no part of the address.
+      return images === undefined ? written : unmarked(written);
     };
 
     // An image, in the image mode: one atom where it stood, and its alt text
@@ -1316,10 +1369,15 @@ function readInline(source: string, images?: InlineImage[]): RichText {
 
       const inside = dropImagesIn(innerStart, innerEnd);
       let next = 0;
+      // A formula's TeX is the source's, and holds no picture's atom: only
+      // the text around it is read for them, and for the text's own marks.
       const alt = richSlice(content, innerStart - base, innerEnd - base)
-        .map((run) => (run.math === undefined ? run.text : `$${run.math}$`))
-        .join('')
-        .replaceAll(INLINE_IMAGE, () => inside[next++]?.alt ?? '');
+        .map((run) =>
+          run.math === undefined
+            ? unmarked(run.text, () => inside[next++]?.alt ?? '')
+            : `$${run.math}$`,
+        )
+        .join('');
 
       images!.push({ src, alt });
       content = richInsert(
@@ -1506,7 +1564,7 @@ function readInlineImages(line: string): {
   readonly pieces: RichText[];
   readonly images: InlineImage[];
 } | null {
-  if (!line.includes('![') || line.includes(INLINE_IMAGE)) {
+  if (!line.includes('![')) {
     return null;
   }
 
@@ -1518,10 +1576,17 @@ function readInlineImages(line: string): {
   }
 
   const plain = richToPlainText(content);
+  // A character the text held itself is marked (`OWN_CHARACTER`), and the
+  // mark goes once the line is cut.
+  const marked = plain.includes(OWN_CHARACTER);
   const atoms: number[] = [];
 
-  for (let at = plain.indexOf(INLINE_IMAGE); at !== -1; at = plain.indexOf(INLINE_IMAGE, at + 1)) {
-    atoms.push(at);
+  // Read from the start, a marked character at a time: a mark's own mark is
+  // a pair too, so the atoms are the ones no such pair holds.
+  for (const found of plain.matchAll(MARKED_OR_IMAGE)) {
+    if (found[1] === undefined) {
+      atoms.push(found.index);
+    }
   }
 
   // Every image read is an atom in the text, in order: a span that took one
@@ -1535,18 +1600,40 @@ function readInlineImages(line: string): {
   let start = 0;
 
   for (const at of [...atoms, plain.length]) {
-    pieces.push(richSlice(content, start, at));
+    const piece = richSlice(content, start, at);
+
+    pieces.push(
+      marked
+        ? piece.map((run) => (run.math === undefined ? { ...run, text: unmarked(run.text) } : run))
+        : piece,
+    );
     start = at + 1;
   }
 
   return { pieces, images };
 }
 
-/** How much of `text`'s start (or end) is spaces, tabs and line breaks. */
+/**
+ * How much of `text`'s start (or end) is spaces, tabs and line breaks.
+ *
+ * Counted a character at a time from the edge. As `/[ \t\n]*$/` the end was
+ * tried from every character of a long run of spaces inside the text, each
+ * try reading the run through before it failed at the word after it (DOS-2).
+ */
 function edgeSpace(text: string, end: boolean): number {
-  const match = (end ? /[ \t\n]*$/ : /^[ \t\n]*/).exec(text);
+  let count = 0;
 
-  return match?.[0].length ?? 0;
+  while (count < text.length) {
+    const code = text.charCodeAt(end ? text.length - 1 - count : count);
+
+    if (code !== 32 && code !== 9 && code !== 10) {
+      break;
+    }
+
+    count += 1;
+  }
+
+  return count;
 }
 
 /** `content` without the whitespace at its start and/or end. */

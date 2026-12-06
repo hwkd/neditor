@@ -34,9 +34,13 @@ jobs:
           - browser: webkit
             projects: --project=webkit
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      # Pinned to the commits their tags name today, as in ci.yml: this job
+      # writes the pnpm cache that later runs on main restore.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: package.json
           cache: pnpm
@@ -46,12 +50,18 @@ jobs:
       # exports map and the code-split Markdown chunk are exercised too.
       - run: pnpm --filter @neditor/core run build
 
-      - run: pnpm --filter e2e exec playwright install --with-deps ${{ matrix.browser }}
-      - run: pnpm --filter e2e exec playwright test ${{ matrix.projects }}
+      # The matrix values reach the scripts as variables, not as text pasted
+      # into them.
+      - run: pnpm --filter e2e exec playwright install --with-deps "$MATRIX_BROWSER"
+        env:
+          MATRIX_BROWSER: ${{ matrix.browser }}
+      # Unquoted on purpose: one `--project` flag per word.
+      - run: pnpm --filter e2e exec playwright test $MATRIX_PROJECTS
         env:
           CI: 'true'
+          MATRIX_PROJECTS: ${{ matrix.projects }}
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
         with:
           name: playwright-report-${{ matrix.browser }}

@@ -1768,11 +1768,38 @@ function isDrawnConvertedSpace(span: Element): boolean {
   const spaced = (run: string | undefined): boolean => run !== undefined && !/[\n\r]/.test(run);
 
   return (
-    (before?.nodeType === TEXT_NODE &&
-      spaced(/[ \t\n\r\f\u00a0]+$/.exec(before.nodeValue ?? '')?.[0])) ||
+    (before?.nodeType === TEXT_NODE && endsInTypedSpace(before.nodeValue ?? '', true)) ||
     (after?.nodeType === TEXT_NODE &&
       spaced(/^[ \t\n\r\f\u00a0]+/.exec(after.nodeValue ?? '')?.[0]))
   );
+}
+
+/**
+ * Whether text ends in whitespace that holds no line break: spaces, tabs and
+ * form feeds, and no-break spaces where `nbsp` counts them. Read back from
+ * the end, a character at a time. As a regex (`/[ \t\n\r\f]+$/`) it was tried
+ * from every character of a run that did not reach the end, each try reading
+ * the rest of the run: `<p>` and 64,000 spaces before a letter took two
+ * seconds to read, and four times that for twice as many (DOS-1, DOS-4).
+ */
+function endsInTypedSpace(text: string, nbsp = false): boolean {
+  let at = text.length;
+
+  while (at > 0) {
+    const code = text.charCodeAt(at - 1);
+
+    if (code === 10 || code === 13) {
+      return false;
+    }
+
+    if (!isBlank(code) && !(nbsp && code === 0xa0)) {
+      break;
+    }
+
+    at -= 1;
+  }
+
+  return at < text.length;
 }
 
 /** How many runs holding more than whitespace the walk has written. */
@@ -2065,7 +2092,14 @@ export function blocksToHtml(doc: Document, blocks: readonly Block[]): string {
 
     if (!wrapper) {
       open = [];
-      const element = scratch.createElement(BLOCK_TAGS_OUT[block.type]);
+      // An own entry only: a type that is no block type (a document that was
+      // never normalized) named a property of every object, `constructor`,
+      // or nothing, and was handed to `createElement` as it came.
+      const element = scratch.createElement(
+        Object.prototype.hasOwnProperty.call(BLOCK_TAGS_OUT, block.type)
+          ? BLOCK_TAGS_OUT[block.type]
+          : 'p',
+      );
 
       if (block.depth > 0) {
         // The attribute is what round-trips; the margin is for other editors.
@@ -2074,9 +2108,14 @@ export function blocksToHtml(doc: Document, blocks: readonly Block[]): string {
       }
 
       if (block.type === 'image') {
-        if (block.src) {
+        // Checked again on the way out, as a link's is (`renderRun`) and as
+        // `toMarkdown` checks it: a source normalizing would refuse is written
+        // as none, never as a `src`.
+        const src = typeof block.src === 'string' ? sanitizeReadImageUrl(block.src) : null;
+
+        if (src) {
           const image = scratch.createElement('img');
-          image.setAttribute('src', block.src);
+          image.setAttribute('src', src);
           image.setAttribute('alt', block.alt ?? '');
           element.append(image);
         } else {
@@ -3833,8 +3872,13 @@ function withoutPictureLines(runs: RichText, lineAfter: boolean): RichText {
   return normalizeRuns(result);
 }
 
-/** Word's `mso-list:l0 level2 lfo1`: the paragraph is a list item at that level. */
-const WORD_LIST_LEVEL = /(?:^|;)\s*mso-list\s*:\s*[^;]*?\blevel(\d+)/i;
+/**
+ * Word's `mso-list:l0 level2 lfo1`: the paragraph is a list item at that level.
+ * Nothing but the value's own `[^;]*?` after the colon: with a `\s*` in front
+ * of it the two shared every space of a run there, and each split of the run
+ * was tried against the whole of it (DOS-5).
+ */
+const WORD_LIST_LEVEL = /(?:^|;)\s*mso-list\s*:[^;]*?\blevel(\d+)/i;
 /** The span Word keeps a list item's bullet or number in, as text. */
 const WORD_LIST_MARKER = /(?:^|;)\s*mso-list\s*:\s*ignore\b/i;
 /**
@@ -3872,9 +3916,12 @@ const WORD_BULLET_GLYPH = /^[\u00b7\u2022\u25aa\u25a0\u25e6\u25cb\u25cf\u2013\u2
 const WORD_BULLET_STAND_IN = /^[o\u00a7\u00d8\u00fcvqn*-]$/;
 /**
  * The style of Word's spacer span, `font:7.0pt "Times New Roman"`, which
- * WebKit's sanitizer keeps as `font-size: 7pt`.
+ * WebKit's sanitizer keeps as `font-size: 7pt`. The spaces after the colon
+ * are the optional group's to take, with whatever of the value stands before
+ * the size: a `\s*` of their own in front of it tried every split of a run of
+ * them (DOS-6).
  */
-const WORD_SPACER_STYLE = /(?:^|;)\s*font(?:-size)?\s*:\s*(?:[^;]*\s)?7(?:\.0+)?pt\b/i;
+const WORD_SPACER_STYLE = /(?:^|;)\s*font(?:-size)?\s*:(?:[^;]*\s)?7(?:\.0+)?pt\b/i;
 
 /** Whether the HTML being read is Word's own, `mso-` declarations and all. */
 let wordMarkup = false;
@@ -4283,7 +4330,7 @@ function blockWhitespace(
     collapses: true,
     layout,
     start: typed(/^[ \t\n\r\f]+/.exec(first ?? '')?.[0]),
-    end: typed(/[ \t\n\r\f]+$/.exec(last ?? '')?.[0]),
+    end: endsInTypedSpace(last ?? ''),
     lineStart,
     holder,
     solids,
@@ -8936,7 +8983,7 @@ const HTML_POLICIES = new WeakMap<object, HtmlPolicy | null>();
  * default policy, if it has one, decides, and without one the paste fails as
  * the page asked.
  */
-function parseInert(doc: Document, inert: Document, html: string): HTMLTemplateElement {
+export function parseInert(doc: Document, inert: Document, html: string): HTMLTemplateElement {
   const template = inert.createElement('template');
   const view = doc.defaultView as (object & { trustedTypes?: TrustedTypesFactory }) | null;
   const factory = view?.trustedTypes;
@@ -8957,8 +9004,95 @@ function parseInert(doc: Document, inert: Document, html: string): HTMLTemplateE
   }
 
   template.innerHTML = (policy ? policy.createHTML(html) : html) as string;
+  disarmForms(template, html);
 
   return template;
+}
+
+/** What any HTML that parses to a `<form>` holds: the start of its tag. */
+const FORM_HINT = /<form/i;
+
+/** The attributes that name an element on a form, or tie it to one. */
+const FORM_NAMING = ['name', 'id', 'form'] as const;
+
+/**
+ * An accessor as the DOM defines it for `sample`'s kind, found on its
+ * prototypes: called on a node, it answers for the node itself. Undefined
+ * where a DOM keeps the property somewhere else, and the node is asked.
+ */
+function builtInGetter<T>(sample: object, name: string): ((node: object) => T) | undefined {
+  for (
+    let proto: unknown = Object.getPrototypeOf(sample);
+    proto;
+    proto = Object.getPrototypeOf(proto)
+  ) {
+    const descriptor = Object.getOwnPropertyDescriptor(proto, name);
+
+    if (descriptor) {
+      return descriptor.get ? (node) => descriptor.get?.call(node) as T : undefined;
+    }
+  }
+
+  return undefined;
+}
+
+/**
+ * Takes `name`, `id` and `form` off every element of a parsed fragment whose
+ * HTML holds a form, so that no form in it answers for anything but itself.
+ *
+ * A form answers for its controls by name before it answers for itself: with
+ * `<input name="parentNode">` inside it (or an `<img>`, or any of them named
+ * by `id`, or a control elsewhere tied to it by `form` or by the parser),
+ * `form.parentNode` is that input, whose parent is the form. A reader
+ * climbing to the root went round the two for ever, in every engine, with the
+ * tab frozen inside the paste; named `nodeName`, `getAttribute` or
+ * `childNodes` the read threw instead, and named `nodeType` the form's
+ * content was dropped (HTML-1). An inert document changes none of that, and
+ * every reader climbs or asks an element for one of those. With no name left
+ * in the fragment a form has nothing to answer with, and it is read as it
+ * always was. No reader asks for any of the three attributes.
+ *
+ * Nothing is asked of a form on the way either, since a form remembers a name
+ * it has once answered for. An element's children are read through the DOM's
+ * own accessor ({@link builtInGetter}), and `removeAttribute` is the
+ * template's own, called on each element: a control can be named `children`
+ * or `removeAttribute` too.
+ *
+ * Whether there is a form is asked of the HTML, and the walk keeps a stack of
+ * its own. A parser makes a form only from a tag spelled `<form`, in either
+ * case; a selector search over the fragment is recursive in some DOMs, where
+ * markup nested thousands deep overflowed it, and a tree walker there takes
+ * time with the square of an element's children. HTML that only mentions the
+ * tag loses the same attributes, which costs nothing. A `<template>` inside
+ * the HTML keeps its content as it is: no reader goes into one.
+ */
+function disarmForms(template: HTMLTemplateElement, html: string): void {
+  // Most pastes hold no form at all, and they pay nothing for this.
+  if (!FORM_HINT.test(html)) {
+    return;
+  }
+
+  const childrenOf = builtInGetter<HTMLCollection>(template, 'children');
+  const stack: Element[] = [];
+  let children = template.content.children;
+
+  for (;;) {
+    for (let index = 0; index < children.length; index += 1) {
+      stack.push(children[index]!);
+    }
+
+    const element = stack.pop();
+
+    if (!element) {
+      break;
+    }
+
+    for (const name of FORM_NAMING) {
+      template.removeAttribute.call(element, name);
+    }
+
+    children = childrenOf ? childrenOf(element) : element.children;
+  }
 }
 
 /** How {@link blocksFromHtml} reads what the HTML does not say for itself. */

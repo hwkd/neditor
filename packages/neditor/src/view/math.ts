@@ -39,6 +39,9 @@ export const MATH_ATTR = 'data-neditor-math';
 /** Carries a display equation's TeX in clipboard HTML. */
 export const MATH_BLOCK_ATTR = 'data-neditor-math-block';
 
+/** The box an inline formula's drawing is put in (see {@link drawMath}). */
+export const MATH_DRAWN_CLASS = 'neditor-math__drawn';
+
 /**
  * Draws `tex` into `element`, replacing what it held.
  *
@@ -46,6 +49,18 @@ export const MATH_BLOCK_ATTR = 'data-neditor-math-block';
  * itself is shown, in a `<code>` so it reads as source -- the fallback the
  * README promises for an editor configured without one. A renderer error does
  * not lose anything: the TeX is the document, and this is only its picture.
+ *
+ * What a renderer draws for a formula in a line of text goes in two spans of
+ * the editor's own, whatever it is: a string of several elements, bare text,
+ * a `<math>` or an `<svg>`. The stylesheet holds the drawing in the outer one
+ * (`.neditor-math__drawn`), and a rule written for what the renderer hands
+ * back could not: Firefox applies no paint containment to a `<math>`, and
+ * the formula's own element cannot be the box (see the stylesheet). The
+ * inner one is the drawing as a press sees it: the box's room for ink takes
+ * no press, and bare text has no element of its own to take one. An
+ * equation's drawing is held by its preview, which is a box already; the
+ * popover's preview of a formula in a line is drawn as that formula is, so
+ * it holds the two spans as well, which no rule there styles.
  */
 export function drawMath(
   element: HTMLElement,
@@ -58,14 +73,23 @@ export function drawMath(
   if (renderer && tex.trim().length > 0) {
     try {
       const drawn = renderer(tex, { displayMode });
+      const into = displayMode ? element : doc.createElement('span');
 
-      if (typeof drawn === 'string') {
-        element.innerHTML = drawn;
-        return true;
-      }
+      if (typeof drawn === 'string' || isNode(drawn)) {
+        if (typeof drawn === 'string') {
+          into.innerHTML = drawn;
+        } else {
+          into.replaceChildren(drawn);
+        }
 
-      if (isNode(drawn)) {
-        element.replaceChildren(drawn);
+        if (into !== element) {
+          const box = doc.createElement('span');
+
+          box.className = MATH_DRAWN_CLASS;
+          box.append(into);
+          element.replaceChildren(box);
+        }
+
         return true;
       }
     } catch {

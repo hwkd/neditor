@@ -402,6 +402,29 @@ test.describe('11 · clipboard', () => {
     });
   }
 
+  // A form answers a property read with its control of that name before its
+  // own DOM property, so each of these sent a climb or a walk of the reader's
+  // round for ever: the tab froze, in every engine, and the test timed out.
+  // Only a browser's form does that (happy-dom's does not), which is why the
+  // pin is here. These two names fail in every engine with the strip taken
+  // out; in this markup `parentNode` and `children` are read either way.
+  for (const name of ['parentElement', 'childNodes']) {
+    test(`C7c a pasted form with a control named ${name} is read, and the reader returns`, async ({
+      editor,
+      page,
+    }) => {
+      const html = `<form><p>in <input name="${name}"><input id="${name}"> form</p></form><p>after</p>`;
+
+      await editor.load({ doc: 'empty' });
+      const arrived = await recordArrivingHtml(page);
+      await copyFromPage(page, MOD, { html, text: 'PLAIN' });
+      await editor.placeCaret('p1', 0);
+      await page.keyboard.press(`${MOD}+v`);
+      expect(await arrived()).toEqual([expect.stringContaining(`name="${name}"`)]);
+      expect(await editor.texts()).toEqual(['in form', 'after']);
+    });
+  }
+
   test('C8 plain-text Markdown becomes real blocks, including a ragged GFM table', async ({
     editor,
     page,

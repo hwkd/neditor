@@ -8,8 +8,45 @@
   Markdown renderer without math support reads as HTML (`<img onerror>`,
   `<script>`): a `<` that could open a tag gets a space after it. It also
   checks link and image sources again on the way out, as `blocksToHtml` does.
+- `toMarkdown` wrote link syntax in TeX as it stood, so a formula holding
+  `[text](javascript:…)` was a link, `![](…)` a picture that loaded, and a
+  display equation's line `[r]: …` a link definition, to a CommonMark reader
+  without math support. A `]` followed by `(` or `:` gets a space after it.
+- Control characters are cleaned from an inline formula's TeX like any other
+  text. Kept, `<\u0001script>` in TeX passed the rule above.
+- What a math renderer draws stays in its formula. With KaTeX's defaults a
+  stored formula could paint an opaque box over the page around the editor
+  (`\rule` inside `\rlap` and `\smash`); inline formulas, display equations
+  and the popover's preview now clip what is drawn in them.
+- The live picture's source and `blocksToHtml`'s image source are checked
+  again where they are written, as a link's `href` is.
+- A block id holding white space no longer splits an `aria-labelledby` or
+  `aria-describedby` into several ids, one of which could name an element of
+  the page.
+- A paste is cancelled even when it carries no clipboard data, and the
+  browser's own `insertLink` command is refused: both wrote markup the parser
+  never saw.
+- A pasted or dropped `<form>` holding a control named `parentElement` or
+  `parentNode` froze the tab: a form answers a property read with its control
+  of that name, and the reader's climbs to an ancestor never ended. Every
+  engine; `blocksFromHtml` too. HTML that holds a form is now read with the
+  `name`, `id` and `form` attributes taken off.
+- Reading was quadratic in a long run of one character in six places, one to
+  four seconds for 80 KB and four times that for each doubling: in HTML, a
+  paragraph of spaces before its text, an `Apple-converted-space` after such
+  a run, and two of Word's list styles followed by spaces; in Markdown, a
+  paragraph holding a picture and a run of spaces, and a line opening with a
+  run of backticks or tildes. Each is linear now.
+- A paste into a code block of HTML stating an enormous `data-neditor-depth`
+  froze the tab and then threw. `toMarkdown` clamps the depths it is handed.
+- The character U+FDD6 in Markdown text no longer hides a picture in its
+  block.
 - `release.yml` is read-only by default, its actions are pinned to commit
-  SHAs, and the main-ancestry check runs first.
+  SHAs, and the main-ancestry check runs first. `pages.yml` and `e2e.yml` are
+  pinned as well, no checkout keeps its token, and the tarball is built in a
+  job with no credential: the publishing job runs none of the repository's
+  code. A tag that is not `v<MAJOR>.<MINOR>.<PATCH>` is refused.
+- `SECURITY.md` says how to report a vulnerability.
 
 ### Fixed
 
@@ -39,6 +76,12 @@
 
 ### Changed
 
+- What a renderer draws for an inline formula is put in a span of the
+  editor's own inside the formula's element (`.neditor-math__drawn`, an
+  inline-block), so it is one box in its line: it moves to the next line
+  whole and wraps inside itself, where before it broke in place. A part that
+  cannot break and is wider than its block is cut at the block's edge, as is
+  what a formula draws more than 0.1em outside its own box.
 - `dist` is minified, with no source comments: the CDN path is 96 KB gzipped,
   down from 292 KB. The declarations and their JSDoc are unchanged.
 

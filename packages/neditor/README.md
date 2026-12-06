@@ -203,8 +203,8 @@ To check the files' bytes as well (Subresource Integrity), the browser needs a
 hash for every file the page loads, the chunks included: an `integrity`
 attribute on the `<script>` covers only that script. List each file of the
 version's `dist/` that the page imports (`index.mjs` and the chunks it names)
-in an import map's `integrity` map; jsDelivr shows each file's SHA-384. Or host
-the files yourself. A browser without import-map integrity loads them
+in an import map's `integrity` map; jsDelivr lists a SHA-256 for each file
+(written `sha256-…`). Or host the files yourself. A browser without import-map integrity loads them
 unchecked.
 
 ## Options
@@ -696,8 +696,10 @@ than clearing what is already bold.
 
 Clicking a link opens the link editor; `⌘`/`Ctrl`-click opens it in a new tab
 with `noopener,noreferrer`. In read-only mode every link click does the same:
-the handler always cancels the native navigation, so an unsafe `href` can never
-reach the browser by falling through.
+the handler cancels the click's own navigation. A middle-click, or the
+browser's own "open in new tab", is the browser's; it follows the `href` as it
+is drawn, which is checked again each time a link is drawn and carries
+`rel="noopener noreferrer"`.
 
 - The link editor opens just after the click, unless the page moved focus
   elsewhere in its own listener for a pointer's click, or something newer
@@ -1838,7 +1840,10 @@ Sources are sanitized: `http`, `https`, protocol-relative (`//host/…`, stored 
 `https://`) and site-relative paths, and base64 `data:image/` in PNG, JPEG, GIF,
 WebP, AVIF, BMP or ICO are accepted. A relative path read from content
 (`logo.png`) names no host and is refused, as for a link (see
-[Copying and pasting](#copying-and-pasting)). `data:image/svg+xml` is
+[Copying and pasting](#copying-and-pasting)). A site-relative path, stored or
+pasted, is fetched from your own origin when the picture is drawn, with the
+reader's cookies and no click, like any `<img>` on your page.
+`data:image/svg+xml` is
 deliberately refused — an
 SVG can carry script, and although it stays inert inside an `<img>`, the same
 string handed to an `<object>` or a new tab would not be.
@@ -2051,9 +2056,12 @@ reader. The one exception is a `<` followed by a letter, `/`, `!` or `?`,
 which is written with a space after it (`$a< b$`), in a display equation's
 lines too: written raw, it opens an HTML tag in any Markdown renderer without
 a math extension, so a formula holding `<img onerror=…>` or `<script>` ran as
-markup wherever the export was rendered. Math mode ignores the space; this
-reader keeps it, so `a<b` comes back as `a< b`, and later trips leave it as
-it is. A `$` in ordinary text is written escaped, `\$` (inside a backtick
+markup wherever the export was rendered. Math mode ignores the space (inside
+`\text{…}` it is drawn); this reader keeps it, so `a<b` comes back as `a< b`, and later trips leave it as
+it is. A `]` followed by `(` or `:` gets the same space (`$f[0,1] (x)$`):
+written raw, `[text](javascript:…)` in a formula was a link, and a line
+`[r]: …` of a display equation a link definition, to a CommonMark reader
+without a math extension. A `$` in ordinary text is written escaped, `\$` (inside a backtick
 code span it stays bare), and a digit straight after a formula as a numeric
 reference (`$x$&#50;`), because a bare one would stop the formula closing. In a
 table cell a `|` in TeX is written `\|`, as GFM requires. Pasted HTML is
@@ -2087,7 +2095,20 @@ TeX from its attribute or annotation and skips the markup that draws it, so no
 renderer output -- and no math markup pasted from another page -- can persist in
 the document as anything but TeX. The hook is called with TeX from the document,
 which is untrusted, and a string it returns is inserted as HTML: it must produce
-safe markup for any input. KaTeX does unless you enable its `trust` option.
+safe markup for any input. KaTeX leaves out links, images and raw HTML unless
+you enable its `trust` option.
+
+TeX still sizes and places what it draws, so the stylesheet keeps each picture
+inside its own formula (`contain: paint`). An inline formula's picture is put
+in a span of the editor's own (`.neditor-math__drawn`) and is one box in its
+line: it moves to the next line whole, wraps inside itself, and is cut where a
+part that cannot break is wider than its block, or where it draws more than a
+hair outside its own box (`\rlap` at a formula's edge). A display equation's
+picture, and the popover's preview, scroll inside their own boxes. A page that
+replaces the stylesheet keeps those declarations. The renderer's time is the
+page's as well: KaTeX's grows faster than the length of the TeX, so a renderer
+for documents other people write can throw for TeX longer than it means to
+draw, and the formula is shown as its source.
 
 **Limits.**
 
@@ -2100,8 +2121,8 @@ safe markup for any input. KaTeX does unless you enable its `trust` option.
   inline reader looks back for an opening `$`. (A `](` or an autolink opener
   such as `<https://` inside TeX is the TeX's own: only a link whose `[`, or
   an autolink whose `<`, came before the formula holds its dollars as the
-  URL's.) A `<` before a letter, `/`, `!` or `?` comes back with a space after
-  it (above).
+  URL's.) A `<` before a letter, `/`, `!` or `?`, and a `]` before a `(` or a
+  `:`, come back with a space after them (above).
 - Inline TeX is one line with no edge whitespace: a line break becomes a space,
   and U+FFFC and U+FFFF, which mean nothing in TeX, are dropped.
 - Safari strips the `<annotation>` from HTML on the clipboard, so KaTeX copied

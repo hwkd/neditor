@@ -222,9 +222,10 @@ export function isLiteralType(type: BlockType): boolean {
 
 /**
  * A formula's TeX as literal text holds it: with no control character but the
- * tab, as any text (`normalizeControlCharacters`). A formula keeps its TeX as
- * written, and a control character it carried into a code block or an
- * equation was taken out only by the next `normalizeDocument`.
+ * tab, as any text (`normalizeControlCharacters`). A formula's own run holds
+ * none (`normalizeInlineTex`), but the runs handed here need not have been
+ * made by the model yet, and a control character one carried into a code
+ * block or an equation was taken out only by the next `normalizeDocument`.
  */
 function literalTex(tex: string | undefined): string {
   return normalizeControlCharacters(tex ?? '');
@@ -2246,7 +2247,7 @@ interface RunContext {
 
 /**
  * An inline formula as Markdown: `$TeX$`, the TeX as it stands but for a
- * `<` that could open a tag (below).
+ * `<` that could open a tag and a `]` that could close a label (below).
  *
  * Nothing inside is escaped: this reader and Pandoc take the text between the
  * dollars literally, so an escape written here would be a backslash in the
@@ -2269,8 +2270,9 @@ interface RunContext {
  * in code spans and formulas alike -- turning it back into `|` before the cell
  * is read. A TeX `\|` therefore goes out as `\\|`.
  *
- * And a `<` that could open a tag is written with a space after it
- * (`untagged`), which math mode ignores.
+ * And a `<` that could open a tag, and a `]` that could close a link's
+ * label, are written with a space after them (`untagged`, which says what
+ * the space costs: math mode ignores it, `\text{…}` draws it).
  */
 function mathToMarkdown(tex: string, inTable: boolean): string {
   return `$${untagged(inTable ? tex.replaceAll('|', '\\|') : tex)}$`;
@@ -2280,6 +2282,9 @@ function mathToMarkdown(tex: string, inTable: boolean): string {
  * TeX with a space after each `<` that a letter, `/`, `!` or `?` follows: the
  * characters that make a `<` open an HTML tag, comment, declaration or
  * processing instruction to a CommonMark reader, inline or as an HTML block.
+ * And after each `]` that a `(` or a `:` follows, the two that make a `]`
+ * the end of a link's or an image's label (`[a](b)`, `![a](b)`) or of a
+ * reference definition's (`[a]: b`).
  *
  * The TeX between dollars is otherwise written as it stands, so a reader with
  * no math extension -- most of them, `marked` and markdown-it among them, and
@@ -2292,9 +2297,26 @@ function mathToMarkdown(tex: string, inTable: boolean): string {
  * of `a<b` gives `a< b` (registered in `round-trip.test.ts`), which a second
  * one keeps as it is. The space goes in after a backslash too, uncounted:
  * `\<` is an escaped `<`, but `\\<` an escaped backslash and a bare `<`.
+ *
+ * The `]` is the same case: `[click](javascript:…)` in a formula was a link
+ * to that reader, `![](https://…)` a picture it loaded, and a line
+ * `[r]: javascript:…` of a display equation a definition every `[r]` in the
+ * page then linked to -- none of them through the check a link's or an
+ * image's own source gets on its way out, since to the writer they are TeX.
+ * With the space none is a link, an image or a definition, to a reader with a
+ * math extension either, where a `$` in the TeX, or a `$$` line, ends the
+ * span early and leaves the rest of it as Markdown: so nothing is asked of
+ * where the span ends. A `[` after a `]` needs none: `[a][r]` is a link only
+ * through a definition, and the writer writes none (it escapes `[` and `]`
+ * in prose). `[0,1](x)` comes back `[0,1] (x)`, registered beside the `<`.
+ *
+ * Control characters go first, as they go from any text the model holds: a
+ * normalized document has none, but one written as it was stored kept
+ * `<\u0001script>` and `]\u0000(` whole, for whatever dropped the control
+ * later to make a tag or a link of.
  */
 function untagged(tex: string): string {
-  return tex.replace(/<(?=[A-Za-z/!?])/g, '< ');
+  return normalizeControlCharacters(tex).replace(/<(?=[A-Za-z/!?])|\](?=[(:])/g, '$& ');
 }
 
 const PUNCTUATION = /[\p{P}\p{S}]/u;
@@ -2812,14 +2834,22 @@ function tightAfter(
 
 /** Serializes the document to Markdown. Useful for copy/paste and export. */
 export function toMarkdown(doc: NEditorDocument): string {
-  const numbers = computeListNumbers(doc.blocks);
+  // The depths are re-clamped before any is read, which changes nothing in a
+  // document that has been through `normalizeDocument`. One that has not is
+  // what the HTML reader hands back, its depths as the markup states them,
+  // and a paste into a code block writes those blocks here to compare them
+  // with the plain text: a paragraph declaring a depth of 1,000,000,000 was
+  // indented by two spaces a level, for a second and then a string too long
+  // to make, and a numbered item per depth cost the square of their count.
+  const blocks = clampDepths(doc.blocks);
+  const numbers = computeListNumbers(blocks);
   // Where the children of the latest block at each depth start. A child sits
   // at its parent's content column: two spaces in for most parents, but past
   // `1. ` -- three, or four for `10. ` -- under a numbered item, where at two
   // every other reader ended the list and left the child outside it.
   const columns: number[] = [];
 
-  const written = doc.blocks.map((block) => {
+  const written = blocks.map((block) => {
     let column = 0;
 
     for (let level = 0; level < block.depth; level += 1) {
@@ -2920,10 +2950,12 @@ export function toMarkdown(doc: NEditorDocument): string {
       // A display equation is fenced by `$$` lines, which Pandoc, GitHub and
       // KaTeX's auto-render all read, and indented under a list item for the
       // reason a code block's body is. Its TeX goes between them as it
-      // stands but for a `<` that could open a tag (`untagged`): a `<script>`
-      // line was an HTML block to every other reader. The reader takes the
-      // lines back verbatim, as it does a code fence's. A line of the TeX that is itself `$$` would close the fence
-      // early -- in TeX it would end display math there too.
+      // stands but for a `<` that could open a tag and a `]` that could
+      // close a label (`untagged`): a `<script>` line was an HTML block to
+      // every other reader, and a `[r]: javascript:…` line a definition. The
+      // reader takes the lines back verbatim, as it does a code fence's. A
+      // line of the TeX that is itself `$$` would close the fence early -- in
+      // TeX it would end display math there too.
       case 'math': {
         const body = indent
           ? text
@@ -2967,7 +2999,7 @@ export function toMarkdown(doc: NEditorDocument): string {
     (markdown, line, index) =>
       index === 0
         ? line
-        : `${markdown}${tightAfter(doc.blocks, index, numbers) ? '\n' : '\n\n'}${line}`,
+        : `${markdown}${tightAfter(blocks, index, numbers) ? '\n' : '\n\n'}${line}`,
     '',
   );
 }
