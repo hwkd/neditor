@@ -10,7 +10,7 @@ export default defineConfig({
   // Off for the e2e suite (DEMO_NO_TOOLBAR, see apps/e2e/playwright.config.ts);
   // `vp run dev` keeps it. The toolbar is a second program in the page under
   // test: its audit fetches every same-origin <img> (the seed's sample.png) to
-  // weigh it, and a reload or a close while that fetch is in flight is logged
+  // weigh it, and a reload while that fetch is in flight is logged
   // to the page's console as an error ("Error while running audit's match
   // function: TypeError: Load failed" in WebKit, which adds one of its own for
   // the cancelled fetch). The suite fails a test on any console error.

@@ -4,7 +4,7 @@ import { expect, test } from '../helpers/test.ts';
  * A smoke test of the Astro demo site in apps/web. playwright.config.ts starts
  * its dev server on :4391, and a server that fails to start fails the whole
  * run, as any web server in that config does. DEMO_URL points the spec at a
- * demo running elsewhere; if that one is unreachable, these two skip.
+ * demo running elsewhere; if that one is unreachable, its tests skip.
  */
 const DEMO_URL = process.env.DEMO_URL ?? `http://localhost:${process.env.DEMO_PORT ?? 4391}/`;
 
@@ -16,7 +16,10 @@ test.describe('27 · demo site smoke', () => {
       .get(DEMO_URL)
       .then((response) => response.ok())
       .catch(() => false);
-    test.skip(!up, `the demo site is not running at ${DEMO_URL} (start it with: vp dev)`);
+    test.skip(
+      !up,
+      `the demo site is not running at ${DEMO_URL} (start it in apps/web with DEMO_NO_TOOLBAR=1 vp run dev and set DEMO_URL to its address)`,
+    );
   });
 
   test('DS1 the demo loads cleanly and renders every seeded block type', async ({ page }) => {

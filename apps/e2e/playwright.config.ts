@@ -86,7 +86,7 @@ export default defineConfig({
       //
       // DEMO_NO_TOOLBAR makes astro.config.mjs turn Astro's dev toolbar off.
       // It runs in the page under test and logs console errors of its own
-      // when a test reloads or closes the page under it (DS4 failed on one, 1
+      // when a test reloads the page under it (DS4 failed on one, 1
       // run in 30 in WebKit and far more on a busy machine), and every test
       // fails on a console error. Off, the helper's check needs no exception
       // for it, so nothing the page itself logs is hidden. DS7 pins it.
