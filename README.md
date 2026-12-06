@@ -46,7 +46,9 @@ parallel, rebuilds `@neditor/core` on change.
 The Playwright suite in `apps/e2e` serves its harness on port 4390 and the demo
 on 4391. Set `E2E_PORT` and `DEMO_PORT` to move them -- with
 `reuseExistingServer`, a server another checkout left on the default port would
-otherwise be the one under test.
+otherwise be the one under test. The demo runs without Astro's dev toolbar,
+whose own console errors would fail the suite: a demo you start yourself for it
+needs `DEMO_NO_TOOLBAR=1`.
 
 Playwright starts both servers and stops them when the run ends, on Ctrl+C, or
 when `--global-timeout <ms>` runs out, so bound a run with that rather than with

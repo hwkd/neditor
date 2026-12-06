@@ -74,8 +74,10 @@ Consequences:
   gating.
 - The harness is served on `E2E_PORT` (4390) and the demo on `DEMO_PORT` (4391);
   set them when another checkout holds the defaults, since a reused server
-  would be that checkout's code. Desktop projects use a 1100×800 viewport;
-  `chromium-touch` is a Pixel 7. Clipboard permissions are granted to the
+  would be that checkout's code. The demo is started with `DEMO_NO_TOOLBAR=1`
+  (Astro's dev toolbar off, §3.4); a demo started by hand, for `DEMO_URL` or
+  for reuse on `DEMO_PORT`, needs it too or DS7 fails. Desktop projects use a
+  1100×800 viewport; `chromium-touch` is a Pixel 7. Clipboard permissions are granted to the
   `chromium` project only.
 - `Mod` key: use Playwright's `ControlOrMeta`. The editor picks Cmd on Apple
   platforms and Ctrl elsewhere, and Playwright maps `ControlOrMeta` the same way
@@ -183,6 +185,11 @@ editor, so every spec is also a regression net for the core invariants
   fixpoint: `toMarkdown(blocksFromMarkdown(md)) === md`.
 - The live region is the root's last child; read-only ⇒ no portal visible.
 - No `pageerror`, no `console.error`, `__e2e.errors` empty (unless expected).
+  The check filters no message. A tool that logs errors of its own into the
+  page under test is switched off where the server starts instead: Astro's dev
+  toolbar, whose image audit logged a cancelled fetch when DS4 reloaded the
+  demo (see DS7). A filter would have had to match WebKit's generic message for
+  any cancelled fetch, which the page's own code can log too.
 
 ## 4. Spec catalogue
 
