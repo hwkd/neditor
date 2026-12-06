@@ -135,10 +135,14 @@ test.describe('19 · embedding', () => {
     page,
     browserName,
   }) => {
-    // Playwright's Firefox starts no drag at all, not even the source's
-    // `dragstart`, when the pointer is carried into a child frame; the same
-    // drag onto the page's own textarea drops.
-    test.skip(browserName === 'firefox', 'Playwright cannot drag into a frame in Firefox');
+    // Playwright's Firefox, and its WebKit on Linux (the CI runner's), start
+    // no drag at all, not even the source's `dragstart`, when the pointer is
+    // carried into a child frame; the same drag onto the page's own textarea
+    // drops.
+    test.skip(
+      browserName === 'firefox' || (browserName === 'webkit' && process.platform !== 'darwin'),
+      'Playwright cannot drag into a frame in Firefox, or in WebKit on Linux',
+    );
     const editor = new EditorPage(page, 0, page.frameLocator('#frame'));
     await editor.load({ mount: 'iframe', doc: 'paragraphs' });
     await editor.placeCaret('p3', 0, 7);

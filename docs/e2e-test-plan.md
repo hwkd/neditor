@@ -443,7 +443,7 @@ set in the source's `dragstart`.
 
 - E1 `mount=shadow`: stylesheet inside the shadow root; portals are appended there with computed `position: fixed` and the theme tokens resolved; outside-click dismissal works with real retargeting; drops resolve the caret through the shadow root.
 - E2 `mount=iframe` (editor module from the parent realm, mounted into the iframe's document): typing, paste and popovers all work — the duck-typed `util/dom.ts` guards under a genuine second realm.
-- E2b A native drop from the parent page into the iframe mount lands where the pointer let go, since the hit test asks the frame's document, not the one the editor's script runs in. Skipped in Firefox: Playwright starts no drag there once the pointer is carried into a child frame (not even the source's `dragstart`).
+- E2b A native drop from the parent page into the iframe mount lands where the pointer let go, since the hit test asks the frame's document, not the one the editor's script runs in. Skipped in Firefox and in WebKit on Linux, so in CI it runs in Chromium alone: Playwright starts no drag there once the pointer is carried into a child frame (not even the source's `dragstart`).
 - E3 `mount=dialog` with `portalContainer` = the modal `<dialog>`: the format toolbar is on top (`elementFromPoint` at its centre hits it).
 
 ### 20 · Theming & visual — `theming.spec.ts` (P2, mostly `@visual`)
