@@ -83,8 +83,15 @@ export default defineConfig({
       // use" instead of moving to another port that Playwright does not watch.
       // Vite binds one address, so an occupant on another address can go
       // unnoticed (OS-dependent); the run then waits out the timeout.
+      //
+      // DEMO_NO_TOOLBAR makes astro.config.mjs turn Astro's dev toolbar off.
+      // It runs in the page under test and logs console errors of its own
+      // when a test reloads or closes the page under it (DS4 failed on one, 1
+      // run in 30 in WebKit and far more on a busy machine), and every test
+      // fails on a console error. Off, the helper's check needs no exception
+      // for it, so nothing the page itself logs is hidden. DS7 pins it.
       command: `pnpm --filter web exec astro dev --port ${DEMO_PORT} --ignore-lock`,
-      env: { ASTRO_DEV_BACKGROUND: '0', DEMO_STRICT_PORT: '1' },
+      env: { ASTRO_DEV_BACKGROUND: '0', DEMO_STRICT_PORT: '1', DEMO_NO_TOOLBAR: '1' },
       url: `http://localhost:${DEMO_PORT}`,
       reuseExistingServer: !CI,
       stdout: 'ignore',

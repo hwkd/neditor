@@ -173,4 +173,18 @@ test.describe('27 · demo site smoke', () => {
       }
     });
   }
+
+  test("DS7 the page under test does not load Astro's dev toolbar", async ({ page }) => {
+    // The toolbar's audit fetches the seed's image, and a reload under that
+    // fetch put its error in this page's console: DS4 failed on it 1 run in
+    // 30 in WebKit, and 37 in 100 on a busy machine. playwright.config.ts
+    // starts the demo without it (DEMO_NO_TOOLBAR). Asked of the script tag
+    // the server writes into the page, since the toolbar's own element is
+    // only added once that script has run. A demo of your own behind DEMO_URL
+    // has to be started the same way.
+    await page.goto(DEMO_URL);
+    await page.locator('#editor.neditor').waitFor();
+    await expect(page.locator('script[src*="dev-toolbar"]')).toHaveCount(0);
+    await expect(page.locator('astro-dev-toolbar')).toHaveCount(0);
+  });
 });

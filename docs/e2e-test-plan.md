@@ -501,6 +501,7 @@ Files from `packages/neditor/dist` served through `page.route`, so headers are c
 
 - DS1 `apps/web` index loads with no console errors; every seed block type renders; `/sample.png` loads.
 - DS2 Undo/Redo buttons enable/disable and work without stealing the caret; the Markdown/JSON inspector tabs switch and update on typing.
+- DS7 The demo is served without Astro's dev toolbar (`DEMO_NO_TOOLBAR`), whose own console errors would otherwise fail a test that reloads the page.
 
 ### 28 · Robustness & performance — `perf.spec.ts` (P2, `@slow`, Chromium only)
 
