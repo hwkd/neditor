@@ -183,7 +183,7 @@ Use a full path to `dist/index.mjs`, pinned to an exact version:
 
 ```html
 <script type="module">
-  import { createEditor } from 'https://cdn.jsdelivr.net/npm/@neditor/core@0.3.0/dist/index.mjs';
+  import { createEditor } from 'https://cdn.jsdelivr.net/npm/@neditor/core@0.3.1/dist/index.mjs';
   createEditor({ element: '#editor' });
 </script>
 ```
@@ -195,7 +195,7 @@ Keep the path ending in `/dist/index.mjs`. The ESM build is code split:
 `index.mjs` imports sibling chunks such as `./editor-*.mjs`. jsDelivr serves a
 bare package URL with a 200 rather than a redirect, so the relative specifier
 resolves against `/npm/@neditor/` and the chunk 404s. unpkg's
-`https://unpkg.com/@neditor/core@0.3.0/dist/index.mjs` works the same way.
+`https://unpkg.com/@neditor/core@0.3.1/dist/index.mjs` works the same way.
 jsDelivr's `/+esm` is a bundle jsDelivr builds itself, not the published
 files.
 
