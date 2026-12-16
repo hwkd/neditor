@@ -16,8 +16,11 @@ import { tableSize } from '../model/table.ts';
 import type { RichText } from '../model/rich-text.ts';
 import { richToPlainText } from '../model/rich-text.ts';
 import type { RenderOptions } from './rich-dom.ts';
-import { renderRichText } from './rich-dom.ts';
+import { IMAGE_WIDTH_ATTR, renderRichText } from './rich-dom.ts';
 import { readSelection } from './selection.ts';
+import type { CodeLanguageOption } from '../ui/code-languages.ts';
+import type { CodeHighlighter } from './code-highlight.ts';
+import { CodePainter } from './code-highlight.ts';
 import type { MathRenderer } from './math.ts';
 import { MATH_ATTR, drawMath } from './math.ts';
 
@@ -158,6 +161,10 @@ export interface RendererHooks {
   onPickIcon(id: string, anchor: HTMLElement): void;
   /** Fired when an image (or its empty placeholder) is clicked. */
   onEditImage(id: string, anchor: HTMLElement): void;
+  /** Fired when a code block's language is picked; '' is none. */
+  onPickLanguage(id: string, language: string): void;
+  /** Fired when the host's `highlightCode` throws. */
+  onHighlightError(error: unknown): void;
 }
 
 /**
@@ -221,6 +228,15 @@ export class Renderer {
   /** The TeX each display equation's preview was last drawn from. */
   #previews = new WeakMap<HTMLElement, string>();
 
+  /** Colours code blocks by what the host's `highlightCode` finds in them. */
+  readonly #painter: CodePainter;
+  #highlightCode: CodeHighlighter | undefined;
+  /** The text and language each code host was last coloured by. */
+  #coloured = new WeakMap<HTMLElement, string>();
+
+  /** What a code block's language picker offers; empty draws no picker. */
+  readonly #languages: readonly CodeLanguageOption[];
+
   /** Distinguishes this editor's DOM ids from every other editor's on the page. */
   readonly #instance: number;
 
@@ -236,13 +252,20 @@ export class Renderer {
     root: HTMLElement,
     hooks: RendererHooks,
     labels: NEditorLabels,
-    options: { readonly renderMath?: MathRenderer } = {},
+    options: {
+      readonly renderMath?: MathRenderer;
+      readonly highlightCode?: CodeHighlighter;
+      readonly codeLanguages?: readonly CodeLanguageOption[];
+    } = {},
   ) {
     this.#root = root;
     this.#hooks = hooks;
     this.#labels = labels;
     this.#renderMath = options.renderMath;
     this.#richOptions = { editing: true, renderMath: options.renderMath };
+    this.#painter = new CodePainter(root.ownerDocument.defaultView);
+    this.#highlightCode = options.highlightCode;
+    this.#languages = options.codeLanguages ?? [];
     this.#instance = nextId('renderer');
   }
 
@@ -272,6 +295,59 @@ export class Renderer {
       if (view) {
         this.#updateMathPreview(view, block.content);
       }
+    }
+  }
+
+  /** Colours every code block on screen again with `highlighter`, or none. */
+  setHighlightCode(highlighter: CodeHighlighter | undefined, blocks: readonly Block[]): void {
+    this.#highlightCode = highlighter;
+    this.#coloured = new WeakMap();
+
+    for (const block of blocks) {
+      const view = block.type === 'code' ? this.#views.get(block.id) : undefined;
+
+      if (view) {
+        this.#colourCode(view, block.content, block.language);
+      }
+    }
+  }
+
+  /**
+   * Colours a code block by its text and language, when either has changed.
+   *
+   * Ranges over the host's own text nodes, so the caret and a composition in
+   * it are not disturbed (`CodePainter`). The host's highlighter sees text
+   * from the document and can throw on any of it: the block is then left in
+   * one colour, and the error is the host's to hear.
+   */
+  #colourCode(view: BlockView, content: RichText, language: string | undefined): void {
+    const host = view.content;
+
+    if (!host || !this.#painter.supported) {
+      return;
+    }
+
+    const code = richToPlainText(content);
+    const key = `${language ?? ''}\n${code}`;
+
+    if (this.#coloured.get(host) === key) {
+      return;
+    }
+
+    this.#coloured.set(host, key);
+
+    if (!this.#highlightCode || code === '') {
+      this.#painter.clear(host);
+      return;
+    }
+
+    try {
+      const tokens = this.#highlightCode(code, { language: language ?? null });
+
+      this.#painter.paint(host, Array.isArray(tokens) ? tokens : []);
+    } catch (error) {
+      this.#painter.clear(host);
+      this.#hooks.onHighlightError(error);
     }
   }
 
@@ -343,6 +419,10 @@ export class Renderer {
 
     if (type === 'image') {
       this.#applyImagePlaceholder(view);
+    }
+
+    if (type === 'code') {
+      this.#applyLanguagePicker(view);
     }
 
     // The checkbox stays in the tree in a read-only view -- it is the to-do's
@@ -441,6 +521,15 @@ export class Renderer {
     }
   }
 
+  /** Lets go of what outlives a view's elements: its table's observer, its code's colour. */
+  #letGoOf(view: BlockView): void {
+    this.#unwatchTable(view);
+
+    if (view.content) {
+      this.#painter.clear(view.content);
+    }
+  }
+
   /** Lets go of a table view's elements, which the observer would otherwise keep. */
   #unwatchTable(view: BlockView): void {
     const wrapper = view.root.querySelector<HTMLElement>('.neditor-table');
@@ -500,6 +589,82 @@ export class Renderer {
       this.#hooks.onEditImage(id, placeholder);
     });
     figure.prepend(placeholder);
+  }
+
+  /**
+   * Draws a code block's language picker while the editor takes input, in
+   * place of the corner label, and takes it away while it does not.
+   *
+   * A native `<select>`: its list is the browser's own, so it is a keyboard
+   * control and a phone's picker wheel with nothing to portal, place or
+   * dismiss. Read-only, the label says the language and there is nothing to
+   * pick.
+   */
+  #applyLanguagePicker(view: BlockView): void {
+    const pre = view.root.querySelector<HTMLElement>('.neditor-block__pre');
+    const current = pre?.querySelector<HTMLSelectElement>('.neditor-block__language');
+
+    if (!pre) {
+      return;
+    }
+
+    if (!this.#editable || this.#languages.length === 0) {
+      current?.remove();
+      delete pre.dataset.neditorPicker;
+      return;
+    }
+
+    if (current) {
+      return;
+    }
+
+    const doc = pre.ownerDocument;
+    const id = view.root.dataset.blockId ?? '';
+    const picker = doc.createElement('select');
+    picker.className = 'neditor-block__language';
+    picker.setAttribute('aria-label', this.#labels.codeLanguage);
+
+    for (const { value, label } of [
+      { value: '', label: this.#labels.codeLanguageNone },
+      ...this.#languages,
+    ]) {
+      const option = doc.createElement('option');
+      option.value = value;
+      option.textContent = label;
+      picker.append(option);
+    }
+
+    picker.addEventListener('change', () => {
+      this.#hooks.onPickLanguage(id, picker.value);
+    });
+    pre.prepend(picker);
+    pre.dataset.neditorPicker = '';
+    this.#showLanguage(picker, view.root.dataset.codeLanguage ?? '');
+  }
+
+  /**
+   * Shows `language` as the picker's choice. One it does not offer -- from a
+   * pasted fence, or a document written elsewhere -- gets an entry of its own,
+   * under the name the block gives it, rather than reading as another.
+   */
+  #showLanguage(picker: HTMLSelectElement, language: string): void {
+    const own = picker.querySelector('option[data-own]');
+
+    if (own && own.getAttribute('value') !== language) {
+      own.remove();
+    }
+
+    if (![...picker.options].some((option) => option.value === language)) {
+      const option = picker.ownerDocument.createElement('option');
+      option.value = language;
+      option.textContent = language;
+      option.dataset.own = '';
+      picker.append(option);
+    }
+
+    if (picker.value !== language) {
+      picker.value = language;
+    }
   }
 
   /** Every editable host a view owns: its content, or all of a table's cells. */
@@ -592,7 +757,7 @@ export class Renderer {
     for (const [id, view] of this.#views) {
       if (!live.has(id)) {
         view.root.remove();
-        this.#unwatchTable(view);
+        this.#letGoOf(view);
         this.#views.delete(id);
       }
     }
@@ -613,7 +778,7 @@ export class Renderer {
       if (!view || view.key !== viewKey(block)) {
         if (view) {
           view.root.remove();
-          this.#unwatchTable(view);
+          this.#letGoOf(view);
         }
 
         view = this.#createView(block);
@@ -735,6 +900,7 @@ export class Renderer {
 
     this.#tableObserver?.disconnect();
     this.#tableObserver = null;
+    this.#painter.destroy();
 
     this.#views.clear();
   }
@@ -1190,6 +1356,12 @@ export class Renderer {
       } else if (root.dataset.codeLanguage !== block.language) {
         root.dataset.codeLanguage = block.language;
       }
+
+      const picker = root.querySelector<HTMLSelectElement>('.neditor-block__language');
+
+      if (picker) {
+        this.#showLanguage(picker, block.language ?? '');
+      }
     }
 
     const marker = root.querySelector<HTMLElement>('.neditor-block__marker');
@@ -1226,6 +1398,20 @@ export class Renderer {
       if (image && image.alt !== (block.alt ?? '')) {
         image.alt = block.alt ?? '';
       }
+
+      // The style draws it; the mark is for the clipboard reader, which takes
+      // a width from no other percentage.
+      const width = block.width === undefined ? '' : `${block.width}%`;
+
+      if (image && image.style.width !== width) {
+        image.style.width = width;
+
+        if (block.width === undefined) {
+          image.removeAttribute(IMAGE_WIDTH_ATTR);
+        } else {
+          image.setAttribute(IMAGE_WIDTH_ATTR, String(block.width));
+        }
+      }
     }
 
     if (block.type === 'table' && view.cells && view.cellKeys) {
@@ -1241,7 +1427,13 @@ export class Renderer {
       if (view.contentKey !== key) {
         this.#drawRuns(content, block.content);
         view.contentKey = key;
+        // The ranges that coloured it went with the nodes they were over.
+        this.#coloured.delete(content);
       }
+    }
+
+    if (block.type === 'code') {
+      this.#colourCode(view, block.content, block.language);
     }
 
     if (block.type === 'math') {
@@ -1381,6 +1573,12 @@ export class Renderer {
       // preview follows the TeX as it is typed.
       if (view.type === 'math') {
         this.#updateMathPreview(view, content);
+      }
+
+      // And its colour: the ranges moved with the text the browser edited,
+      // and the new text has to be read for what it is.
+      if (view.type === 'code') {
+        this.#colourCode(view, content, view.root.dataset.codeLanguage);
       }
     }
   }

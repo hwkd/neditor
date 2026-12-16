@@ -78,7 +78,7 @@ export interface Block {
    * as a Markdown fence's info string names it (`ts`, `c++`, `objective-c`).
    * Letters, digits and `_ + # . -`, at most {@link MAX_CODE_LANGUAGE_LENGTH}
    * characters ({@link isCodeLanguage}). Absent means none is named. The
-   * editor draws it and carries it; it highlights nothing.
+   * editor draws it, carries it and hands it to the host's `highlightCode`.
    */
   language?: string;
   /** Only meaningful for `callout` blocks. One character as a reader sees it, usually an emoji. */
@@ -89,6 +89,13 @@ export interface Block {
   src?: string;
   /** Only meaningful for `image` blocks. */
   alt?: string;
+  /**
+   * Only meaningful for `image` blocks with a picture: how wide it is drawn,
+   * as a whole percentage of the column, from 1 to 100 ({@link
+   * isImageWidth}). Absent means its own size, or the column's where it is
+   * wider than that.
+   */
+  width?: number;
   /**
    * Only meaningful for `table` blocks. Row-major, always rectangular.
    * Row 0 is the header.
@@ -176,6 +183,11 @@ export function isCodeLanguage(value: unknown): value is string {
     value.length <= MAX_CODE_LANGUAGE_LENGTH &&
     CODE_LANGUAGE.test(value)
   );
+}
+
+/** Whether `value` is a width an image can have: a whole percentage from 1 to 100. */
+export function isImageWidth(value: unknown): value is number {
+  return Number.isInteger(value) && (value as number) >= 1 && (value as number) <= 100;
 }
 
 /** Every type the editor can render. Anything else is coerced to a paragraph. */
@@ -817,6 +829,12 @@ export function normalizeDocument(doc: Partial<NEditorDocument> | undefined): NE
         normalized.src =
           typeof block.src === 'string' ? (sanitizeReadImageUrl(block.src) ?? '') : '';
         normalized.alt = typeof block.alt === 'string' ? plainCharacters(block.alt) : '';
+
+        // With no picture there is nothing to size, and neither serializer
+        // writes a width for one: kept, it was in the model and nowhere else.
+        if (normalized.src !== '' && isImageWidth(block.width)) {
+          normalized.width = block.width;
+        }
       }
 
       if (normalized.type === 'table') {
@@ -917,6 +935,33 @@ export function setCodeLanguage(
     const { language: _old, ...rest } = block;
 
     return language === null ? rest : { ...rest, language };
+  });
+}
+
+/**
+ * Gives the image block `id` its source, alt text and width, each as handed
+ * in; `null` is a picture's own width. A picture taken away takes its width
+ * with it. Any other block is left as it is, and so is an image already so.
+ * The caller checks `src` and `width`.
+ */
+export function setImage(
+  blocks: readonly Block[],
+  id: string,
+  image: { readonly src: string; readonly alt: string; readonly width: number | null },
+): Block[] {
+  return blocks.map((block) => {
+    if (block.id !== id || block.type !== 'image') {
+      return block;
+    }
+
+    const { width: _old, ...rest } = block;
+    const next: Block = { ...rest, src: image.src, alt: image.alt };
+
+    if (image.width !== null && image.src !== '') {
+      next.width = image.width;
+    }
+
+    return sameFields(block, next) ? block : next;
   });
 }
 
@@ -1036,6 +1081,7 @@ function retyped(blocks: readonly Block[], id: string, type: BlockType): Block[]
     } else {
       delete next.src;
       delete next.alt;
+      delete next.width;
     }
 
     if (type === 'table') {
@@ -2048,6 +2094,21 @@ function escapeMarkdownLabel(text: string): string {
   return oneLine(text).replace(LABEL_ESCAPE, (char) => `\\${char}`);
 }
 
+/**
+ * Text as a double-quoted HTML attribute's value, on one line. A tag's
+ * attributes are no Markdown, so nothing else in them is escaped; a blank line
+ * would end the HTML, and base64 wrapped over lines holds none that matter.
+ */
+function attributeToMarkdown(text: string): string {
+  const value = /^data:/i.test(text) ? text.replace(/\s+/g, '') : oneLine(text);
+
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('"', '&quot;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+}
+
 /** Characters a destination cannot hold bare: the first `)` would close it. */
 const DESTINATION_UNSAFE = /[()<>\s]/;
 
@@ -2972,9 +3033,15 @@ export function toMarkdown(doc: NEditorDocument): string {
         // Its source checked again on the way out, as a link's is: an unsafe
         // one is written as none, which is what normalizing would leave.
         const src = sanitizeReadImageUrl(block.src ?? '') === null ? '' : (block.src ?? '');
-        const image = `${indent}![${escapeMarkdownLabel(block.alt ?? '')}](${destinationToMarkdown(
-          src,
-        )})`;
+        // Markdown's own image has no width, so one that is set is written as
+        // the tag, which GitHub and the static site generators draw at it.
+        // Closed with `/>`: MDX refuses a tag left open.
+        const image =
+          src !== '' && isImageWidth(block.width)
+            ? `${indent}<img src="${attributeToMarkdown(src)}" alt="${attributeToMarkdown(
+                block.alt ?? '',
+              )}" width="${block.width}%" />`
+            : `${indent}![${escapeMarkdownLabel(block.alt ?? '')}](${destinationToMarkdown(src)})`;
 
         // The caption's first line follows a break too, so its marker is
         // escaped -- and a `=` or a `:-`, as on any continuation line: `===`

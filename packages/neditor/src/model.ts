@@ -43,6 +43,7 @@ export {
   hiddenBlockIds,
   indentBlocks,
   isCodeLanguage,
+  isImageWidth,
   isLiteralType,
   isTableType,
   moveBlocks,
@@ -57,6 +58,9 @@ export {
   visibleBlocks,
   withHiddenDescendants,
 } from './model/document.ts';
+
+export type { OutlineEntry } from './model/outline.ts';
+export { headingOutline } from './model/outline.ts';
 
 export type { DocumentError, DocumentErrorCode, DocumentValidation } from './model/validate.ts';
 export { validateDocument } from './model/validate.ts';

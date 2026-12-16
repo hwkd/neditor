@@ -69,6 +69,17 @@ import Layout from '../layouts/Layout.astro';
           >
             JSON
           </button>
+          <button
+            type="button"
+            role="tab"
+            id="tab-contents"
+            data-panel="contents"
+            aria-selected="false"
+            aria-controls="panel-contents"
+            tabindex="-1"
+          >
+            Contents
+          </button>
         </div>
         <pre
           class="inspector__output"
@@ -85,15 +96,36 @@ import Layout from '../layouts/Layout.astro';
           tabindex="0"
           data-output="json"
           hidden></pre>
+        <div
+          class="inspector__output"
+          id="panel-contents"
+          role="tabpanel"
+          aria-labelledby="tab-contents"
+          data-output="contents"
+          hidden
+        >
+          <ol class="contents" data-contents></ol>
+        </div>
       </aside>
     </div>
   </main>
 </Layout>
 
 <script>
-  import { createEditor, type NEditorDocument } from '@neditor/core';
+  import {
+    createEditor,
+    headingOutline,
+    type Block,
+    type CodeToken,
+    type NEditorDocument,
+  } from '@neditor/core';
   import katex from 'katex';
   import 'katex/dist/katex.min.css';
+  import Prism from 'prismjs';
+  import 'prismjs/components/prism-typescript';
+  import 'prismjs/components/prism-bash';
+  import 'prismjs/components/prism-json';
+  import 'prismjs/components/prism-python';
 
   // The editor uses Ctrl off Apple platforms; the copy says so too.
   const mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
@@ -260,8 +292,9 @@ import Layout from '../layouts/Layout.astro';
       {
         id: 'seed-18',
         type: 'image',
-        content: [{ text: 'Captions are editable rich text — click the image to change its URL.' }],
+        content: [{ text: 'Captions are editable rich text — click the image to replace it or set its width.' }],
         depth: 0,
+        width: 50,
         src: `${import.meta.env.BASE_URL.replace(/\/?$/, '/')}sample.png`,
         alt: 'A blue gradient',
       },
@@ -301,6 +334,79 @@ import Layout from '../layouts/Layout.astro';
     const markdownOut = document.querySelector<HTMLElement>('[data-output="markdown"]');
     const jsonOut = document.querySelector<HTMLElement>('[data-output="json"]');
 
+    // What Prism calls each kind of token, as the names the editor colours.
+    const TOKEN_TYPES: Record<string, string> = {
+      'attr-name': 'type',
+      'attr-value': 'string',
+      boolean: 'number',
+      builtin: 'type',
+      char: 'string',
+      'class-name': 'type',
+      comment: 'comment',
+      function: 'function',
+      keyword: 'keyword',
+      number: 'number',
+      property: 'function',
+      regex: 'string',
+      selector: 'type',
+      string: 'string',
+      tag: 'keyword',
+      'template-string': 'string',
+    };
+
+    // Prism answers a tree of text and tokens; the editor wants where each
+    // one starts and ends.
+    const highlightCode = (code: string, { language }: { language: string | null }) => {
+      const grammar = language === null ? undefined : Prism.languages[language];
+      const tokens: CodeToken[] = [];
+
+      const visit = (stream: Prism.TokenStream, start: number): number => {
+        if (typeof stream === 'string') {
+          return start + stream.length;
+        }
+
+        if (Array.isArray(stream)) {
+          return stream.reduce<number>((at, part) => visit(part, at), start);
+        }
+
+        const end = visit(stream.content, start);
+        const type = TOKEN_TYPES[stream.type];
+
+        if (type) {
+          tokens.push({ start, end, type });
+        }
+
+        return end;
+      };
+
+      if (grammar) {
+        visit(Prism.tokenize(code, grammar), 0);
+      }
+
+      return tokens;
+    };
+
+    const contents = document.querySelector<HTMLElement>('[data-contents]');
+
+    // A table of contents, from the same outline a server would build.
+    const listContents = (blocks: readonly Block[]): void => {
+      contents?.replaceChildren(
+        ...headingOutline(blocks).map(({ id, level, text }) => {
+          const item = document.createElement('li');
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.textContent = text || 'Untitled';
+          button.style.paddingInlineStart = `${(level - 1) * 0.75}rem`;
+          button.addEventListener('click', () => {
+            editor.focus(id, 0);
+          });
+          item.append(button);
+
+          return item;
+        }),
+      );
+    };
+
     const editor = createEditor({
       element: mount,
       doc: seed,
@@ -311,7 +417,23 @@ import Layout from '../layouts/Layout.astro';
       // is how the editor learns the TeX is invalid, and says so in words.
       renderMath: (tex, { displayMode }) =>
         katex.renderToString(tex, { displayMode, throwOnError: true }),
+      highlightCode,
+      // No server here, so the picture becomes part of the document. A real
+      // page stores the file and answers its address.
+      uploadImage: (file) =>
+        new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.addEventListener('load', () => {
+            resolve({ src: String(reader.result), alt: '' });
+          });
+          reader.addEventListener('error', () => {
+            reject(reader.error ?? new Error('The file could not be read.'));
+          });
+          reader.readAsDataURL(file);
+        }),
       onChange: (doc) => {
+        listContents(doc.blocks);
+
         if (markdownOut) {
           markdownOut.textContent = editor.getMarkdown();
         }
@@ -321,6 +443,8 @@ import Layout from '../layouts/Layout.astro';
         }
       },
     });
+
+    listContents(editor.getDocument().blocks);
 
     // Paint the inspector with the seed content.
     if (markdownOut) {
@@ -582,5 +706,27 @@ import Layout from '../layouts/Layout.astro';
     color: var(--page-muted);
     white-space: pre-wrap;
     word-break: break-word;
+  }
+
+  .contents {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  /* Built by the script, so outside the scope Astro gives this sheet. */
+  .contents :global(button) {
+    width: 100%;
+    padding: 0.2rem 0;
+    border: 0;
+    background: transparent;
+    color: var(--page-fg);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+  }
+
+  .contents :global(button:hover) {
+    text-decoration: underline;
   }
 </style>

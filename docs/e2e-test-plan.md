@@ -97,7 +97,7 @@ so every spec can mount exactly what it needs:
 | `theme`                                                               | `light` / `dark` / `auto`                                                                                                                                                                                                                                                                                                             |
 | `mount`                                                               | `plain` (default) / `shadow` / `closed` / `nested` (an open root in a closed one) / `iframe` / `dialog` / `two` (two editors; the second gets the `empty` seed)                                                                                                                                                                       |
 | `dir`                                                                 | `rtl` on the editor, or `page-rtl` on `<html>` only                                                                                                                                                                                                                                                                                   |
-| `toolbar`, `dragHandles`, `historyLimit`, `injectStyles`, `autofocus` | option passthrough; also `portal=body` and `math=katex`                                                                                                                                                                                                                                                                               |
+| `toolbar`, `dragHandles`, `historyLimit`, `injectStyles`, `autofocus` | option passthrough; also `portal=body`, `math=katex`, `highlight=1` (a small `highlightCode`) and `upload=1` (an `uploadImage` the spec ends itself, through `window.__upload`)                                                                                                                                                       |
 | `labels`                                                              | `fr` (a partial override set of 12 keys, to test localisation)                                                                                                                                                                                                                                                                        |
 | `scroll`                                                              | `1` pads the page above/below the editor so it scrolls                                                                                                                                                                                                                                                                                |
 
@@ -204,8 +204,9 @@ after the plan and have no section: `math.spec.ts` (formulas typed, clicked,
 stepped over and deleted, with and without a typesetter, `math=katex`; its
 IDs M1-M6, K1-K4 and V1-V5 collide with sections 01, 14 and 20 and should be
 renamed) and `pointer-select-trailing-space.spec.ts` (Firefox only, its own
-browser with a word-selection pref). Sections 29 to 31 describe three more,
-added with the `onFiles`, `onKeyDown` and `setRenderMath` options.
+browser with a word-selection pref). Sections 29 to 32 describe four more,
+added with the `onFiles`, `onKeyDown`, `setRenderMath` and `highlightCode`
+options.
 
 ### 01 · Mount & lifecycle — `mount.spec.ts` (P0)
 
@@ -280,6 +281,7 @@ added with the `onFiles`, `onKeyDown` and `setRenderMath` options.
 - L5 Plain click on a link (editable) selects it and opens the editor; Mod+click opens a **new page** with `window.opener === null`; the current page never navigates.
 - L6 A document loaded with `javascript:` hrefs renders no unsafe `href` anywhere in the DOM.
 - L7 Pointerdown outside the dialog closes it **without** pulling focus back (focus lands where clicked).
+- LH1 A link to `#the-end`, a heading's slug, focuses that heading in the editor and opens no page; `⌘`/`Ctrl`-click while editing, a plain click read-only.
 
 ### 08 · Block selection (keyboard) — `block-selection.spec.ts` (P0)
 
@@ -408,6 +410,9 @@ set in the source's `dragstart`.
 - I4 Remove / empty URL turns the block into a paragraph.
 - I5 Caption is rich text (marks, links); Backspace at caption start selects the image.
 - I6 Read-only: the image trigger is `disabled`, and an empty image draws no "Add an image" button at all.
+- IU1 The popover's upload button opens the file chooser; alt text typed during the upload is kept, and the picture lands in its block with the caret in the caption.
+- IU2 A failed upload shows its error, goes to `onError`, and leaves the popover open.
+- IU3 A width of 50% chosen in the popover draws the picture at half its column.
 
 ### 16 · Tables — `tables.spec.ts` (P0 for navigation, P1 for the rest)
 
@@ -538,7 +543,15 @@ Files from `packages/neditor/dist` served through `page.route`, so headers are c
 
 - RM1 With the `math` fixture and no renderer, formulas show TeX source. `setRenderMath(renderKatex)` with the caret at offset 9 of the first paragraph draws both inline formulas and the display equation, marks a bad equation `data-rendered="false"` with its error visible, records no undo step and leaves the caret at 9, so the next letter typed lands there.
 
-**Size:** planned as ~28 spec files and ~230 cases; the suite is 33 spec files and about 620 `test(` call sites.
+### 32 · Code blocks — `code.spec.ts` (P1)
+
+- CB1 A highlighter's tokens are painted in the theme's colours, counted in a screenshot's pixels, in a page, a shadow root and an iframe, light and dark; the code stays one text node.
+- CB2 Typing `// why ` in front of a line keeps the caret and turns the line to a comment; undo brings its colours back.
+- CB3 The picker names the language, and `⌘/Ctrl+Z` with focus on it takes it back.
+- CB4 A click on the picker leaves no press behind: one Escape in a paragraph then selects it.
+- CB5 Read-only, the language is a label and there is no picker.
+
+**Size:** planned as ~28 spec files and ~230 cases; the suite is 34 spec files and about 630 `test(` call sites.
 
 ## 5. CI
 

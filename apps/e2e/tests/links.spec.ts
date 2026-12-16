@@ -216,4 +216,39 @@ test.describe('07 · links', () => {
     expect((await editor.blockData('p3'))?.content).toEqual([{ text: 'Charlie three' }]);
     expect(await editor.focusedBlock()).toBe('p3');
   });
+
+  for (const editable of [true, false]) {
+    test(`LH1 a link to a heading goes there in the editor (editable: ${editable})`, async ({
+      editor,
+      page,
+      context,
+    }) => {
+      await editor.load({ doc: 'paragraphs', editable });
+      await editor.setDocument({
+        blocks: [
+          {
+            id: 'go',
+            type: 'paragraph',
+            depth: 0,
+            content: [{ text: 'to the end', link: '#the-end' }],
+          },
+          ...Array.from({ length: 60 }, (_, at) => ({
+            id: `p${at}`,
+            type: 'paragraph' as const,
+            depth: 0,
+            content: [{ text: `Line ${at}` }],
+          })),
+          { id: 'end', type: 'heading2', depth: 0, content: [{ text: 'The end' }] },
+        ],
+      });
+      await editor
+        .content('go')
+        .locator('a')
+        .click(editable ? { modifiers: [MOD] } : {});
+      await expect(editor.content('end')).toBeInViewport();
+      await expect(editor.content('end')).toBeFocused();
+      expect(context.pages()).toHaveLength(1);
+      expect(new URL(page.url()).hash).toBe('');
+    });
+  }
 });

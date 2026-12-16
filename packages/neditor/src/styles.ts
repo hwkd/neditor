@@ -46,6 +46,14 @@ export const NEDITOR_STYLES: string = `
      on a popover, and an equation's error on the code tint: rgb(212 76 71)
      was 4.26:1 on white and 3.6:1 there -- small text, below 4.5. */
   --neditor-code-text: rgb(174 44 39);
+  /* What a highlighter's tokens are drawn in, on the code tint. Each holds
+     4.5:1 there and in a selected block, where the selection tint is under it. */
+  --neditor-code-comment: rgb(92 90 84);
+  --neditor-code-keyword: rgb(142 36 160);
+  --neditor-code-string: rgb(22 100 50);
+  --neditor-code-number: rgb(152 66 0);
+  --neditor-code-function: rgb(12 82 170);
+  --neditor-code-type: rgb(0 96 104);
   /* The error text again, in a selected equation, where the selection tint
      lies under the code tint: rgb(185 50 45) held 4.22:1 there. This is
      4.70:1 there, 5.59:1 on the tint and 6.59:1 on white. */
@@ -109,6 +117,12 @@ export const NEDITOR_STYLES: string = `
        block's placeholder was 3.94:1 and inline code in a selected callout
        3.95:1. */
     --neditor-code-text: rgb(255 185 181);
+    --neditor-code-comment: rgb(192 192 188);
+    --neditor-code-keyword: rgb(222 178 250);
+    --neditor-code-string: rgb(152 220 160);
+    --neditor-code-number: rgb(250 190 130);
+    --neditor-code-function: rgb(150 200 255);
+    --neditor-code-type: rgb(128 220 226);
     /* Re-tuned as a pair, because the accent is a *foreground* here — the
        active toolbar glyph — as well as the primary button's background. The
        light-mode blue reads 2.9:1 on the raised dark surface, so it is
@@ -141,6 +155,12 @@ export const NEDITOR_STYLES: string = `
   --neditor-hover: rgb(255 255 255 / 0.06);
   --neditor-code-bg: rgb(255 255 255 / 0.1);
   --neditor-code-text: rgb(255 185 181);
+  --neditor-code-comment: rgb(192 192 188);
+  --neditor-code-keyword: rgb(222 178 250);
+  --neditor-code-string: rgb(152 220 160);
+  --neditor-code-number: rgb(250 190 130);
+  --neditor-code-function: rgb(150 200 255);
+  --neditor-code-type: rgb(128 220 226);
   /* Kept in step with the prefers-color-scheme block above. */
   --neditor-accent: rgb(110 170 250);
   --neditor-on-accent: rgb(23 23 23);
@@ -396,6 +416,82 @@ export const NEDITOR_STYLES: string = `
   font-size: 0.85em;
   line-height: 1.5;
   tab-size: 2;
+}
+
+/* The tokens a host's highlightCode finds, painted over the text by the CSS
+   Custom Highlight API. One rule to a name: a browser without the API drops
+   each, and would drop the rest of a list with it. Not in forced colours,
+   where a selected block opts out of the palette and these would be painted
+   onto the system Highlight. */
+@media (forced-colors: none) {
+  .neditor .neditor-block__content::highlight(neditor-code-comment) {
+    color: var(--neditor-code-comment);
+  }
+
+  .neditor .neditor-block__content::highlight(neditor-code-keyword) {
+    color: var(--neditor-code-keyword);
+  }
+
+  .neditor .neditor-block__content::highlight(neditor-code-string) {
+    color: var(--neditor-code-string);
+  }
+
+  .neditor .neditor-block__content::highlight(neditor-code-number) {
+    color: var(--neditor-code-number);
+  }
+
+  .neditor .neditor-block__content::highlight(neditor-code-function) {
+    color: var(--neditor-code-function);
+  }
+
+  .neditor .neditor-block__content::highlight(neditor-code-type) {
+    color: var(--neditor-code-type);
+  }
+}
+
+/* The language picker stands where the label does, and says the same. */
+.neditor-block__pre[data-neditor-picker]::before {
+  content: none;
+}
+
+.neditor-block__language {
+  position: absolute;
+  top: 0.25rem;
+  /* Its text in line with the code below: the edge hangs out. */
+  inset-inline-start: calc(0.75rem - 1px);
+  max-width: calc(100% - 1.5rem);
+  height: 1.5rem;
+  /* Every engine's own list button pads its text by the 4px the edge hangs out. */
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--neditor-text-muted);
+  font-family: var(--neditor-font);
+  font-size: 0.75em;
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.neditor-block__language:hover {
+  border-color: var(--neditor-text-muted);
+  color: var(--neditor-text);
+}
+
+/* iOS Safari zooms the page in on a focused field under 16px, a list too. */
+@media (pointer: coarse) {
+  .neditor-block__language {
+    font-size: 1em;
+  }
+}
+
+/* Chromium draws the open list in the control's own ink on its own ground,
+   which is transparent: white on white in the dark theme. */
+.neditor-block__language option,
+.neditor-image-editor__select option {
+  background: var(--neditor-surface-raised);
+  color: var(--neditor-text);
 }
 
 /* ----------------------------------------------------------------- math -- */
@@ -1272,6 +1368,41 @@ export const NEDITOR_STYLES: string = `
   gap: 0.375rem;
 }
 
+/* The width beside the alt text, not under it: each row makes the dialog less
+   likely to fit between its picture and the window's edge. It wraps only where
+   a translation leaves the alt text no room. */
+.neditor-image-editor__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem 0.5rem;
+}
+
+.neditor-image-editor__row > .neditor-image-editor__input {
+  flex: 1 1 7rem;
+  width: auto;
+  min-width: 0;
+}
+
+.neditor-image-editor__field {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.8125em;
+  color: var(--neditor-text);
+}
+
+.neditor-image-editor__select {
+  height: 1.875rem;
+  padding: 0 0.25rem;
+  border: 1px solid var(--neditor-text-muted);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--neditor-text);
+  font: inherit;
+  /* 16px on this label's 13, for the zoom the inputs above avoid. */
+  font-size: 1.230769em;
+}
+
 /* --------------------------------------------------------- link editor -- */
 
 .neditor-link-editor {
@@ -1352,6 +1483,19 @@ export const NEDITOR_STYLES: string = `
   color: var(--neditor-text);
 }
 
+/* Beside Apply, and not what the dialog is for: an edge rather than a fill. */
+.neditor-image-editor__upload {
+  margin-inline-start: auto;
+  border: 1px solid var(--neditor-text-muted);
+  background: transparent;
+  color: var(--neditor-text);
+}
+
+.neditor-link-editor__button[aria-disabled='true'] {
+  opacity: 0.7;
+  cursor: progress;
+}
+
 .neditor-link-editor__button[hidden] {
   display: none;
 }
@@ -1405,6 +1549,8 @@ export const NEDITOR_STYLES: string = `
 .neditor-image__trigger:focus-visible,
 .neditor-gutter__button:focus-visible,
 .neditor-table:focus-visible,
+.neditor-block__language:focus-visible,
+.neditor-portal select:focus-visible,
 .neditor-portal button:focus-visible {
   outline: 2px solid var(--neditor-accent);
   outline-offset: 2px;

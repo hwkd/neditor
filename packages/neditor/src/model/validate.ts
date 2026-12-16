@@ -6,6 +6,7 @@ import {
   MAX_LIST_START,
   isBlockType,
   isCodeLanguage,
+  isImageWidth,
   isListStart,
   normalizeDocument,
 } from './document.ts';
@@ -29,6 +30,7 @@ import { MAX_TABLE_COLUMNS, MAX_TABLE_ROWS, isTableAlign } from './table.ts';
  *   `MAX_CODE_LANGUAGE_LENGTH` letters, digits and `_ + # . -`.
  * - `align`: a table's `align` that is not a list of `'left'`, `'center'`,
  *   `'right'` and `null`.
+ * - `width`: an image's `width` that is not a whole percentage from 1 to 100.
  * - `url`: a link or image source the editor would drop as unsafe.
  * - `table_size`: more than `MAX_TABLE_ROWS` rows, or more than
  *   `MAX_TABLE_COLUMNS` cells in a row.
@@ -43,6 +45,7 @@ export type DocumentErrorCode =
   | 'start'
   | 'language'
   | 'align'
+  | 'width'
   | 'url'
   | 'table_size';
 
@@ -75,7 +78,7 @@ const TYPE_FIELDS: Partial<Record<BlockType, ReadonlySet<string>>> = {
   code: new Set(['language']),
   callout: new Set(['icon']),
   toggle: new Set(['collapsed']),
-  image: new Set(['src', 'alt']),
+  image: new Set(['src', 'alt', 'width']),
   table: new Set(['rows', 'align']),
 };
 
@@ -232,6 +235,10 @@ function block(raw: unknown, index: number, ids: Set<string>): void {
     )
   ) {
     fail('align', [...path, 'align'], 'A column is aligned "left", "center", "right" or null.');
+  }
+
+  if (value.width !== undefined && !isImageWidth(value.width)) {
+    fail('width', [...path, 'width'], 'An image’s width is a whole percentage from 1 to 100.');
   }
 
   for (const text of ['icon', 'alt', 'src'] as const) {

@@ -128,6 +128,11 @@ function blocksDefining(css: string, token: string): TokenBlock[] {
   return found;
 }
 
+/** What a highlighter's tokens are drawn in. */
+const CODE_TOKENS = ['comment', 'keyword', 'string', 'number', 'function', 'type'].map(
+  (type) => `--neditor-code-${type}`,
+);
+
 describe('theme tokens', () => {
   /**
    * `--neditor-accent` is a foreground twice over — the active toolbar glyph
@@ -228,6 +233,7 @@ describe('theme tokens', () => {
         ['placeholder in a popover field', read('--neditor-placeholder'), raised],
         ['inline code', read('--neditor-code-text'), codeBg],
         ['inline code in a callout', read('--neditor-code-text'), codeInCallout],
+        ...CODE_TOKENS.map((token) => [token, read(token), codeBg] as const),
       ] as const) {
         expect(contrast(over(ink, ground), ground), `${what} — ${selector}`).toBeGreaterThan(4.5);
       }
@@ -280,6 +286,7 @@ describe('theme tokens', () => {
         ['inline code in a callout', '--neditor-code-text', tint('--neditor-code-bg', callout)],
         ['inline code in a header cell', '--neditor-code-text', tint('--neditor-code-bg', header)],
         ['an equation the renderer refused', '--neditor-danger', code],
+        ...CODE_TOKENS.map((token) => [token, token, code] as const),
       ] as const) {
         expect(
           contrast(over(read(token), ground), ground),

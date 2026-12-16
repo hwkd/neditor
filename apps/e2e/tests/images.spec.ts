@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test';
 import { expect, MOD, test } from '../helpers/test.ts';
 
 // A 1×1 transparent PNG.
@@ -180,5 +181,70 @@ test.describe('15 · images', () => {
     const tree = await editor.block('img').ariaSnapshot();
     expect(tree).not.toContain('Add a caption');
     expect(tree).toContain('img "A blue gradient"');
+  });
+
+  const FILE = {
+    name: 'shot.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(PNG.slice(PNG.indexOf(',') + 1), 'base64'),
+  };
+  const finishUpload = (page: Page, src: string | null): Promise<void> =>
+    page.evaluate((src) => {
+      const { __upload } = window as unknown as {
+        __upload: { land(src: string): void; fail(): void };
+      };
+
+      if (src === null) {
+        __upload.fail();
+      } else {
+        __upload.land(src);
+      }
+    }, src);
+
+  test('IU1 a file chosen in the popover is uploaded into its block', async ({ editor, page }) => {
+    await editor.load({ doc: 'image-empty', upload: true });
+    await editor.clickControl(editor.block('img').locator('.neditor-image__placeholder'));
+    const dialog = editor.portal('image-editor');
+    const chooser = page.waitForEvent('filechooser');
+    await dialog.getByRole('button', { name: 'Upload a file' }).click();
+    await (await chooser).setFiles(FILE);
+    await expect(dialog.getByRole('button', { name: 'Uploading…' })).toBeVisible();
+    await dialog.getByRole('textbox', { name: 'Alt text' }).fill('A shot');
+    await finishUpload(page, '/sample.png');
+
+    await expect(dialog).toBeHidden();
+    expect(await editor.blockData('img')).toMatchObject({ src: '/sample.png', alt: 'A shot' });
+    await expect(editor.root.locator('figcaption.neditor-block__content')).toBeFocused();
+  });
+
+  test('IU2 a failed upload says so and leaves the popover open', async ({ editor, page }) => {
+    await editor.load({ doc: 'image-empty', upload: true });
+    await editor.clickControl(editor.block('img').locator('.neditor-image__placeholder'));
+    const dialog = editor.portal('image-editor');
+    await dialog.locator('input[type="file"]').setInputFiles(FILE);
+    await finishUpload(page, null);
+    await expect(dialog.locator('.neditor-image-editor__error')).toHaveText(
+      'The image could not be uploaded',
+    );
+    await expect(dialog.getByRole('button', { name: 'Upload a file' })).toBeVisible();
+    expect(await page.evaluate(() => window.__e2e.errors.splice(0).map(String))).toEqual([
+      'Error: offline',
+    ]);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+  });
+
+  test('IU3 the width chosen is how wide the picture is drawn', async ({ editor }) => {
+    await editor.load({ doc: 'image' });
+    const image = editor.block('img').locator('img');
+    const column = editor.block('img').locator('.neditor-image');
+    await editor.clickControl(editor.block('img').locator('.neditor-image__trigger'));
+    const dialog = editor.portal('image-editor');
+    await dialog.getByRole('combobox', { name: 'Width' }).selectOption('50');
+    await dialog.getByRole('button', { name: 'Apply' }).click();
+
+    const drawn = (await image.boundingBox())!.width / (await column.boundingBox())!.width;
+    expect(drawn).toBeCloseTo(0.5, 2);
+    expect(await editor.markdown()).toContain('width="50%"');
   });
 });

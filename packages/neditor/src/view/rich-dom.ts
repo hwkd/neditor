@@ -6,8 +6,10 @@ import {
   createBlock,
   isBlockType,
   isCodeLanguage,
+  isImageWidth,
   normalizeCalloutIcon,
 } from '../model/document.ts';
+import { fragmentOf, headingOutline } from '../model/outline.ts';
 import type { Mark, RichText, TextRun } from '../model/rich-text.ts';
 import {
   MATH_ATOM,
@@ -1991,6 +1993,28 @@ const LIST_ATTR = 'data-neditor-list';
 /** A to-do's state, recorded exactly so the textual box is never parsed back. */
 const TODO_ATTR = 'data-neditor-checked';
 
+/** An image's width, as the percentage its style draws. Also on the live view's `<img>`. */
+export const IMAGE_WIDTH_ATTR = 'data-neditor-width';
+
+/** What {@link blocksToHtml} adds for HTML that is published rather than copied. */
+export interface HtmlWriteOptions {
+  /**
+   * Gives each heading the `id` its {@link headingOutline} slug names, so that
+   * a link to `#install` and a table of contents have somewhere to go. Off by
+   * default: a copy pasted into another page would bring its ids with it.
+   */
+  readonly headingIds?: boolean;
+  /**
+   * Put in front of every heading's `id`, and of each `#fragment` link in the
+   * document that names one, so the two still meet.
+   *
+   * An `id` comes from what a heading says, and a page's scripts can read an
+   * element by its `id` as a global: for documents written by people you do
+   * not trust, set one (GitHub's is `user-content-`).
+   */
+  readonly headingIdPrefix?: string;
+}
+
 /** `<thead>` for the header row, `<tbody>` for the rest. */
 function tableSections(
   doc: Document,
@@ -2060,7 +2084,11 @@ function listWrapperFor(type: BlockType): string | null {
  * item opens a real nested list inside the previous `<li>` — a `margin-left`
  * would look right but would not survive being parsed back.
  */
-export function blocksToHtml(doc: Document, blocks: readonly Block[]): string {
+export function blocksToHtml(
+  doc: Document,
+  blocks: readonly Block[],
+  options: HtmlWriteOptions = {},
+): string {
   // Every node is built in a document with no browsing context, never in
   // the one handed in: for a copy that is the live page, and each `<img src>`
   // made there was fetched as it was written, a collapsed toggle's hidden
@@ -2087,6 +2115,11 @@ export function blocksToHtml(doc: Document, blocks: readonly Block[]): string {
   /** Open lists, innermost last. */
   let open: Array<{ list: HTMLElement; type: BlockType; depth: number }> = [];
 
+  const outline = options.headingIds ? headingOutline(blocks) : [];
+  const prefix = options.headingIdPrefix ?? '';
+  /** The next heading's entry: the outline lists the headings in this order. */
+  let heading = 0;
+
   for (const block of blocks) {
     const wrapper = listWrapperFor(block.type);
 
@@ -2107,6 +2140,14 @@ export function blocksToHtml(doc: Document, blocks: readonly Block[]): string {
         element.style.marginLeft = `${block.depth * 1.5}em`;
       }
 
+      if (options.headingIds && block.type.startsWith('heading')) {
+        const entry = outline[heading++];
+
+        if (entry) {
+          element.id = `${prefix}${entry.slug}`;
+        }
+      }
+
       if (block.type === 'image') {
         // Checked again on the way out, as a link's is (`renderRun`) and as
         // `toMarkdown` checks it: a source normalizing would refuse is written
@@ -2117,6 +2158,15 @@ export function blocksToHtml(doc: Document, blocks: readonly Block[]): string {
           const image = scratch.createElement('img');
           image.setAttribute('src', src);
           image.setAttribute('alt', block.alt ?? '');
+
+          // A style, which every application and every page draws, and the
+          // mark the reader takes it back from: a foreign percentage is of a
+          // column this document does not have.
+          if (isImageWidth(block.width)) {
+            image.setAttribute(IMAGE_WIDTH_ATTR, String(block.width));
+            image.style.width = `${block.width}%`;
+          }
+
           element.append(image);
         } else {
           // An image block with no picture yet. `<img src="">` is a broken
@@ -2270,6 +2320,18 @@ export function blocksToHtml(doc: Document, blocks: readonly Block[]): string {
       item.append(text);
     }
     current.list.append(item);
+  }
+
+  if (prefix !== '' && outline.length > 0) {
+    const slugs = new Set(outline.map((entry) => entry.slug));
+
+    for (const anchor of host.querySelectorAll('a[href^="#"]')) {
+      const fragment = fragmentOf(anchor.getAttribute('href') ?? '');
+
+      if (fragment !== null && slugs.has(fragment)) {
+        anchor.setAttribute('href', `#${prefix}${fragment}`);
+      }
+    }
   }
 
   return host.innerHTML;
@@ -6590,6 +6652,13 @@ function pushImage(out: Block[], element: Element, depth: number): boolean {
     depthOf(element, depth),
   );
   block.src = src ?? '';
+
+  const width = Number(image?.getAttribute(IMAGE_WIDTH_ATTR) ?? Number.NaN);
+
+  if (src && isImageWidth(width)) {
+    block.width = width;
+  }
+
   block.alt = normalizeControlCharacters(
     image?.getAttribute('alt') ?? element.getAttribute('data-neditor-alt') ?? '',
   );

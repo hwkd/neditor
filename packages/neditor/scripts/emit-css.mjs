@@ -25,15 +25,17 @@ if (NEDITOR_STYLES.includes('/*')) {
 // comments, 7,500 lines of them, are its record, not the product's. A build
 // that lost that step would ship them again, silently. A legal comment
 // (`/*!`, `@license`, `@preserve`) is the one kind kept; the minified code
-// has no other `/*`, and no line that opens with `//`.
+// has no other `/*` but the image picker's `accept`, and no line that opens
+// with `//`.
 const LEGAL = /^\/\*!|@license|@preserve/;
+const ACCEPT = /(["'`])image\/\*\1/g;
 
 for (const name of await readdir(fileURLToPath(dist))) {
   if (!/\.(m|c)js$/.test(name)) {
     continue;
   }
 
-  const code = await readFile(new URL(name, dist), 'utf8');
+  const code = (await readFile(new URL(name, dist), 'utf8')).replace(ACCEPT, '$1$1');
 
   if (!/^index\.(m|c)js$/.test(name) && code.includes('--neditor-font-mono:')) {
     throw new Error(`emit-css: ${name} carries the stylesheet string`);

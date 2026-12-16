@@ -25,6 +25,7 @@ import {
   isBlockType,
   isCodeLanguage,
   isContinuingType,
+  isImageWidth,
   isLiteralType,
   isRichEmpty,
   isTableType,
@@ -40,6 +41,7 @@ import {
   sliceDocument,
   setBlockType,
   setCodeLanguage,
+  setImage,
   setTableAlign,
   withTableAlign,
   toMarkdown,
@@ -49,6 +51,7 @@ import {
   withHiddenDescendants,
 } from './model/document.ts';
 import { createBlockId } from './model/ids.ts';
+import { fragmentOf, headingOutline } from './model/outline.ts';
 import type { HistoryEntry, HistoryState, SelectionSnapshot } from './model/history.ts';
 import type { TableAlign, TableAlignment, TableRows } from './model/table.ts';
 import {
@@ -93,6 +96,9 @@ import { formatLabel, pluralLabel, resolveLabels } from './labels.ts';
 import { FormatToolbar } from './ui/format-toolbar.ts';
 import { Gutter } from './ui/gutter.ts';
 import { IconPicker } from './ui/icon-picker.ts';
+import type { CodeLanguageOption } from './ui/code-languages.ts';
+import { resolveCodeLanguages } from './ui/code-languages.ts';
+import type { ImageEditorValue } from './ui/image-editor.ts';
 import { ImageEditor } from './ui/image-editor.ts';
 import { LinkEditor } from './ui/link-editor.ts';
 import { MathEditor } from './ui/math-editor.ts';
@@ -102,6 +108,7 @@ import type { SlashCommand } from './ui/slash-menu.ts';
 import { SlashMenu } from './ui/slash-menu.ts';
 import type { TableAlignCommand, TableCommand } from './ui/table-toolbar.ts';
 import { ALIGN_COMMANDS, TableToolbar, isAlignCommand } from './ui/table-toolbar.ts';
+import type { CodeHighlighter } from './view/code-highlight.ts';
 import type { MathRenderer } from './view/math.ts';
 import { Renderer, type BlockView } from './view/renderer.ts';
 import {
@@ -221,6 +228,38 @@ export interface NEditorOptions {
    */
   renderMath?: MathRenderer;
   /**
+   * Colours code blocks: handed a block's text and language, it answers the
+   * tokens in it ({@link CodeToken}).
+   *
+   * `@neditor/core` has no dependencies, so it ships no highlighter: pass one
+   * in, as the README shows for Prism. It answers ranges rather than HTML, so
+   * nothing it returns reaches the document or the page as markup, and the
+   * text under the reader's caret is never rewritten. It runs on every edit to
+   * a code block, so it should answer at once; one loaded later is handed over
+   * with {@link NEditor.setHighlightCode}. One that throws is reported to
+   * `onError` and leaves the block in one colour, as a browser without the CSS
+   * Custom Highlight API does.
+   */
+  highlightCode?: CodeHighlighter;
+  /**
+   * The languages a code block's picker offers, in order: identifiers, or
+   * `{ value, label }` pairs. Defaults to `DEFAULT_CODE_LANGUAGES`; `[]` draws
+   * no picker. A block in some other language keeps it, and lists it.
+   */
+  codeLanguages?: readonly (string | CodeLanguageOption)[];
+  /**
+   * Stores an image file and answers the URL it can be drawn from.
+   *
+   * With it, the image popover gains a button that uploads a file, and image
+   * files pasted or dropped into the editor are uploaded and added as images,
+   * below the block they were aimed at. A paste or drop that carries text or
+   * markup as well is read as that, unless the markup is nothing but pictures.
+   * `onFiles`, where there is one, is asked first. A rejection, or an answer
+   * that is no URL an image can have, is reported to `onError` and said to the
+   * reader.
+   */
+  uploadImage?: ImageUploader;
+  /**
    * Offered the files a paste or a drop carries, before the editor reads it.
    *
    * Return `true` to take them: the editor then inserts nothing of that paste
@@ -272,6 +311,26 @@ export interface KeyContext {
   readonly blockType: BlockType | null;
   /** In a table, the cell the caret is in. */
   readonly cell?: CellCoords;
+}
+
+/** Stores an image file; see {@link NEditorOptions.uploadImage}. */
+export type ImageUploader = (
+  file: File,
+) => string | UploadedImage | Promise<string | UploadedImage>;
+
+/** What an {@link ImageUploader} can answer, beside a bare URL. */
+export interface UploadedImage {
+  readonly src: string;
+  /** Alt text for the image, where the reader typed none. */
+  readonly alt?: string;
+}
+
+/** What {@link NEditor.setImage} changes: a field left out stays as it is. */
+export interface ImageValue {
+  readonly src?: string;
+  readonly alt?: string;
+  /** A whole percentage of the column from 1 to 100; null is its own size. */
+  readonly width?: number | null;
 }
 
 /** What {@link NEditorOptions.onFiles} is told about the files it is offered. */
@@ -2125,6 +2184,11 @@ function sameData(a: unknown, b: unknown): boolean {
   );
 }
 
+/** An image and nothing else: what an image copied from a page is read as. */
+function isBareImage(block: Block): boolean {
+  return block.type === 'image' && isRichEmpty(block.content);
+}
+
 /**
  * `next`, with each block that holds exactly what the block of its id in
  * `previous` held replaced by that block.
@@ -2177,6 +2241,12 @@ export class NEditor {
 
   /** The host's `onFiles`, offered the files of a paste or a drop. */
   readonly #onFiles: NEditorOptions['onFiles'];
+  readonly #uploadImage: ImageUploader | undefined;
+  /**
+   * The upload under way for each image block, from its popover. `draft` is
+   * what the popover's fields held when it was closed over it.
+   */
+  readonly #uploads = new Map<string, { draft: ImageEditorValue | null }>();
   /** The host's `onKeyDown`, offered each key first. */
   readonly #onKeyDown: NEditorOptions['onKeyDown'];
   readonly #useToolbar: boolean;
@@ -2380,6 +2450,10 @@ export class NEditor {
    * model is only read back once the candidate is committed.
    */
   #composing = false;
+  /** What `#composed` is holding until the composition is over. */
+  readonly #composedWaiters: (() => void)[] = [];
+  /** The press under way opened a native list (a code block's language picker). */
+  #pickerPress = false;
 
   /**
    * Where the composition began, and what was armed when it did.
@@ -2547,23 +2621,53 @@ export class NEditor {
         onEditImage: (id, anchor) => {
           this.#openImageEditor(id, anchor);
         },
+        onPickLanguage: (id, language) => {
+          const block = findBlock(this.#blocks, id);
+
+          // A pointer path, or a key in a control: no caret in the text says
+          // where the edit was.
+          if (block?.type === 'code' && this.#canEdit()) {
+            this.#commit(
+              setCodeLanguage(this.#blocks, id, language === '' ? null : language),
+              null,
+              this.#snapshotAt(block),
+            );
+          }
+        },
+        onHighlightError: (error) => {
+          this.#emitter.report(error);
+        },
       },
       this.#labels,
-      { renderMath: options.renderMath },
+      {
+        renderMath: options.renderMath,
+        highlightCode:
+          typeof options.highlightCode === 'function' ? options.highlightCode : undefined,
+        codeLanguages: resolveCodeLanguages(options.codeLanguages),
+      },
     );
+
+    this.#uploadImage = typeof options.uploadImage === 'function' ? options.uploadImage : undefined;
 
     this.#imageEditor = new ImageEditor(
       this.#document,
       {
         onApply: (value) => {
-          this.#applyImage(value.src, value.alt);
+          this.#applyImage(value);
         },
         onRemove: () => {
           this.#removeImage();
         },
         onCancel: () => {
+          // Escape says no to the upload too. A press elsewhere does not: the
+          // file was chosen, and the reader has only gone on.
+          if (this.#imageContext) {
+            this.#uploads.delete(this.#imageContext);
+          }
+
           this.#closeImageEditor();
         },
+        ...(this.#uploadImage ? { onUpload: (file) => void this.#uploadInto(file) } : {}),
       },
       this.#labels,
     );
@@ -4082,6 +4186,24 @@ export class NEditor {
   }
 
   /**
+   * Replaces the `highlightCode` the editor was created with, and colours
+   * every code block on screen again with it.
+   *
+   * For a highlighter that arrives after the editor, such as a grammar fetched
+   * on first use. Only the colours change: the document, the selection, undo
+   * history and `change` are untouched. `null` or `undefined` takes the colour
+   * away. Does nothing once destroyed.
+   */
+  setHighlightCode(highlighter: CodeHighlighter | null | undefined): void {
+    if (!this.#destroyed) {
+      this.#renderer.setHighlightCode(
+        typeof highlighter === 'function' ? highlighter : undefined,
+        this.#blocks,
+      );
+    }
+  }
+
+  /**
    * Converts a block to another type and puts the caret at its end.
    *
    * The slash menu's edit, but for three things: no image popover opens, the
@@ -4293,6 +4415,42 @@ export class NEditor {
   }
 
   /**
+   * Changes the image block `id`: its source, its alt text, and its width as a
+   * whole percentage of the column (`null` for the picture's own size). A field
+   * left out stays as it is. Returns `false`, changing nothing, for a block
+   * that is no image, a source the editor would drop as unsafe, any other
+   * width, or an editor that cannot edit. One undo step, and a `change`, only
+   * where something changes.
+   */
+  setImage(id: string, image: ImageValue): boolean {
+    if (
+      typeof image !== 'object' ||
+      image === null ||
+      ![image.src, image.alt].every((text) => text === undefined || typeof text === 'string')
+    ) {
+      return false;
+    }
+
+    const block = findBlock(this.#blocks, id);
+    const width = image.width === undefined ? (block?.width ?? null) : image.width;
+    const src = image.src === undefined ? (block?.src ?? '') : sanitizeImageUrl(image.src);
+
+    if (
+      !block ||
+      block.type !== 'image' ||
+      src === null ||
+      (width !== null && !isImageWidth(width)) ||
+      !this.#canEdit()
+    ) {
+      return false;
+    }
+
+    this.#commit(setImage(this.#blocks, id, { src, alt: image.alt ?? block.alt ?? '', width }));
+
+    return true;
+  }
+
+  /**
    * Aligns column `column` (from 0, in the table's own order) of the table
    * `id`: `'left'`, `'center'` or `'right'`, or `null` for the default.
    * Returns `false`, changing nothing, for a block that is no table, a column
@@ -4344,6 +4502,7 @@ export class NEditor {
     }
 
     this.#destroyed = true;
+    this.#releaseComposed();
     this.#typingOver = null;
     this.#goal = null;
     this.#root.removeEventListener('compositionstart', this.#handleCompositionStart);
@@ -6692,17 +6851,221 @@ export class NEditor {
     }
 
     this.#imageContext = id;
+    this.#imageEditor.setUploading(this.#uploads.has(id));
     this.#toolbar.hide();
     this.#tableToolbar.hide();
     this.#syncPortalDirection();
     this.#imageEditor.open(
       anchor.getBoundingClientRect(),
-      { src: block.src ?? '', alt: block.alt ?? '' },
+      { src: block.src ?? '', alt: block.alt ?? '', width: block.width ?? null },
       pinAnchor(anchor),
     );
   }
 
-  #applyImage(src: string, alt: string): void {
+  /**
+   * Uploads the file chosen in the image popover, and gives its block the
+   * picture when it lands -- with the popover open or closed by then, since a
+   * reader who went on writing still chose it. The alt text and width are
+   * those in the popover's fields. Escape, Apply, Remove or a second upload
+   * for the block before then drops this one.
+   */
+  async #uploadInto(file: File): Promise<void> {
+    const id = this.#imageContext;
+
+    if (!id || !this.#canEdit()) {
+      return;
+    }
+
+    const upload: { draft: ImageEditorValue | null } = { draft: null };
+    this.#uploads.set(id, upload);
+    this.#imageEditor.setUploading(true);
+    this.#announce(this.#labels.imageUploading);
+
+    const image = await this.#upload(file);
+    await this.#composed();
+
+    if (this.#destroyed || this.#uploads.get(id) !== upload) {
+      return;
+    }
+
+    this.#uploads.delete(id);
+
+    const open = this.#imageContext === id;
+    const block = findBlock(this.#blocks, id);
+
+    if (open) {
+      this.#imageEditor.setUploading(false);
+    }
+
+    if (!image || block?.type !== 'image' || !this.#canEdit()) {
+      if (open) {
+        this.#imageEditor.markUploadFailed();
+      } else {
+        this.#announce(formatLabel(this.#labels.imagesNotUploaded, { count: 1 }));
+      }
+
+      return;
+    }
+
+    const draft = (open ? this.#imageEditor.draft : upload.draft) ?? null;
+    const focused = this.#imageEditor.hasFocus;
+
+    if (open) {
+      this.#closeImageEditor(false);
+    }
+
+    this.#commit(
+      setImage(this.#blocks, id, {
+        src: image.src,
+        alt: draft?.alt || image.alt,
+        width: draft?.width ?? null,
+      }),
+      null,
+      this.#snapshotAt(block),
+    );
+    this.#announce(formatLabel(this.#labels.imagesUploaded, { count: 1 }));
+
+    // To the caption, as Apply leaves it: the popover held focus, and closed
+    // it would be left on the page.
+    if (focused) {
+      this.focus(id, CARET_END);
+    }
+  }
+
+  /** The host's `uploadImage` for one file: the image, or null where it failed. */
+  async #upload(file: File): Promise<{ src: string; alt: string } | null> {
+    try {
+      const answer = await this.#uploadImage?.(file);
+      const { src, alt } = typeof answer === 'string' ? { src: answer, alt: '' } : (answer ?? {});
+      const url = typeof src === 'string' ? sanitizeImageUrl(src) : null;
+
+      if (!url) {
+        throw new Error('[neditor] `uploadImage` answered no URL an image can have.');
+      }
+
+      return { src: url, alt: typeof alt === 'string' ? alt : '' };
+    } catch (error) {
+      // A host that tore the editor down cancels its own uploads, and has no
+      // one left to tell.
+      if (!this.#destroyed) {
+        this.#emitter.report(error);
+      }
+
+      return null;
+    }
+  }
+
+  /**
+   * Waits out a composition. An edit made under one records the half-composed
+   * word as the state undo returns to.
+   */
+  async #composed(): Promise<void> {
+    while (this.#composing && !this.#destroyed) {
+      await new Promise<void>((resolve) => {
+        this.#composedWaiters.push(resolve);
+      });
+    }
+  }
+
+  /**
+   * Lets `#composed` ask again. Called where a composition ends, which is not
+   * only at its `compositionend`: one whose host a render took away has none.
+   */
+  #releaseComposed(): void {
+    for (const resolve of this.#composedWaiters.splice(0)) {
+      resolve();
+    }
+  }
+
+  /**
+   * Takes the image files of a paste or a drop where the host uploads images,
+   * and answers whether it did.
+   *
+   * Not where the payload says something besides: an application that copies
+   * text or a table puts a picture of it on the clipboard too. An image copied
+   * from a page comes with HTML that is nothing but its `<img>`, and there the
+   * file is the one to keep: the address is someone else's.
+   */
+  #takeImageFiles(data: DataTransfer, at: () => InsertPoint | null): boolean {
+    const files = this.#uploadImage
+      ? Array.from(data.files ?? []).filter((file) => file.type.startsWith('image/'))
+      : [];
+
+    if (files.length === 0) {
+      return false;
+    }
+
+    const html = data.getData('text/html');
+    const read = html === '' ? [] : blocksFromHtml(this.#document, html);
+
+    if (read.length === 0 ? data.getData('text/plain').trim() !== '' : !read.every(isBareImage)) {
+      return false;
+    }
+
+    void this.#uploadFiles(files, at());
+
+    return true;
+  }
+
+  /** Uploads files together and adds them, in order, as one undo step. */
+  async #uploadFiles(files: readonly File[], at: InsertPoint | null): Promise<void> {
+    this.#announce(formatLabel(this.#labels.imagesUploading, { count: files.length }));
+
+    const images = await Promise.all(files.map((file) => this.#upload(file)));
+    await this.#composed();
+
+    if (this.#destroyed) {
+      return;
+    }
+
+    const landed = images.filter((image) => image !== null);
+
+    if (landed.length > 0 && this.#canEdit()) {
+      this.#placeImages(landed, at?.blockId);
+      this.#announce(formatLabel(this.#labels.imagesUploaded, { count: landed.length }));
+    }
+
+    const lost = this.#canEdit() ? files.length - landed.length : files.length;
+
+    if (lost > 0) {
+      this.#announce(formatLabel(this.#labels.imagesNotUploaded, { count: lost }));
+    }
+  }
+
+  /**
+   * Adds uploaded images below the block they were aimed at, or at the end of
+   * the document where it is gone or there was none.
+   *
+   * The reader has gone on since: the caret is theirs, so unlike
+   * `insertBlocks` this moves neither it nor the page, and it never splits the
+   * text the paste was made in. Aimed at an empty paragraph, the images go
+   * above it, which leaves the reader on the empty line below them.
+   */
+  #placeImages(images: readonly { src: string; alt: string }[], blockId: string | undefined): void {
+    const found = blockId === undefined ? -1 : findBlockIndex(this.#blocks, blockId);
+    const anchor = this.#blocks[found];
+    const above = anchor?.type === 'paragraph' && isRichEmpty(anchor.content);
+    const index = !anchor
+      ? this.#blocks.length
+      : above
+        ? found
+        : found + 1 + descendantsOf(this.#blocks, anchor.id).length;
+    const created = images.map(({ src, alt }) => ({
+      ...createBlock('image', [], anchor?.depth ?? 0),
+      src,
+      alt,
+    }));
+
+    this.#commit(
+      keepVisible(
+        this.#blocks,
+        normalizeDepths(this.#blocks.slice(0, index).concat(created, this.#blocks.slice(index))),
+        created.map((block) => block.id),
+      ),
+    );
+  }
+
+  #applyImage({ src, alt, width }: ImageEditorValue): void {
     const id = this.#imageContext;
     const url = sanitizeImageUrl(src);
 
@@ -6716,8 +7079,9 @@ export class NEditor {
       return;
     }
 
+    this.#uploads.delete(id);
     this.#closeImageEditor();
-    this.#commit(updateBlock(this.#blocks, id, { src: url, alt }));
+    this.#commit(setImage(this.#blocks, id, { src: url, alt, width }));
     this.focus(id, CARET_END);
   }
 
@@ -6733,12 +7097,18 @@ export class NEditor {
       return;
     }
 
+    this.#uploads.delete(id);
     this.#commit(setBlockType(this.#blocks, id, 'paragraph'));
     this.focus(id, 0);
   }
 
   #closeImageEditor(restoreFocus = true): void {
     const id = this.#imageContext;
+    const upload = id ? this.#uploads.get(id) : undefined;
+
+    if (upload) {
+      upload.draft = this.#imageEditor.draft;
+    }
 
     this.#imageEditor.close();
     this.#imageContext = null;
@@ -8257,7 +8627,9 @@ export class NEditor {
    */
   #handleDocumentPointerDown = (event: PointerEvent): void => {
     this.#cancelLinkOpen();
-    this.#pointerDown = true;
+    // A native list opened by a press swallows its release in Chromium, and
+    // the press would be held for good; it is no gesture of the editor's.
+    this.#pointerDown = !this.#pickerPress;
     this.#textDragEscaped = false;
     this.#lockEndedBlocks = false;
     this.#contextRestore = null;
@@ -8432,6 +8804,15 @@ export class NEditor {
 
   /** Remembers which block a text drag started in. */
   #handleRootPointerDown = (event: PointerEvent): void => {
+    this.#pickerPress = asElement(event.target)?.closest('select') != null;
+
+    if (this.#pickerPress) {
+      this.#pointerDown = false;
+      this.#pressInHere = false;
+      this.#textDrag = null;
+      return;
+    }
+
     // The compatibility mousedown that follows needs to know which pointer
     // pressed, to hand a press that missed every host a drag of its own.
     this.#press = { pointerId: event.pointerId, pointerType: event.pointerType };
@@ -9036,6 +9417,7 @@ export class NEditor {
     }
 
     this.#lockEnded = false;
+    this.#pickerPress = false;
     this.#pressInHere = this.#pressedHere(composedTargets(event));
 
     if (this.#pressInHere) {
@@ -10017,12 +10399,14 @@ export class NEditor {
           }
         : null;
       this.#composing = this.#composition !== null;
+      this.#releaseComposed();
 
       return;
     }
 
     this.#composing = false;
     this.#composition = null;
+    this.#releaseComposed();
   }
 
   /**
@@ -10497,6 +10881,7 @@ export class NEditor {
    */
   #handleCompositionEnd = (event: CompositionEvent): void => {
     this.#composing = false;
+    this.#releaseComposed();
 
     const composition = this.#composition;
     this.#composition = null;
@@ -11960,6 +12345,10 @@ export class NEditor {
     }
 
     if (!this.#editable || event.metaKey || event.ctrlKey) {
+      if (this.#followInPage(href)) {
+        return;
+      }
+
       this.#document.defaultView?.open(href, '_blank', 'noopener,noreferrer');
       return;
     }
@@ -12006,6 +12395,58 @@ export class NEditor {
   };
 
   /**
+   * Goes to the heading of this document an in-page link (`#install`) names,
+   * by the slug `headingOutline` gives it, and answers whether there is one.
+   * Opened as any other link, it was this page again in a new tab, at a
+   * fragment the page may not have.
+   *
+   * A heading in a collapsed toggle is not on screen, and following a link is
+   * no edit: the toggle that hides it is shown instead.
+   */
+  #followInPage(href: string): boolean {
+    const fragment = fragmentOf(href);
+    const heading =
+      fragment === null
+        ? undefined
+        : headingOutline(this.#blocks).find((entry) => entry.slug === fragment);
+
+    if (!heading) {
+      return false;
+    }
+
+    const visible = new Set(this.#visible().map((block) => block.id));
+    let index = findBlockIndex(this.#blocks, heading.id);
+    let { depth } = this.#blocks[index]!;
+
+    while (index > 0 && !visible.has(this.#blocks[index]!.id)) {
+      index -= 1;
+
+      if (this.#blocks[index]!.depth < depth) {
+        depth = this.#blocks[index]!.depth;
+      }
+    }
+
+    const { id } = this.#blocks[index]!;
+    const view = this.#renderer.getView(id);
+
+    view?.root.scrollIntoView?.({ block: 'start' });
+
+    if (this.#editable) {
+      this.focus(id, 0);
+    } else if (view?.content) {
+      // Focus goes with the reader, as the browser's own in-page link has it:
+      // the next Tab, and a screen reader, go on from there. Taken back off
+      // when it leaves, since a heading is no tab stop.
+      const { content } = view;
+      content.tabIndex = -1;
+      content.addEventListener('blur', () => content.removeAttribute('tabindex'), { once: true });
+      content.focus({ preventScroll: true });
+    }
+
+    return true;
+  }
+
+  /**
    * The link editor a click on a link opens in a task (`#handleClick`), until
    * it does. Anything that came between is newer than the click, and the
    * open is dropped rather than taking the caret from it: another press, a
@@ -12045,7 +12486,10 @@ export class NEditor {
       return;
     }
 
-    if (this.#offerFiles(data, 'paste', () => this.#insertionPoint())) {
+    if (
+      this.#offerFiles(data, 'paste', () => this.#insertionPoint()) ||
+      this.#takeImageFiles(data, () => this.#insertionPoint())
+    ) {
       return;
     }
 
@@ -12121,7 +12565,7 @@ export class NEditor {
     // With a host taking files, a file let go of anywhere over the editor is
     // the host's: left to the browser, one dropped in the margin opened in
     // place of the page.
-    if (this.#onFiles && event.dataTransfer?.types.includes('Files')) {
+    if ((this.#onFiles || this.#uploadImage) && event.dataTransfer?.types.includes('Files')) {
       event.preventDefault();
       event.dataTransfer.dropEffect = 'copy';
       return;
@@ -12178,11 +12622,10 @@ export class NEditor {
     const point = this.#caretFromPoint(event.clientX, event.clientY);
     const resolved = (point && this.#resolve(point.node)) ?? this.#resolve(event.target);
 
-    if (
-      this.#offerFiles(data, 'drop', () =>
-        this.#dropPoint(resolved, point, event.target, event.clientX, event.clientY),
-      )
-    ) {
+    const at = (): InsertPoint | null =>
+      this.#dropPoint(resolved, point, event.target, event.clientX, event.clientY);
+
+    if (this.#offerFiles(data, 'drop', at) || this.#takeImageFiles(data, at)) {
       return;
     }
 
@@ -14135,7 +14578,7 @@ export class NEditor {
     // as Shift+Tab does: dropped outright, the caret every engine keeps on
     // its own came back at offset 0, and a range came back as a caret.
     const aside = this.#asideSelection;
-    const control = asElement(event.target)?.closest('button');
+    const control = asElement(event.target)?.closest('button, select');
 
     this.#asideSelection = null;
 
@@ -14331,7 +14774,7 @@ export class NEditor {
     this.#contextSelection = null;
 
     const node = isNode(event.target) ? event.target : null;
-    const control = asElement(node)?.closest('button');
+    const control = asElement(node)?.closest('button, select');
 
     // The gutter's controls have their own selection semantics; do not undo
     // them here. Its background is only space beside the text, like the
