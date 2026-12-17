@@ -7,7 +7,13 @@
  * here should be used to perform it.
  */
 import * as lib from '@neditor/core';
-import type { NEditor, NEditorDocument, NEditorLabels, NEditorOptions } from '@neditor/core';
+import type {
+  CodeToken,
+  NEditor,
+  NEditorDocument,
+  NEditorLabels,
+  NEditorOptions,
+} from '@neditor/core';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
 import { DOCS } from './docs.ts';
@@ -55,6 +61,31 @@ function renderKatex(tex: string, { displayMode }: { displayMode: boolean }): st
   return katex.renderToString(tex, { displayMode, throwOnError: true });
 }
 
+/**
+ * A highlighter small enough to read: words, strings, numbers and comments, by
+ * the types the stylesheet colours.
+ */
+function highlight(code: string): CodeToken[] {
+  const tokens: CodeToken[] = [];
+  const pattern = /(\/\/.*)|('[^'\n]*')|\b(const|let|return)\b|\b(\d+)\b/g;
+
+  for (const match of code.matchAll(pattern)) {
+    const type = match[1] ? 'comment' : match[2] ? 'string' : match[3] ? 'keyword' : 'number';
+    tokens.push({ start: match.index, end: match.index + match[0].length, type });
+  }
+
+  return tokens;
+}
+
+/** An upload a spec ends itself, with `window.__upload.land(src)` or `.fail()`. */
+function upload(file: File): Promise<string> {
+  return new Promise((land, reject) => {
+    Object.assign(window, {
+      __upload: { name: file.name, land, fail: () => reject(new Error('offline')) },
+    });
+  });
+}
+
 function optionsFromQuery(): Partial<NEditorOptions> {
   const options: Partial<NEditorOptions> = {};
   const editable = bool('editable');
@@ -79,6 +110,8 @@ function optionsFromQuery(): Partial<NEditorOptions> {
   if (params.get('math') === 'katex') {
     options.renderMath = renderKatex;
   }
+  if (bool('highlight')) options.highlightCode = highlight;
+  if (bool('upload')) options.uploadImage = upload;
 
   return options;
 }

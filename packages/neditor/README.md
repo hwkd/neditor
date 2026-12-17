@@ -209,26 +209,29 @@ unchecked.
 
 ## Options
 
-| Option            | Type                                       | Default              | Description                                                                                      |
-| ----------------- | ------------------------------------------ | -------------------- | ------------------------------------------------------------------------------------------------ |
-| `element`         | `HTMLElement \| string`                    | —                    | Mount point, or a selector. Required.                                                            |
-| `doc`             | `NEditorDocument`                          | one empty paragraph  | Initial content.                                                                                 |
-| `editable`        | `boolean`                                  | `true`               | Set `false` for a read-only view.                                                                |
-| `autofocus`       | `boolean`                                  | `false`              | Focus the first block that can hold a caret, on mount.                                           |
-| `injectStyles`    | `boolean`                                  | `true`               | Set `false` to supply your own CSS. `@neditor/core/unstyled` never injects and throws on `true`. |
-| `theme`           | `'light' \| 'dark' \| 'auto'`              | `'auto'`             | `auto` follows `prefers-color-scheme`.                                                           |
-| `toolbar`         | `boolean`                                  | `true`               | Set `false` to suppress the selection toolbar.²                                                  |
-| `historyLimit`    | `number`                                   | `200`                | Undo steps retained; at least 1, so `0` keeps one.¹                                              |
-| `dragHandles`     | `boolean`                                  | `true`               | Set `false` to suppress the hover gutter.²                                                       |
-| `onChange`        | `(doc) => void`                            | —                    | Shorthand for `editor.on('change', …)`.                                                          |
-| `onError`         | `(error) => void`                          | `console.error`      | Called when one of your listeners throws.                                                        |
-| `label`           | `string`                                   | `'Rich text editor'` | Accessible name. Ignored if the element already has one.³                                        |
-| `labels`          | `Partial<NEditorLabels>`                   | English              | Accessible names, placeholders, menu entries, announcements.                                     |
-| `portalContainer` | `HTMLElement \| ShadowRoot`                | the mount's root     | Where the floating UI goes. See [Floating panels](#floating-panels).                             |
-| `styleNonce`      | `string`                                   | —                    | `nonce` for the injected `<style>`, for a strict `style-src`.                                    |
-| `renderMath`      | `(tex, { displayMode }) => string \| Node` | —                    | Draws TeX. See [Math](#math). Without it, TeX is shown as source.                                |
-| `onFiles`         | `(files, context) => boolean`              | —                    | Offered a paste's or a drop's files. See [Files](#files).                                        |
-| `onKeyDown`       | `(event, context) => boolean`              | —                    | Offered each key first. See [Your own keys](#your-own-keys).                                     |
+| Option            | Type                                         | Default                  | Description                                                                                      |
+| ----------------- | -------------------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------ |
+| `element`         | `HTMLElement \| string`                      | —                        | Mount point, or a selector. Required.                                                            |
+| `doc`             | `NEditorDocument`                            | one empty paragraph      | Initial content.                                                                                 |
+| `editable`        | `boolean`                                    | `true`                   | Set `false` for a read-only view.                                                                |
+| `autofocus`       | `boolean`                                    | `false`                  | Focus the first block that can hold a caret, on mount.                                           |
+| `injectStyles`    | `boolean`                                    | `true`                   | Set `false` to supply your own CSS. `@neditor/core/unstyled` never injects and throws on `true`. |
+| `theme`           | `'light' \| 'dark' \| 'auto'`                | `'auto'`                 | `auto` follows `prefers-color-scheme`.                                                           |
+| `toolbar`         | `boolean`                                    | `true`                   | Set `false` to suppress the selection toolbar.²                                                  |
+| `historyLimit`    | `number`                                     | `200`                    | Undo steps retained; at least 1, so `0` keeps one.¹                                              |
+| `dragHandles`     | `boolean`                                    | `true`                   | Set `false` to suppress the hover gutter.²                                                       |
+| `onChange`        | `(doc) => void`                              | —                        | Shorthand for `editor.on('change', …)`.                                                          |
+| `onError`         | `(error) => void`                            | `console.error`          | Called when one of your listeners or hooks throws.                                               |
+| `label`           | `string`                                     | `'Rich text editor'`     | Accessible name. Ignored if the element already has one.³                                        |
+| `labels`          | `Partial<NEditorLabels>`                     | English                  | Accessible names, placeholders, menu entries, announcements.                                     |
+| `portalContainer` | `HTMLElement \| ShadowRoot`                  | the mount's root         | Where the floating UI goes. See [Floating panels](#floating-panels).                             |
+| `styleNonce`      | `string`                                     | —                        | `nonce` for the injected `<style>`, for a strict `style-src`.                                    |
+| `renderMath`      | `(tex, { displayMode }) => string \| Node`   | —                        | Draws TeX. See [Math](#math). Without it, TeX is shown as source.                                |
+| `highlightCode`   | `(code, { language }) => CodeToken[]`        | —                        | Colours code blocks. See [Highlighting](#highlighting).                                          |
+| `codeLanguages`   | `(string \| { value, label })[]`             | `DEFAULT_CODE_LANGUAGES` | What a code block's language picker offers; `[]` draws none. See [Code blocks](#code-blocks).    |
+| `uploadImage`     | `(file) => Promise<string \| { src, alt? }>` | —                        | Stores an image file and answers its URL. See [Uploading](#uploading).                           |
+| `onFiles`         | `(files, context) => boolean`                | —                        | Offered a paste's or a drop's files. See [Files](#files).                                        |
+| `onKeyDown`       | `(event, context) => boolean`                | —                        | Offered each key first. See [Your own keys](#your-own-keys).                                     |
 
 ¹ A fraction is truncated, `Infinity` keeps every step, and `NaN` or a
 non-number takes the default.
@@ -266,6 +269,7 @@ editor.setLink(href | null): boolean    // false if refused: unsafe URL, no rang
 editor.openLinkEditor(): void
 editor.openMathEditor(): void           // edit or insert an inline formula (Mod+Shift+E)
 editor.setRenderMath(renderer | null): void // draw every formula again with it; see Math
+editor.setHighlightCode(highlighter | null): void // colour every code block again with it; see Highlighting
 editor.getSelectionState(): SelectionState | null
 
 editor.undo(): boolean                  // false when there is nothing to undo, or read-only; takes focus
@@ -284,6 +288,7 @@ editor.toggleTodo(id): void
 editor.toggleCollapsed(id): void        // see Callouts and toggles
 editor.setCalloutIcon(id, icon): void
 editor.setCodeLanguage(id, language | null): boolean // see Code blocks; false if refused
+editor.setImage(id, { src, alt, width }): boolean // any of the three; see Images; false if refused
 editor.setTableAlign(id, column, align): boolean  // see Tables
 editor.focus(id?, offset?): boolean      // false when nothing there took the caret
 editor.focusRange(id, start, end, cell?): boolean
@@ -705,6 +710,11 @@ is drawn, which is checked again each time a link is drawn and carries
   elsewhere in its own listener for a pointer's click, or something newer
   happened first (a press, a key, a new document, a switch to read-only).
 - A selection can still be dragged away by a link inside it.
+- A link to a heading of the same document, `#install-it` by the heading's
+  [slug](#headings-and-their-ids), goes to that heading in the editor instead
+  of opening a tab: `⌘`/`Ctrl`-click while editing, any click read-only. Inside
+  a collapsed toggle, it goes to the toggle. A `scroll-margin-top` of yours on
+  `.neditor-block` keeps the heading clear of a sticky header.
 - Like a press, a link click never brings the whole block into view. It scrolls
   only as far as shows the end of the link, where that is out of sight (a
   script's `click()` on a link scrolled away) or cut by the window's edge (a
@@ -1316,9 +1326,10 @@ Blocks keep their semantic element — a heading is an `<h1>`, a quote a
 overrides those with `role="textbox"`.
 
 **Keyboard.** Every control is reachable, as a tab stop or by a key. The toggle
-chevron, the callout icon and the image are real tab stops in every engine,
-WebKit included (the last two only while the editor is editable — read-only,
-they are `disabled` rather than stops that do nothing). The gutter's **+** and
+chevron, the callout icon, the image and a code block's language list are real
+tab stops in every engine, WebKit included (the last three only while the editor is editable — read-only,
+the icon and the image are `disabled` rather than stops that do nothing, and
+the list gives way to a label). The gutter's **+** and
 handle and an editable to-do's checkbox are not stops: `Enter`, `Escape`,
 `⌘`/`Ctrl`+`Shift`+`↑`/`↓` and `⌘`/`Ctrl`+`Enter` do their jobs. `F10` inside a
 table moves focus into the row/column toolbar, where `←`/`→` move between
@@ -1478,16 +1489,17 @@ The live-region announcements, and what stands in for one you leave out:
 | `blocksIndented` / `blocksOutdented`                                                          | `Indented` / `Outdented`                                                                              | nothing is announced                           |
 | `blockDuplicated` / `blocksDuplicated`                                                        | `Block duplicated` / `{count} blocks duplicated`                                                      | the copies' selection alone                    |
 | `columnAlignedLeft` / `columnAlignedCenter` / `columnAlignedRight` / `columnAlignmentCleared` | `Column aligned left` / `Column aligned centre` / `Column aligned right` / `Column alignment cleared` | nothing is announced                           |
+| `imagesUploading` / `imagesUploaded` / `imagesNotUploaded`                                    | `Uploading images: {count}` / `Images added: {count}` / `Images that could not be uploaded: {count}`  | nothing is announced                           |
 
 An image is named by its alt text (`Image selected, A blue gradient`), and its
 caption when it has none. The three named forms stand in only for a host that
 supplied `blockSelected` itself (its `{count}` written as `1`); a host that
 translated other announcements and not that one keeps their English defaults.
-For the last five rows, "translates the others" means supplies any
+For the last six rows, "translates the others" means supplies any
 live-region announcement older than these — `blockSelected`, `blocksDeleted`,
 `undone`, `toggleCollapsed`, a table's `rowInsertedAbove`, `leftEditor` and the
 rest of the live region's sentences, but not the ones introduced with these
-(the last five rows, `textlessBlockSelectedNamed` and `blockTypeNames`) — so a
+(the last six rows, `textlessBlockSelectedNamed` and `blockTypeNames`) — so a
 host that translated the live region before the newer sentences existed never
 has an English one read into it. Labels that are not announced do not count:
 a host that names the editor, rewords a placeholder or sets `bold` or `imageUrl`
@@ -1502,8 +1514,10 @@ reader announces the translation; only the glyph a sighted user reads stays
 English.
 
 The table toolbar's `⤫ row` and `⤫ column` **are** in `labels`, as
-`deleteRowGlyph` and `deleteColumnGlyph`, and so is the word printed in the
-corner of a code block that names no language, as `codeBlockLabel`.
+`deleteRowGlyph` and `deleteColumnGlyph`, and so is the corner of a code
+block: `codeLanguage` names the language list and `codeLanguageNone` is its
+entry for no language. `codeBlockLabel` is the word printed there instead,
+read-only or with `codeLanguages: []`, where the block names no language.
 
 Two other things are still missing, and you should decide whether they matter
 for your audience: list blocks are not wrapped in a real `<ul>`/`<ol>`, so the
@@ -1740,7 +1754,7 @@ own their children (below).
 
 **Converting a block** (`setBlockType`, the command menu) keeps its text where
 the new type can hold it, and nothing else of the old type: `checked`, `start`,
-`language`, `icon`, `collapsed`, `src`, `alt`, `rows` and `align` are dropped unless the new type holds
+`language`, `icon`, `collapsed`, `src`, `alt`, `width`, `rows` and `align` are dropped unless the new type holds
 them, and are not remembered (a to-do made a paragraph and a to-do again is
 unchecked).
 
@@ -1756,15 +1770,49 @@ unchecked).
   a line break between rows.
 - A collapsed toggle converted to anything else shows its children.
 
+### Headings and their ids
+
+`headingOutline(blocks)` lists a document's headings, for a table of contents.
+It needs no DOM, so a server builds the same one:
+
+```js
+import { headingOutline } from '@neditor/core/model';
+
+headingOutline(doc.blocks);
+// [{ id: '…', level: 2, text: 'Install it', slug: 'install-it' }, …]
+```
+
+In the editor, `editor.focus(entry.id, 0)` goes there. For published HTML, have
+`blocksToHtml` give each heading its slug as an `id`:
+
+```js
+const html = blocksToHtml(document, doc.blocks, { headingIds: true });
+// <h2 id="install-it">…, and a link to #install-it in the text finds it
+```
+
+- A slug follows GitHub's rule: lower case, letters and digits of any script,
+  `_` and `-` kept, spaces written `-`. No two in a document are the same: a
+  second "Install" is `install-1`. A heading with nothing to keep is `section`.
+- It comes from the text, so renaming a heading changes it. Nothing is stored
+  in the document.
+- For documents written by people you do not trust, pass `headingIdPrefix`
+  (GitHub's is `user-content-`). A page's scripts can read an element by its
+  `id` as a global, and the prefix keeps a heading from standing in for one.
+  Links in the text that name a heading get the prefix too.
+- A copy carries no ids.
+
 ### Code blocks
 
 A code block's text is literal: no marks, links or formulas, and no
 spellcheck. It can name the language that text is written in, as `language`:
 1 to `MAX_CODE_LANGUAGE_LENGTH` (32) letters, digits and `_ + # . -`, which
-`isCodeLanguage` tests (`ts`, `c++`, `objective-c`). The block's corner shows
-the language, or `labels.codeBlockLabel` where it names none. The editor
-highlights nothing; a host that wants colour reads `language` from the
-document, or `data-code-language` from the block's element.
+`isCodeLanguage` tests (`ts`, `c++`, `objective-c`).
+
+The block's corner holds a picker for it. It offers `DEFAULT_CODE_LANGUAGES`, 25
+common ones by the names Prism, highlight.js and Shiki share, or the
+`codeLanguages` you pass; a block in some other language keeps it and lists it.
+In a read-only view, or with `codeLanguages: []`, the corner shows the language
+as text, or `labels.codeBlockLabel` where the block names none.
 
 ```js
 editor.setCodeLanguage(id, 'ts'); // true
@@ -1781,7 +1829,71 @@ none. In HTML it is a `language-ts` class on the `<code>`; the reader also
 takes `lang-ts`, a `data-language` attribute, and GitHub's
 `highlight-source-ts` on the element around the `<pre>`. Typed, ` ``` `
 converts at once (see [Block Markdown](#block-markdown)), so a
-language is named by pasting a fence or through `setCodeLanguage`.
+language is named with the picker, by pasting a fence or through
+`setCodeLanguage`.
+
+#### Highlighting
+
+The package bundles no highlighter. Pass one as `highlightCode`: it is handed a
+block's text and language, and answers where its tokens are.
+
+```js
+import Prism from 'prismjs';
+import 'prismjs/components/prism-typescript';
+
+// Prism's names for tokens, as the names the editor colours.
+const TYPES = {
+  comment: 'comment',
+  keyword: 'keyword',
+  string: 'string',
+  number: 'number',
+  function: 'function',
+  'class-name': 'type',
+};
+
+function highlightCode(code, { language }) {
+  const grammar = Prism.languages[language];
+  const tokens = [];
+
+  // Prism answers a tree of strings and tokens; this walks it for offsets.
+  const visit = (part, start) => {
+    if (typeof part === 'string') return start + part.length;
+    if (Array.isArray(part)) return part.reduce((at, inner) => visit(inner, at), start);
+
+    const end = visit(part.content, start);
+    if (TYPES[part.type]) tokens.push({ start, end, type: TYPES[part.type] });
+    return end;
+  };
+
+  if (grammar) visit(Prism.tokenize(code, grammar), 0);
+
+  return tokens;
+}
+
+createEditor({ element: '#editor', highlightCode });
+```
+
+- **Ranges, not HTML.** The editor paints them with the browser's CSS Custom
+  Highlight API, so the text under the caret is never rewritten, and nothing a
+  highlighter returns can reach the page as markup. It needs Chrome 105,
+  Safari 17.2 or Firefox 140; an older browser is never asked for tokens and
+  shows code in one colour.
+- **Types.** `comment`, `keyword`, `string`, `number`, `function` and `type` are
+  coloured by the [theme tokens](#theming) of those names. Any other name of
+  lower-case letters, digits and `-`, a letter first and 32 characters at most,
+  is yours to colour:
+  `.neditor ::highlight(neditor-code-punctuation) { color: … }`. A highlight
+  can set colours, backgrounds and text decoration, not weight or slant.
+- **When it runs.** For every code block drawn, and after each edit to one, with
+  the whole text: keep it quick. `language` is `null` where the block names none.
+  It must answer at once, so load a grammar first
+  and hand the highlighter over with `editor.setHighlightCode(highlightCode)`;
+  `null` takes the colours away.
+- `start` and `end` count UTF-16 units, as JavaScript strings do. A token out of
+  range is skipped. A highlighter that throws is reported to `onError`, and the
+  block is left in one colour.
+- Published HTML carries the language as a class and no colours: highlight it
+  where you publish it.
 
 ### Callouts and toggles
 
@@ -1824,11 +1936,11 @@ the end of the toggle's own text.
 
 ### Images
 
-An **image** carries `src` and `alt`, and its `content` is the caption — ordinary
-rich text, so it can hold links and formatting. Clicking the image (or the
-placeholder on an empty one) opens a popover for the URL and the alt text, with
-Apply and, for an image that has a source, Remove. `Enter` in either field
-applies. An empty URL, or Remove, turns the block into a paragraph holding its
+An **image** carries `src`, `alt` and, if set, `width`, and its `content` is the
+caption — ordinary rich text, so it can hold links and formatting. Clicking the image (or the
+placeholder on an empty one) opens a popover for the URL, the alt text and the
+width, with Apply and, for an image that has a source, Remove. `Enter` in either
+text field applies. An empty URL (with no [upload](#uploading) under way), or Remove, turns the block into a paragraph holding its
 caption; a URL that is refused keeps the popover open, as in the link editor.
 
 The picture is an `<img>` in its own right, with the button that edits it laid
@@ -1848,8 +1960,64 @@ deliberately refused — an
 SVG can carry script, and although it stays inert inside an `<img>`, the same
 string handed to an `<object>` or a new tab would not be.
 
-There is no upload story in the package: an image is a URL. Wire your own upload
-to `setDocument`, or build the block yourself.
+**Width.** `width` is a whole percentage of the column, from 1 to 100
+(`isImageWidth`); without one the picture is drawn at its own size, or the
+column's where it is wider. A percentage holds on every screen, where pixels
+would not. The popover offers 25, 50, 75 and 100.
+
+```js
+editor.setImage(id, { width: 50 }); // the source and alt text stay
+editor.setImage(id, { src: '/cat.png', alt: 'A cat', width: null }); // its own size
+```
+
+`setImage` returns `false` and changes nothing for a block that is no image, a
+source or a width it refuses, or a read-only view.
+
+Markdown's image has no width, so one that is set is written as
+`<img src="…" alt="…" width="50%" />`, which GitHub, MDX and most site generators
+draw at it. Such a tag on a line of its own is read back, from this editor or
+another tool; a width in pixels is dropped.
+
+#### Uploading
+
+Pass `uploadImage` to let readers add image files. It stores one and answers
+its URL:
+
+```js
+createEditor({
+  element: '#editor',
+  async uploadImage(file) {
+    const body = new FormData();
+    body.append('file', file);
+    const response = await fetch('/uploads', { method: 'POST', body });
+
+    if (!response.ok) throw new Error(`Upload failed: ${response.status}`);
+
+    return (await response.json()).url; // or { src, alt }
+  },
+});
+```
+
+- **In the popover**, a button picks a file. The reader can go on typing alt
+  text, apply it, or press elsewhere and write on: the picture lands in its
+  block when it is ready, and a popover still open then stays open. `Escape`,
+  Remove, or another source applied first, drops it.
+- **Pasted or dropped** image files are uploaded together and added as image
+  blocks below the block they were aimed at (above it, where it is an empty
+  line), as one undo step. The caret stays with the reader. If that block has
+  gone by then, they go to the end of the document; if a `setDocument` kept none
+  of the document's block ids, it is another document, and they are reported as
+  not uploaded. Other files beside them are ignored.
+- A paste that holds text or markup as well is read as that: Word and Excel put a
+  picture of the text on the clipboard beside it. An image copied from a web page
+  is uploaded, rather than linked to someone else's server.
+- A rejection, or an answer an image cannot have as its source, is reported to
+  `onError`, and said to the reader in the popover or the live region.
+- The type is whatever the reader's system says. Only files called `image/…` are
+  taken from a paste or a drop, and the popover's button passes on any file the
+  reader chooses: check what arrives on the server, SVG above all.
+- For other files, or to decide case by case, use [`onFiles`](#files), which is
+  asked first.
 
 ### Tables
 
@@ -2210,6 +2378,7 @@ its text; and reads a callout's `icon` by the rule in
 | a `start` that is not a whole number from 0 to `MAX_LIST_START`, or that no list begins with | dropped                                                                 |
 | a code block's `language` that `isCodeLanguage` refuses                                      | dropped                                                                 |
 | a refused image `src`                                                                        | `''`: the block stays, an empty image                                   |
+| an image's `width` that `isImageWidth` refuses, or with no source                            | dropped                                                                 |
 | a table with no usable `rows`                                                                | an empty 3 by 3; ragged rows are padded to the widest                   |
 | a table's `align`                                                                            | cut or padded to the width, other values `null`; dropped if none is set |
 | a link the read rule refuses (`example.com`)                                                 | no link; `//a.b` becomes `https://a.b/`                                 |
@@ -2256,6 +2425,7 @@ the document and a `message` in English. It refuses:
 | `depth`         | a missing `depth`, or one that is not a whole number from 0 to `MAX_DEPTH` (32)                           |
 | `start`         | a `start` that is not a whole number from 0 to `MAX_LIST_START`                                           |
 | `language`      | a code block's `language` that `isCodeLanguage` refuses                                                   |
+| `width`         | an image's `width` that is not a whole percentage from 1 to 100                                           |
 | `align`         | a table's `align` that is not a list of `'left'`, `'center'`, `'right'` and `null`                        |
 | `url`           | a link or an image source the editor would drop as unsafe (`javascript:`, a bare host)                    |
 | `table_size`    | more than `MAX_TABLE_ROWS` (1,000) rows, or more than `MAX_TABLE_COLUMNS` (64) cells in a row             |
@@ -2676,6 +2846,8 @@ trailing double spaces do not.
   passes `isCodeLanguage` (see [Code blocks](#code-blocks)). A fence closes on a
   line of the same character at least as long as its opener; one that never
   closes takes the rest of the paste, and so does a `$$` line.
+- An `<img>` tag alone on a line, its attributes in double quotes, is an image
+  (see [Images](#images)). Any other tag stays text.
 - A relative image path (`logo.png`, `./a.png`) names no host, so the image
   stays the text it was written; `/a.png` and absolute URLs are read.
 
@@ -2782,7 +2954,8 @@ with an offset or without.
 
 ### Files
 
-Only `text/html` and `text/plain` are read from a paste or a drop. The
+For image files, pass [`uploadImage`](#uploading) and the editor does the rest.
+Otherwise only `text/html` and `text/plain` are read from a paste or a drop. The
 `onFiles` option is offered the files first, with the place the paste or drop
 would have put its content:
 
@@ -2824,7 +2997,7 @@ const editor = createEditor({
   passes on as no `at`. `data` is the event's `DataTransfer`: an
   image copied from a web page often arrives as a file _and_ as HTML naming the
   original, and you may prefer the HTML.
-- With a hook set, a drag carrying files is accepted anywhere over the editor,
+- With a hook set (or `uploadImage`), a drag carrying files is accepted anywhere over the editor,
   so a file let go of in the margin reaches the hook rather than the browser,
   which would open it in place of the page. In a read-only editor the hook is
   never called.
@@ -2872,15 +3045,16 @@ and a numbered list copied from its middle renumbers from 1.
 Callouts and toggles have no Markdown of their own, so both degrade to something
 readable that still parses back:
 
-| Block                    | Markdown                                         | HTML                                                      |
-| ------------------------ | ------------------------------------------------ | --------------------------------------------------------- |
-| Callout                  | `> [!💡] text` — the icon is bracketed           | `<blockquote data-neditor-callout="💡">`                  |
-| Toggle                   | `- ▸ text` collapsed, `- ▾ text` open            | `<details>` / `<details open>` with a `<summary>`         |
-| Image                    | `![alt](src)`, then a hard break and the caption | `<figure><img><figcaption>`                               |
-| Image with no source yet | `![alt]()`                                       | `<figure data-neditor-image>` (no broken `<img>`)         |
-| Table                    | a GFM table                                      | `<table>` with `<thead>` / `<tbody>`                      |
-| To-do                    | `- [ ] text` / `- [x] text`                      | `☐ ` / `☑ ` and the text, state in `data-neditor-checked` |
-| Depth outside a list     | indentation                                      | `data-neditor-depth` (a margin is drawn too)              |
+| Block                    | Markdown                                         | HTML                                                         |
+| ------------------------ | ------------------------------------------------ | ------------------------------------------------------------ |
+| Callout                  | `> [!💡] text` — the icon is bracketed           | `<blockquote data-neditor-callout="💡">`                     |
+| Toggle                   | `- ▸ text` collapsed, `- ▾ text` open            | `<details>` / `<details open>` with a `<summary>`            |
+| Image                    | `![alt](src)`, then a hard break and the caption | `<figure><img><figcaption>`                                  |
+| Image with a width       | `<img src alt width="50%" />`, then the same     | the same, with `style="width: 50%"` and `data-neditor-width` |
+| Image with no source yet | `![alt]()`                                       | `<figure data-neditor-image>` (no broken `<img>`)            |
+| Table                    | a GFM table                                      | `<table>` with `<thead>` / `<tbody>`                         |
+| To-do                    | `- [ ] text` / `- [x] text`                      | `☐ ` / `☑ ` and the text, state in `data-neditor-checked`    |
+| Depth outside a list     | indentation                                      | `data-neditor-depth` (a margin is drawn too)                 |
 
 List items that follow one another are written on consecutive lines (a tight
 list); every other block is separated by a blank line. A blank line also stays
@@ -2897,7 +3071,7 @@ quote, and an icon that is not an emoji still names a callout.
 
 Tables are faithful in both formats — a GFM table pasted as plain text becomes a
 real table, cell formatting included, and a ragged one is squared off rather
-than rejected. An image keeps its source, alt text and caption in both. `colspan` and `rowspan` are
+than rejected. An image keeps its source, alt text, width and caption in both. `colspan` and `rowspan` are
 read: a merged cell is read in the column and row it starts in, and a column is
 one of the table's only where some cell starts in it, so a title or "no
 results" row with `colspan="100"` over two real columns pastes as two columns,
@@ -3016,7 +3190,7 @@ Signatures and doc comments are in the bundled type declarations.
 - Structural operations: `createBlock`, `createEmptyDocument`, `cloneBlock`,
   `cloneDocument`, `normalizeDocument`, `normalizeDepths`, `sameBlocks`,
   `blockText`, `blockIdRange`, `acceptsChildren`, `isLiteralType`,
-  `isCodeLanguage`, `isTableType`, `DEFAULT_CALLOUT_ICON`, `computeListNumbers`, `descendantsOf`,
+  `isCodeLanguage`, `isImageWidth`, `headingOutline`, `isTableType`, `DEFAULT_CALLOUT_ICON`, `computeListNumbers`, `descendantsOf`,
   `hiddenBlockIds`, `visibleBlocks`, `withHiddenDescendants`, `duplicateBlocks`,
   `indentBlocks`, `moveBlocks`, `moveVisibleBlocks`, `removeBlocks`,
   `sliceDocument`.
@@ -3036,7 +3210,7 @@ Signatures and doc comments are in the bundled type declarations.
   `parseRichText`, `parseRichTextFromHtml`, `blocksToHtml`, `blocksFromHtml`;
   `NEDITOR_STYLES` and `injectStyles` (`@neditor/core` only).
 - Labels and commands (editor entries only): `DEFAULT_LABELS`, `resolveLabels`,
-  `SLASH_COMMANDS`, `filterCommands`.
+  `SLASH_COMMANDS`, `filterCommands`, `DEFAULT_CODE_LANGUAGES`.
 - URL sanitisers: `sanitizeUrl`, `sanitizeImageUrl`.
 - Validation: `validateDocument`, and the limits it checks, `MAX_DEPTH`,
   `MAX_LIST_START`, `MAX_CODE_LANGUAGE_LENGTH`, `MAX_TABLE_ROWS`, `MAX_TABLE_COLUMNS`.
@@ -3045,12 +3219,13 @@ Types, every entry: `Block`, `BlockType`, `NEditorDocument`, `HistoryEntry`,
 `HistoryState`, `SelectionSnapshot`, `TableAlign`, `TableAlignment`,
 `TableRows`, `TableSize`, `Mark`,
 `RichText`, `TextRun`, `InputRule`, `InputRuleMatch`, `InlineRuleMatch`,
-`DocumentError`, `DocumentErrorCode`, `DocumentValidation`. Editor
+`DocumentError`, `DocumentErrorCode`, `DocumentValidation`, `OutlineEntry`. Editor
 entries only: `NEditorOptions`, `NEditorEvents`, `NEditorLabels`,
 `SlashCommandLabel`, `NEditorTheme`, `SelectionState`, `OffsetRange`,
 `CellCoords`, `SlashCommand`, `MathRenderOptions`, `MathRenderer`,
 `RenderOptions`, `HtmlReadOptions`, `InsertPoint`, `InsertBlocksOptions`,
-`FilesContext`, `KeyContext`.
+`FilesContext`, `KeyContext`, `HtmlWriteOptions`, `CodeHighlighter`, `CodeToken`,
+`CodeLanguageOption`, `ImageUploader`, `UploadedImage`, `ImageValue`.
 
 `blocksFromHtml` returns the blocks as the HTML states them: a depth may exceed
 the limit or skip a level. Pass them through `normalizeDocument` (as
@@ -3106,21 +3281,22 @@ mode values of its own, match the editor's own conditions after the rule above:
 
 The tokens, all on `.neditor` and `.neditor-portal`:
 
-| Token                                                 | What it colours or sizes                                                  |
-| ----------------------------------------------------- | ------------------------------------------------------------------------- |
-| `--neditor-font`, `--neditor-font-mono`               | Text, and code and TeX.                                                   |
-| `--neditor-text`, `--neditor-text-muted`              | Ink, and captions, completed to-dos and quiet controls.                   |
-| `--neditor-placeholder`                               | Placeholders in empty blocks.                                             |
-| `--neditor-surface`, `--neditor-surface-raised`       | The editor's ground (transparent in light, opaque in dark), and portals'. |
-| `--neditor-border`, `--neditor-hover`                 | Dividers and edges, and the tint under a hovered control.                 |
-| `--neditor-accent`, `--neditor-on-accent`             | Active glyphs, focus rings, primary buttons, a checked box, and its tick. |
-| `--neditor-selection`                                 | The tint of a selected block.                                             |
-| `--neditor-code-bg`, `--neditor-code-text`            | Code and equation grounds, and inline code.                               |
-| `--neditor-danger`                                    | Error text: an invalid URL or TeX.                                        |
-| `--neditor-callout-bg`                                | A callout's ground.                                                       |
-| `--neditor-table-border`, `--neditor-table-header-bg` | Table rules, and the header row's ground.                                 |
-| `--neditor-shadow`                                    | The portals' shadow.                                                      |
-| `--neditor-indent`, `--neditor-gutter-width`          | One level of nesting, and the room reserved for the gutter.               |
+| Token                                                                            | What it colours or sizes                                                  |
+| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `--neditor-font`, `--neditor-font-mono`                                          | Text, and code and TeX.                                                   |
+| `--neditor-text`, `--neditor-text-muted`                                         | Ink, and captions, completed to-dos and quiet controls.                   |
+| `--neditor-placeholder`                                                          | Placeholders in empty blocks.                                             |
+| `--neditor-surface`, `--neditor-surface-raised`                                  | The editor's ground (transparent in light, opaque in dark), and portals'. |
+| `--neditor-border`, `--neditor-hover`                                            | Dividers and edges, and the tint under a hovered control.                 |
+| `--neditor-accent`, `--neditor-on-accent`                                        | Active glyphs, focus rings, primary buttons, a checked box, and its tick. |
+| `--neditor-selection`                                                            | The tint of a selected block.                                             |
+| `--neditor-code-bg`, `--neditor-code-text`                                       | Code and equation grounds, and inline code.                               |
+| `--neditor-code-comment`, `-keyword`, `-string`, `-number`, `-function`, `-type` | What a highlighter's tokens are drawn in.                                 |
+| `--neditor-danger`                                                               | Error text: an invalid URL or TeX.                                        |
+| `--neditor-callout-bg`                                                           | A callout's ground.                                                       |
+| `--neditor-table-border`, `--neditor-table-header-bg`                            | Table rules, and the header row's ground.                                 |
+| `--neditor-shadow`                                                               | The portals' shadow.                                                      |
+| `--neditor-indent`, `--neditor-gutter-width`                                     | One level of nesting, and the room reserved for the gutter.               |
 
 A colour you change in either half of a pair (`--neditor-accent` and
 `--neditor-on-accent`, the text and the surfaces) has to keep its contrast with
@@ -3269,8 +3445,9 @@ avoids it.
 Implemented: the block model, every block type above, rich text (bold,
 italic, underline, strikethrough, code, links), the selection toolbar, the slash
 menu, inline and block Markdown input rules, undo/redo with run coalescing,
-block selection with drag handles, callouts, collapsible toggles, images,
-tables, math (inline formulas and display equations, drawn by a renderer the
+block selection with drag handles, callouts, collapsible toggles, images (with
+upload and width), code blocks (with a highlighter the host passes in), heading
+ids and an outline, tables, math (inline formulas and display equations, drawn by a renderer the
 host passes in), nesting, block splitting and merging, block movement, a sanitized
 multi-block clipboard (HTML and Markdown, both ways), light/dark theming, and
 touch support for the gutter, long-press selection and handle dragging.

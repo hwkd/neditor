@@ -216,4 +216,48 @@ test.describe('07 · links', () => {
     expect((await editor.blockData('p3'))?.content).toEqual([{ text: 'Charlie three' }]);
     expect(await editor.focusedBlock()).toBe('p3');
   });
+
+  for (const editable of [true, false]) {
+    test(`LH1 a link to a heading goes there in the editor (editable: ${editable})`, async ({
+      editor,
+      page,
+      context,
+    }) => {
+      await editor.load({ doc: 'paragraphs', editable });
+      await editor.setDocument({
+        blocks: [
+          {
+            id: 'go',
+            type: 'paragraph',
+            depth: 0,
+            content: [{ text: 'to the end', link: '#the-end' }],
+          },
+          ...Array.from({ length: 60 }, (_, at) => ({
+            id: `p${at}`,
+            type: 'paragraph' as const,
+            depth: 0,
+            content: [{ text: `Line ${at}` }],
+          })),
+          { id: 'end', type: 'heading2', depth: 0, content: [{ text: 'The end' }] },
+        ],
+      });
+      await page.evaluate(() => {
+        document.documentElement.style.scrollBehavior = 'smooth';
+        // Room below the heading for it to reach the top.
+        document.body.style.paddingBottom = '1000px';
+      });
+      await editor
+        .content('go')
+        .locator('a')
+        .click(editable ? { modifiers: [MOD] } : {});
+      await expect(editor.content('end')).toBeInViewport();
+      await expect(editor.content('end')).toBeFocused();
+      // At the window's top, on a page that scrolls smoothly too.
+      const top = (): Promise<number> =>
+        editor.content('end').evaluate((heading) => heading.getBoundingClientRect().top);
+      await expect.poll(async () => Math.abs(await top()) < 30).toBe(true);
+      expect(context.pages()).toHaveLength(1);
+      expect(new URL(page.url()).hash).toBe('');
+    });
+  }
 });

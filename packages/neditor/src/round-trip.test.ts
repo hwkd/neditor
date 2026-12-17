@@ -107,6 +107,27 @@ const CORPUS: Record<string, Block[]> = {
     b({ content: t('then run it') }),
   ],
   image: [b({ type: 'image', src: 'https://a.test/x.png', alt: 'cat' })],
+  'image with a width': [b({ type: 'image', src: 'https://a.test/x.png', alt: 'cat', width: 50 })],
+  'image with a width, a caption and neighbours': [
+    b({ content: t('above') }),
+    b({
+      type: 'image',
+      src: 'https://a.test/x.png?a=1&amp;b=2',
+      alt: 'say "hi" <b> & go | `x`',
+      width: 1,
+      content: [{ text: 'A ' }, { text: 'cat', marks: ['bold'] }, { text: '\nline two' }],
+    }),
+    b({ content: t('below') }),
+  ],
+  'image with a width in a list': [
+    b({ type: 'bulleted_list', content: t('item') }),
+    b({ type: 'image', src: '/a(1).png', alt: '', width: 100, depth: 1 }),
+  ],
+  // The writer's own image tag, as text somebody wrote about it.
+  'text that spells an image tag': [
+    b({ content: t('<img src="https://a.test/x.png" alt="cat" width="50%" />') }),
+    b({ type: 'code', content: t('<img src="https://a.test/x.png" alt="" width="50%" />') }),
+  ],
   'image with paren in src': [b({ type: 'image', src: 'https://a.test/a(1).png', alt: 'cat' })],
   table: [
     b({

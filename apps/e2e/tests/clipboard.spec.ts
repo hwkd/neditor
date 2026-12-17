@@ -166,8 +166,9 @@ test.describe('11 · clipboard', () => {
         page
           .locator('.neditor-block__pre')
           .nth(index)
-          .evaluate((pre) => getComputedStyle(pre, '::before').content);
-      expect(await corner(0)).toBe('"ts"');
+          .locator('.neditor-block__language')
+          .evaluate((picker: HTMLSelectElement) => picker.selectedOptions[0]?.textContent);
+      expect(await corner(0)).toBe('TypeScript');
       await page.evaluate(() => window.__e2e.editor.selectBlocks(['code']));
       await page.keyboard.press(`${MOD}+c`);
       const second = editor.other();
@@ -175,7 +176,7 @@ test.describe('11 · clipboard', () => {
       await page.keyboard.press(`${MOD}+v`);
       const pasted = (await second.doc()).blocks.find((block) => block.type === 'code');
       expect(pasted?.language).toBe('ts');
-      expect(await corner(1)).toBe('"ts"');
+      expect(await corner(1)).toBe('TypeScript');
     });
   });
 

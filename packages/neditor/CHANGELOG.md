@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Code highlighting.** `highlightCode` is handed a code block's text and
+  language and answers its tokens, which the editor paints with the CSS Custom
+  Highlight API: the text is never rewritten. `setHighlightCode` takes one that
+  loads later. Six theme tokens, `--neditor-code-comment` and the like, colour
+  them in both themes.
+- **A language picker** in each code block's corner. `codeLanguages` sets what
+  it offers; `[]` brings the plain label back.
+- **Heading ids.** `headingOutline` lists a document's headings with a unique
+  slug for each, and `blocksToHtml(…, { headingIds: true })` writes them as ids,
+  with `headingIdPrefix` for documents you do not trust. A link to `#a-heading`
+  of the same document goes there in the editor instead of opening a tab.
+- **Image upload.** `uploadImage` adds a file button to the image popover, and
+  uploads image files pasted or dropped in.
+- **Image width**, a percentage of the column: `width` on an image block, a
+  list in its popover, and `setImage`. Markdown writes it as an `<img>` tag.
+
+### Changed
+
+- An `<img>` tag alone on a line of pasted Markdown is read as an image. It was
+  text.
+- A `validateDocument` error can have the code `width`. A server that stores
+  documents needs this version before editors that can set one do.
+
 ## 0.3.1 (2026-12-11)
 
 ### Security

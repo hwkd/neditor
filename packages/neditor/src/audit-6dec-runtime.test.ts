@@ -255,6 +255,8 @@ describe('RUN-P3-2: the picture’s source is asked about once more where it is 
     onToggleCollapsed: () => {},
     onPickIcon: () => {},
     onEditImage: () => {},
+    onPickLanguage: () => {},
+    onHighlightError: () => {},
   };
 
   function draw(): { root: HTMLElement; renderer: Renderer } {

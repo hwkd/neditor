@@ -4,6 +4,7 @@ import {
   MAX_DEPTH,
   createBlock,
   isCodeLanguage,
+  isImageWidth,
   isListStart,
   normalizeCalloutIcon,
 } from '../model/document.ts';
@@ -101,6 +102,72 @@ const TOGGLE_MARKER = /^([\u25B8\u25BE])(?:\s+|$)/;
  * escapes, since a bare `]` would close the label early.
  */
 const IMAGE_LINE = /^!\[((?:\\.|[^\]\n\\])*)\]\((?:<([^<>\n]*)>|((?:[^\s<][^\s]*)?))\)$/;
+
+/**
+ * A line that is nothing but one `<img>` tag, its attributes double-quoted:
+ * how the writer spells an image with a width, and how documents written for
+ * GitHub or MDX size theirs.
+ */
+const IMAGE_TAG_LINE = /^<img((?:\s+[a-z][a-z-]*="[^"<>]*")+)\s*\/?>$/i;
+const TAG_ATTRIBUTE = /([a-z][a-z-]*)="([^"<>]*)"/gi;
+
+/** The four characters a tag's attribute has to spell as a reference, and the one others do. */
+const ATTRIBUTE_REFERENCES: Readonly<Record<string, string>> = {
+  '&amp;': '&',
+  '&quot;': '"',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&#39;': "'",
+  '&apos;': "'",
+};
+
+/**
+ * The image an `<img>` tag on a line of its own names, or null where the line
+ * is none or its source is one the reader refuses, and the line stays text.
+ *
+ * A width in percent is the image's; one in pixels is of a page laid out
+ * somewhere else and is left out, as the HTML reader leaves it. Every other
+ * attribute is passed over: nothing of the tag but these three is kept.
+ */
+function imageFromTag(line: string): { src: string; alt: string; width?: number } | null {
+  const tag = IMAGE_TAG_LINE.exec(line);
+
+  if (!tag) {
+    return null;
+  }
+
+  const attributes = new Map<string, string>();
+
+  for (const [, name, value] of tag[1]!.matchAll(TAG_ATTRIBUTE)) {
+    const key = name!.toLowerCase();
+
+    // The first of a repeated attribute is the one a browser keeps.
+    if (!attributes.has(key)) {
+      attributes.set(
+        key,
+        value!.replace(
+          /&(?:amp|quot|lt|gt|#39|apos);/g,
+          (reference) => ATTRIBUTE_REFERENCES[reference]!,
+        ),
+      );
+    }
+  }
+
+  const src = sanitizeReadImageUrl(attributes.get('src') ?? '');
+
+  if (!src) {
+    return null;
+  }
+
+  const percent = /^(\d{1,3})%$/.exec(attributes.get('width') ?? '');
+  const width = percent ? Number(percent[1]) : undefined;
+
+  return {
+    src,
+    alt: attributes.get('alt') ?? '',
+    ...(isImageWidth(width) ? { width } : {}),
+  };
+}
 
 /** A GFM table row; the leading pipe is what identifies one. */
 const TABLE_ROW = /^\|/;
@@ -1921,7 +1988,16 @@ export function blocksFromMarkdown(text: string): Block[] {
     // it -- which every other reader shows as the picture with its caption on
     // the line below.
     const breakAt = line.indexOf('\n');
-    const image = IMAGE_LINE.exec(breakAt === -1 ? line : line.slice(0, breakAt));
+    const first = breakAt === -1 ? line : line.slice(0, breakAt);
+    const image = IMAGE_LINE.exec(first);
+    const tag = image ? null : imageFromTag(first);
+
+    if (tag) {
+      const caption = breakAt === -1 ? '' : line.slice(breakAt + 1);
+
+      blocks.push({ ...createBlock('image', parseInlineMarkdown(caption), depth), ...tag });
+      continue;
+    }
 
     // A plain destination's parentheses have to balance, as a link's do;
     // `![a](b)(c)` is no image line.

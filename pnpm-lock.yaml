@@ -27,6 +27,9 @@ catalogs:
     katex:
       specifier: ^0.16.47
       version: 0.16.47
+    prismjs:
+      specifier: ^1.30.0
+      version: 1.30.0
     typescript:
       specifier: ^6.0.3
       version: 6.0.3
@@ -87,6 +90,9 @@ importers:
       katex:
         specifier: 'catalog:'
         version: 0.16.47
+      prismjs:
+        specifier: 'catalog:'
+        version: 1.30.0
     devDependencies:
       '@astrojs/check':
         specifier: 'catalog:'

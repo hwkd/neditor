@@ -82,6 +82,21 @@ export interface NEditorLabels {
   imageUrlPlaceholder: string;
   imageAltPlaceholder: string;
   imageAlt: string;
+  /**
+   * The image popover's width field, and its entry for a picture's own size.
+   * Any other entry is a percentage of the column, `{percent}` substituted.
+   */
+  imageWidth: string;
+  imageWidthOwn: string;
+  imageWidthPercent: string;
+  /**
+   * The image popover's file button, drawn where the host gives an
+   * `uploadImage`, and what the popover shows and announces while a file is
+   * on its way and when it could not be uploaded.
+   */
+  imageUpload: string;
+  imageUploading: string;
+  imageUploadFailed: string;
   apply: string;
   remove: string;
 
@@ -142,6 +157,9 @@ export interface NEditorLabels {
    * pseudo-element's content is not in the DOM to be translated afterwards.
    */
   codeBlockLabel: string;
+  /** Name of a code block's language picker, and its entry for no language. */
+  codeLanguage: string;
+  codeLanguageNone: string;
   /** The word printed in the corner of a display equation, as for a code block. */
   mathBlockLabel: string;
 
@@ -230,6 +248,15 @@ export interface NEditorLabels {
   columnAlignedCenter: string;
   columnAlignedRight: string;
   columnAlignmentCleared: string;
+  /**
+   * Announced for image files pasted or dropped in where the host gives an
+   * `uploadImage`: as they set out, as they land, and when one did not. Left
+   * out by a host that supplies any announcement older than these, nothing is
+   * said. `{count}` is substituted.
+   */
+  imagesUploading: string;
+  imagesUploaded: string;
+  imagesNotUploaded: string;
   changedTo: string;
   undone: string;
   redone: string;
@@ -375,6 +402,9 @@ const DEFAULT_ANNOUNCEMENTS = {
   columnAlignedCenter: 'Column aligned centre',
   columnAlignedRight: 'Column aligned right',
   columnAlignmentCleared: 'Column alignment cleared',
+  imagesUploading: 'Uploading images: {count}',
+  imagesUploaded: 'Images added: {count}',
+  imagesNotUploaded: 'Images that could not be uploaded: {count}',
   changedTo: 'Changed to {type}',
   undone: 'Undone',
   redone: 'Redone',
@@ -431,6 +461,12 @@ export const DEFAULT_LABELS: NEditorLabels = {
   imageUrlPlaceholder: 'Paste an image URL',
   imageAltPlaceholder: 'Alt text, for screen readers',
   imageAlt: 'Alt text',
+  imageWidth: 'Width',
+  imageWidthOwn: 'Own size',
+  imageWidthPercent: '{percent}%',
+  imageUpload: 'Upload a file',
+  imageUploading: 'Uploading…',
+  imageUploadFailed: 'The image could not be uploaded',
   apply: 'Apply',
   remove: 'Remove',
 
@@ -460,6 +496,8 @@ export const DEFAULT_LABELS: NEditorLabels = {
   alignCenter: 'Align column centre',
   alignRight: 'Align column right',
   codeBlockLabel: 'code',
+  codeLanguage: 'Language',
+  codeLanguageNone: 'Plain text',
   mathBlockLabel: 'TeX',
 
   ...DEFAULT_ANNOUNCEMENTS,
@@ -467,7 +505,8 @@ export const DEFAULT_LABELS: NEditorLabels = {
 
 /**
  * Announcements added after the live region was translatable: the cut,
- * move, indent and duplicate ones (9 Nov 2026) and the column alignment ones.
+ * move, indent and duplicate ones (9 Nov 2026), the column alignment ones and
+ * the image upload ones.
  */
 const ANNOUNCED_LATER = [
   'blockCut',
@@ -482,6 +521,9 @@ const ANNOUNCED_LATER = [
   'columnAlignedCenter',
   'columnAlignedRight',
   'columnAlignmentCleared',
+  'imagesUploading',
+  'imagesUploaded',
+  'imagesNotUploaded',
 ] as const satisfies readonly (keyof typeof DEFAULT_ANNOUNCEMENTS)[];
 
 /**
@@ -577,6 +619,9 @@ export function resolveLabels(overrides?: Partial<NEditorLabels>): NEditorLabels
     ...later('columnAlignedCenter'),
     ...later('columnAlignedRight'),
     ...later('columnAlignmentCleared'),
+    ...later('imagesUploading'),
+    ...later('imagesUploaded'),
+    ...later('imagesNotUploaded'),
     placeholders: { ...DEFAULT_LABELS.placeholders, ...overrides?.placeholders },
     // Per entry, like placeholders: translating one command must not blank the
     // other fourteen. And per field within an entry: `labels` is a runtime

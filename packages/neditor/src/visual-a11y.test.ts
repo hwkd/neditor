@@ -319,7 +319,12 @@ describe('a URL or TeX field reads left to right in a right-to-left dialog', () 
    * its own (an empty value is the same as none), and inherits the dialog's.
    * Not `unicode-bidi: plaintext`: Firefox stops painting the placeholder.
    */
-  const hooks = { onApply: () => undefined, onRemove: () => undefined, onCancel: () => undefined };
+  const hooks = {
+    onApply: () => undefined,
+    onRemove: () => undefined,
+    onCancel: () => undefined,
+    onListPress: () => undefined,
+  };
   const at = new DOMRect(0, 0, 10, 10);
   const dirOf = (input: HTMLInputElement): string => input.getAttribute('dir') ?? '';
 
@@ -383,7 +388,7 @@ describe('a URL or TeX field reads left to right in a right-to-left dialog', () 
   test('an empty image URL field inherits the direction, so its placeholder does', () => {
     const { dialog, src, alt } = image();
 
-    dialog.open(at, { src: '', alt: '' });
+    dialog.open(at, { src: '', alt: '', width: null });
 
     expect(dirOf(src)).toBe('');
     expect(alt.hasAttribute('dir')).toBe(false);
@@ -392,7 +397,7 @@ describe('a URL or TeX field reads left to right in a right-to-left dialog', () 
   test('an image URL field holding a source is LTR, and the alt field is left alone', () => {
     const { dialog, src, alt } = image();
 
-    dialog.open(at, { src: '/sample.png', alt: 'نص بديل' });
+    dialog.open(at, { src: '/sample.png', alt: 'نص بديل', width: null });
 
     expect(dirOf(src)).toBe('ltr');
     expect(alt.hasAttribute('dir')).toBe(false);
@@ -400,7 +405,7 @@ describe('a URL or TeX field reads left to right in a right-to-left dialog', () 
 
   test('the image URL field follows what is typed into it, both ways', () => {
     const { dialog, src, alt } = image();
-    dialog.open(at, { src: '', alt: '' });
+    dialog.open(at, { src: '', alt: '', width: null });
 
     type(src, '/');
     expect(dirOf(src)).toBe('ltr');
@@ -415,10 +420,10 @@ describe('a URL or TeX field reads left to right in a right-to-left dialog', () 
 
   test('reopening the image URL field empty after a source drops the LTR again', () => {
     const { dialog, src } = image();
-    dialog.open(at, { src: '/sample.png', alt: '' });
+    dialog.open(at, { src: '/sample.png', alt: '', width: null });
     dialog.close();
 
-    dialog.open(at, { src: '', alt: '' });
+    dialog.open(at, { src: '', alt: '', width: null });
 
     expect(dirOf(src)).toBe('');
   });
@@ -514,6 +519,7 @@ describe('a URL dialog describes its field only once there is something to say',
       onApply: () => dialog.markInvalid(),
       onRemove: () => undefined,
       onCancel: () => undefined,
+      onListPress: () => undefined,
     };
     const dialog: Dialog =
       kind === 'link'
@@ -524,7 +530,7 @@ describe('a URL dialog describes its field only once there is something to say',
     if (dialog instanceof LinkEditor) {
       dialog.open(new DOMRect(0, 0, 10, 10), null);
     } else {
-      dialog.open(new DOMRect(0, 0, 10, 10), { src: '', alt: '' });
+      dialog.open(new DOMRect(0, 0, 10, 10), { src: '', alt: '', width: null });
     }
 
     const input = dialog.element.querySelector('input')!;
@@ -621,7 +627,7 @@ describe('a URL dialog describes its field only once there is something to say',
     if (dialog instanceof LinkEditor) {
       dialog.open(new DOMRect(0, 0, 10, 10), null);
     } else {
-      dialog.open(new DOMRect(0, 0, 10, 10), { src: '', alt: '' });
+      dialog.open(new DOMRect(0, 0, 10, 10), { src: '', alt: '', width: null });
     }
 
     expect(input.hasAttribute('aria-describedby')).toBe(false);

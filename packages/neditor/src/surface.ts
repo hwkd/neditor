@@ -16,12 +16,15 @@ export type { PortalTheme as NEditorTheme } from './ui/portal.ts';
 export type { OffsetRange } from './view/selection.ts';
 export type {
   FilesContext,
+  ImageUploader,
+  ImageValue,
   InsertBlocksOptions,
   InsertPoint,
   KeyContext,
   NEditorEvents,
   NEditorOptions,
   SelectionState,
+  UploadedImage,
 } from './editor.ts';
 
 /**
@@ -58,6 +61,7 @@ export {
   hiddenBlockIds,
   indentBlocks,
   isCodeLanguage,
+  isImageWidth,
   isLiteralType,
   isTableType,
   moveBlocks,
@@ -72,6 +76,9 @@ export {
   visibleBlocks,
   withHiddenDescendants,
 } from './model/document.ts';
+
+export type { OutlineEntry } from './model/outline.ts';
+export { headingOutline } from './model/outline.ts';
 
 export type { DocumentError, DocumentErrorCode, DocumentValidation } from './model/validate.ts';
 export { validateDocument } from './model/validate.ts';
@@ -138,5 +145,8 @@ export {
   parseRichTextFromHtml,
   renderRichText,
 } from './view/rich-dom.ts';
-export type { HtmlReadOptions } from './view/rich-dom.ts';
+export type { HtmlReadOptions, HtmlWriteOptions } from './view/rich-dom.ts';
+export type { CodeHighlighter, CodeToken } from './view/code-highlight.ts';
+export type { CodeLanguageOption } from './ui/code-languages.ts';
+export { DEFAULT_CODE_LANGUAGES } from './ui/code-languages.ts';
 export { sanitizeImageUrl, sanitizeUrl } from './util/url.ts';

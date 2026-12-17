@@ -23,6 +23,8 @@ const hooks: RendererHooks = {
   onToggleCollapsed: () => {},
   onPickIcon: () => {},
   onEditImage: () => {},
+  onPickLanguage: () => {},
+  onHighlightError: () => {},
 };
 
 let root: HTMLElement;

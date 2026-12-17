@@ -12,7 +12,8 @@
   "dependencies": {
     "@neditor/core": "workspace:*",
     "astro": "catalog:",
-    "katex": "catalog:"
+    "katex": "catalog:",
+    "prismjs": "catalog:"
   },
   "devDependencies": {
     "@astrojs/check": "catalog:",
