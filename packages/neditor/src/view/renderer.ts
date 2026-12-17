@@ -662,6 +662,12 @@ export class Renderer {
       picker.append(option);
     }
 
+    // As the default too, which is what the reset of a form around the editor
+    // goes back to.
+    for (const option of picker.options) {
+      option.toggleAttribute('selected', option.value === language);
+    }
+
     if (picker.value !== language) {
       picker.value = language;
     }

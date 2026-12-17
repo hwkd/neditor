@@ -40,6 +40,7 @@ const TOKEN_TYPE = /^[a-z][a-z0-9-]{0,31}$/;
 
 /** The global a window names its highlights in, where it has one. */
 interface HighlightWindow {
+  readonly StaticRange?: new (init: StaticRangeInit) => StaticRange;
   readonly CSS?: { readonly highlights?: Map<string, Set<AbstractRange>> };
   readonly Highlight?: new () => Set<AbstractRange>;
 }
@@ -81,14 +82,16 @@ function textNodesOf(host: Element): { node: Text; start: number; end: number }[
  * adds its ranges to the same named highlights and takes away only its own.
  */
 export class CodePainter {
-  readonly #registry: Map<string, Set<AbstractRange>> | null;
+  #registry: Map<string, Set<AbstractRange>> | null;
   readonly #Highlight: (new () => Set<AbstractRange>) | null;
-  readonly #painted = new Map<Element, { name: string; range: Range }[]>();
+  readonly #StaticRange: (new (init: StaticRangeInit) => StaticRange) | null;
+  readonly #painted = new Map<Element, { name: string; range: StaticRange }[]>();
 
   constructor(view: Window | null) {
     const window = view as unknown as HighlightWindow | null;
     this.#Highlight = window?.Highlight ?? null;
-    this.#registry = (this.#Highlight && window?.CSS?.highlights) ?? null;
+    this.#StaticRange = window?.StaticRange ?? null;
+    this.#registry = (this.#Highlight && this.#StaticRange && window?.CSS?.highlights) ?? null;
   }
 
   /** Whether this browser can colour code at all: if not, nothing is asked for. */
@@ -102,7 +105,7 @@ export class CodePainter {
 
     const registry = this.#registry;
 
-    if (!registry || !this.#Highlight || tokens.length === 0) {
+    if (!registry || !this.#Highlight || !this.#StaticRange || tokens.length === 0) {
       return;
     }
 
@@ -120,7 +123,7 @@ export class CodePainter {
           TOKEN_TYPE.test(token.type),
       )
       .sort((a, b) => a.start - b.start);
-    const painted: { name: string; range: Range }[] = [];
+    const painted: { name: string; range: StaticRange }[] = [];
     let first = 0;
 
     for (const token of ordered) {
@@ -142,9 +145,16 @@ export class CodePainter {
         continue;
       }
 
-      const range = host.ownerDocument.createRange();
-      range.setStart(from.node, Math.max(0, token.start - from.start));
-      range.setEnd(to.node, Math.max(0, token.end - to.start));
+      // Static: a live range collapses when a move takes the block out of the
+      // page and puts it back, which left the code in one colour, and each one
+      // is updated by the browser on every change to the page, which made a
+      // document's mount cost its blocks times its tokens.
+      const range = new this.#StaticRange({
+        startContainer: from.node,
+        startOffset: Math.max(0, token.start - from.start),
+        endContainer: to.node,
+        endOffset: Math.max(0, token.end - to.start),
+      });
 
       const name = `neditor-code-${token.type}`;
       let highlight = registry.get(name);
@@ -183,5 +193,8 @@ export class CodePainter {
     for (const host of [...this.#painted.keys()]) {
       this.clear(host);
     }
+
+    // A highlighter that destroys the editor is answered after this.
+    this.#registry = null;
   }
 }

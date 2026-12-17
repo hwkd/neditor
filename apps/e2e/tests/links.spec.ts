@@ -241,12 +241,21 @@ test.describe('07 · links', () => {
           { id: 'end', type: 'heading2', depth: 0, content: [{ text: 'The end' }] },
         ],
       });
+      await page.evaluate(() => {
+        document.documentElement.style.scrollBehavior = 'smooth';
+        // Room below the heading for it to reach the top.
+        document.body.style.paddingBottom = '1000px';
+      });
       await editor
         .content('go')
         .locator('a')
         .click(editable ? { modifiers: [MOD] } : {});
       await expect(editor.content('end')).toBeInViewport();
       await expect(editor.content('end')).toBeFocused();
+      // At the window's top, on a page that scrolls smoothly too.
+      const top = (): Promise<number> =>
+        editor.content('end').evaluate((heading) => heading.getBoundingClientRect().top);
+      await expect.poll(async () => Math.abs(await top()) < 30).toBe(true);
       expect(context.pages()).toHaveLength(1);
       expect(new URL(page.url()).hash).toBe('');
     });

@@ -454,13 +454,20 @@ export const NEDITOR_STYLES: string = `
   content: none;
 }
 
+/* In em, as the list in it is, with room for the list at its smallest: in rem
+   both shrank on a page with the 62.5% root, and the list cut its own text. */
+.neditor-block__pre[data-neditor-picker] {
+  padding-top: max(2em, 30px);
+}
+
 .neditor-block__language {
   position: absolute;
-  top: 0.25rem;
+  /* A quarter and one and a half of the block's em: this font is 0.75 of it. */
+  top: 0.3333em;
   /* Its text in line with the code below: the edge hangs out. */
   inset-inline-start: calc(0.75rem - 1px);
   max-width: calc(100% - 1.5rem);
-  height: 1.5rem;
+  height: max(2em, 24px);
   /* Every engine's own list button pads its text by the 4px the edge hangs out. */
   padding: 0;
   border: 1px solid transparent;
@@ -482,6 +489,8 @@ export const NEDITOR_STYLES: string = `
 /* iOS Safari zooms the page in on a focused field under 16px, a list too. */
 @media (pointer: coarse) {
   .neditor-block__language {
+    top: 0.25em;
+    height: max(1.5em, 24px);
     font-size: 1em;
   }
 }

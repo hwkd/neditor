@@ -111,12 +111,14 @@ const IMAGE_LINE = /^!\[((?:\\.|[^\]\n\\])*)\]\((?:<([^<>\n]*)>|((?:[^\s<][^\s]*
 const IMAGE_TAG_LINE = /^<img((?:\s+[a-z][a-z-]*="[^"<>]*")+)\s*\/?>$/i;
 const TAG_ATTRIBUTE = /([a-z][a-z-]*)="([^"<>]*)"/gi;
 
-/** The four characters a tag's attribute has to spell as a reference. */
+/** The four characters a tag's attribute has to spell as a reference, and the one others do. */
 const ATTRIBUTE_REFERENCES: Readonly<Record<string, string>> = {
   '&amp;': '&',
   '&quot;': '"',
   '&lt;': '<',
   '&gt;': '>',
+  '&#39;': "'",
+  '&apos;': "'",
 };
 
 /**
@@ -143,7 +145,10 @@ function imageFromTag(line: string): { src: string; alt: string; width?: number 
     if (!attributes.has(key)) {
       attributes.set(
         key,
-        value!.replace(/&(?:amp|quot|lt|gt);/g, (reference) => ATTRIBUTE_REFERENCES[reference]!),
+        value!.replace(
+          /&(?:amp|quot|lt|gt|#39|apos);/g,
+          (reference) => ATTRIBUTE_REFERENCES[reference]!,
+        ),
       );
     }
   }

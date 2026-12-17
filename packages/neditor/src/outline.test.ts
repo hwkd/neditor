@@ -41,6 +41,19 @@ describe('headingOutline', () => {
     ).toEqual(['install--run-v20', 'über-uns', '安装-指南', 'snake_case--dash', 'section']);
   });
 
+  test('a number that is no digit is taken out, as GitHub takes it', () => {
+    expect(
+      headingOutline(
+        ['H₂O', 'C² area', '½ cup', 'Part Ⅳ', '١٢'].map((value, index) => ({
+          id: `n${index}`,
+          type: 'heading1' as const,
+          depth: 0,
+          content: [{ text: value }],
+        })),
+      ).map((entry) => entry.slug),
+    ).toEqual(['ho', 'c-area', '-cup', 'part-ⅳ', '١٢']);
+  });
+
   test('no two headings share a slug, a numbered one of their own included', () => {
     expect(slugs('Install', 'Install', 'Install 1', 'Install')).toEqual([
       'install',

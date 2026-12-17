@@ -157,7 +157,7 @@ import {
   isShadowRoot,
 } from './util/dom.ts';
 import { codePointStart, farUnit, graphemeEnd, graphemeStart } from './util/grapheme.ts';
-import { sanitizeImageUrl, sanitizeUrl } from './util/url.ts';
+import { sanitizeImageUrl, sanitizeReadImageUrl, sanitizeUrl } from './util/url.ts';
 
 export interface NEditorOptions {
   /** Mount point, or a selector resolved against `document`. */
@@ -267,7 +267,7 @@ export interface NEditorOptions {
    * {@link NEditor.insertBlocks} at `context.at` once an image is read or
    * uploaded. Return anything else and the editor goes on as if there were no
    * hook: it reads the HTML and plain text beside the files, and inserts
-   * nothing for the files themselves.
+   * nothing for the files themselves, unless `uploadImage` takes them.
    *
    * Called only in an editable editor, and only when there are files. With a
    * hook set, a drag carrying files is accepted anywhere over the editor, so a
@@ -835,6 +835,30 @@ function hasGenericRole(element: HTMLElement): boolean {
  */
 const OWN_CLIPBOARD_TYPE = 'application/x-neditor';
 
+/** An upload begun in the image popover (`#uploads`). */
+interface ImageUpload {
+  /**
+   * What is in no document yet: what had been typed in the popover when it
+   * closed, and a width for an image that has no source to have one with.
+   */
+  typed: Partial<ImageEditorValue>;
+  /**
+   * The source it gave its block, where it landed in the open popover: until
+   * that closes and what was typed there is in the document (`#keepTyped`).
+   */
+  landed: string | null;
+}
+
+/** A width the image block cannot hold before its upload gives it a source. */
+const widthAhead = (block: Block, width: number | null | undefined): Partial<ImageEditorValue> =>
+  block.src || width === undefined ? {} : { width };
+
+const imageValueOf = (block: Block): ImageEditorValue => ({
+  src: block.src ?? '',
+  alt: block.alt ?? '',
+  width: block.width ?? null,
+});
+
 /** A caret a read-only switch took off its block; see `#lockedCaret`. */
 interface LockedCaret {
   readonly blockId: string;
@@ -1143,6 +1167,9 @@ const OPPOSITE_TEXT = {
  * text, becomes a drag rather than a click.
  */
 const DRAG_THRESHOLD_PX = 4;
+
+/** How often an upload that has landed asks whether the reader is at rest (`#atRest`). */
+const AT_REST_POLL_MS = 50;
 
 /** How long a touch must rest on a block before it selects it. */
 const LONG_PRESS_MS = 500;
@@ -2242,11 +2269,22 @@ export class NEditor {
   /** The host's `onFiles`, offered the files of a paste or a drop. */
   readonly #onFiles: NEditorOptions['onFiles'];
   readonly #uploadImage: ImageUploader | undefined;
+  /** The upload each image block is waiting for, from its popover. */
+  readonly #uploads = new Map<string, ImageUpload>();
   /**
-   * The upload under way for each image block, from its popover. `draft` is
-   * what the popover's fields held when it was closed over it.
+   * Counts the pastes and drops that uploaded images, and says which added a
+   * block and what it was aimed at, for as long as any of them is on its way
+   * (`#uploading`).
    */
-  readonly #uploads = new Map<string, { draft: ImageEditorValue | null }>();
+  #uploadOrder = 0;
+  #uploading = 0;
+  readonly #placedUploads = new Map<string, { order: number; aim: string | undefined }>();
+  /**
+   * Counts the `setDocument` calls that kept none of the old block ids, which
+   * is a host opening another document: one whose images, pasted into the last
+   * one, are still on their way must not get them.
+   */
+  #documentsOpened = 0;
   /** The host's `onKeyDown`, offered each key first. */
   readonly #onKeyDown: NEditorOptions['onKeyDown'];
   readonly #useToolbar: boolean;
@@ -2450,8 +2488,6 @@ export class NEditor {
    * model is only read back once the candidate is committed.
    */
   #composing = false;
-  /** What `#composed` is holding until the composition is over. */
-  readonly #composedWaiters: (() => void)[] = [];
   /** The press under way opened a native list (a code block's language picker). */
   #pickerPress = false;
 
@@ -2652,8 +2688,8 @@ export class NEditor {
     this.#imageEditor = new ImageEditor(
       this.#document,
       {
-        onApply: (value) => {
-          this.#applyImage(value);
+        onApply: () => {
+          this.#applyImage();
         },
         onRemove: () => {
           this.#removeImage();
@@ -2666,6 +2702,9 @@ export class NEditor {
           }
 
           this.#closeImageEditor();
+        },
+        onListPress: () => {
+          this.#forgetListPress();
         },
         ...(this.#uploadImage ? { onUpload: (file) => void this.#uploadInto(file) } : {}),
       },
@@ -3047,6 +3086,14 @@ export class NEditor {
     const tableShown = this.#tableToolbar.isOpen || this.#tableToolbarScrolledAway;
     const pending = this.#pending;
     this.#blocks = keepUnchanged(previous, normalizeDocument(doc).blocks);
+
+    const before = new Set(previous.map((block) => block.id));
+
+    if (!this.#blocks.some((block) => before.has(block.id))) {
+      this.#documentsOpened += 1;
+      this.#placedUploads.clear();
+    }
+
     this.#pending = null;
     this.#typingOver = null;
     // The run of ↑/↓ was through the document being replaced.
@@ -4445,6 +4492,30 @@ export class NEditor {
       return false;
     }
 
+    // A source given here is newer than a file still on its way to the block;
+    // any other field is newer than what was typed beside that file.
+    const upload = this.#uploads.get(id);
+
+    if (image.src !== undefined) {
+      this.#uploads.delete(id);
+
+      if (this.#imageContext === id) {
+        this.#imageEditor.setUploading(false);
+      }
+    } else if (upload) {
+      const { alt: typedAlt, width: typedWidth, ...typed } = upload.typed;
+
+      upload.typed = {
+        ...typed,
+        ...(image.alt !== undefined || typedAlt === undefined ? {} : { alt: typedAlt }),
+        ...(image.width !== undefined
+          ? widthAhead(block, width)
+          : typedWidth === undefined
+            ? {}
+            : { width: typedWidth }),
+      };
+    }
+
     this.#commit(setImage(this.#blocks, id, { src, alt: image.alt ?? block.alt ?? '', width }));
 
     return true;
@@ -4502,7 +4573,6 @@ export class NEditor {
     }
 
     this.#destroyed = true;
-    this.#releaseComposed();
     this.#typingOver = null;
     this.#goal = null;
     this.#root.removeEventListener('compositionstart', this.#handleCompositionStart);
@@ -6840,25 +6910,37 @@ export class NEditor {
   #imageContext: string | null = null;
 
   #openImageEditor(id: string, anchor: HTMLElement): void {
-    if (!this.#editable) {
-      return;
+    if (this.#imageEditor.isOpen) {
+      this.#closeImageEditor(false);
     }
+
+    // The press of this very click closed the popover, and what had been typed
+    // in it was waiting for that press to end.
+    this.#keepTyped(id);
 
     const block = findBlock(this.#blocks, id);
 
-    if (!block || block.type !== 'image') {
+    if (block?.type !== 'image' || !this.#canEdit()) {
       return;
     }
 
+    const upload = this.#uploads.get(id);
+    const typed = upload?.typed;
+
+    if (upload) {
+      upload.typed = {};
+    }
+
     this.#imageContext = id;
-    this.#imageEditor.setUploading(this.#uploads.has(id));
+    this.#imageEditor.setUploading(upload !== undefined);
     this.#toolbar.hide();
     this.#tableToolbar.hide();
     this.#syncPortalDirection();
     this.#imageEditor.open(
       anchor.getBoundingClientRect(),
-      { src: block.src ?? '', alt: block.alt ?? '', width: block.width ?? null },
+      imageValueOf(block),
       pinAnchor(anchor),
+      typed,
     );
   }
 
@@ -6866,23 +6948,46 @@ export class NEditor {
    * Uploads the file chosen in the image popover, and gives its block the
    * picture when it lands -- with the popover open or closed by then, since a
    * reader who went on writing still chose it. The alt text and width are
-   * those in the popover's fields. Escape, Apply, Remove or a second upload
-   * for the block before then drops this one.
+   * those in the popover's fields. Escape, Remove, another source or a second
+   * upload for the block before then drops this one.
+   *
+   * An open popover stays open, with focus and its fields as they are: the
+   * reader is typing the alt text there, and closed under them the rest of it
+   * went into the caption. What they type after this is kept when they leave
+   * (`#closeImageEditor`).
    */
   async #uploadInto(file: File): Promise<void> {
     const id = this.#imageContext;
+    const last = id ? this.#uploads.get(id) : undefined;
+
+    // A second file for a popover the first landed in: what was typed since
+    // must not depend on this one's success.
+    if (id && last?.landed != null) {
+      last.typed = this.#imageEditor.typed;
+      this.#keepTyped(id);
+
+      const block = findBlock(this.#blocks, id);
+
+      if (block && this.#imageContext === id) {
+        this.#imageEditor.show(imageValueOf(block));
+      }
+    }
 
     if (!id || !this.#canEdit()) {
       return;
     }
 
-    const upload: { draft: ImageEditorValue | null } = { draft: null };
+    const upload: ImageUpload = { typed: {}, landed: null };
     this.#uploads.set(id, upload);
-    this.#imageEditor.setUploading(true);
-    this.#announce(this.#labels.imageUploading);
+
+    if (this.#imageContext === id) {
+      this.#imageEditor.setUploading(true);
+    }
+
+    this.#announce(formatLabel(this.#labels.imagesUploading, { count: 1 }));
 
     const image = await this.#upload(file);
-    await this.#composed();
+    await this.#atRest();
 
     if (this.#destroyed || this.#uploads.get(id) !== upload) {
       return;
@@ -6907,29 +7012,36 @@ export class NEditor {
       return;
     }
 
-    const draft = (open ? this.#imageEditor.draft : upload.draft) ?? null;
-    const focused = this.#imageEditor.hasFocus;
+    const value = {
+      ...imageValueOf(block),
+      ...upload.typed,
+      ...(open ? this.#imageEditor.typed : {}),
+      src: image.src,
+    };
+    value.alt ||= image.alt;
+    upload.typed = {};
 
     if (open) {
-      this.#closeImageEditor(false);
+      upload.landed = image.src;
+      this.#uploads.set(id, upload);
+      this.#imageEditor.show(value);
     }
 
-    this.#commit(
-      setImage(this.#blocks, id, {
-        src: image.src,
-        alt: draft?.alt || image.alt,
-        width: draft?.width ?? null,
-      }),
-      null,
-      this.#snapshotAt(block),
-    );
+    this.#commit(setImage(this.#blocks, id, value), null, this.#snapshotAt(block));
     this.#announce(formatLabel(this.#labels.imagesUploaded, { count: 1 }));
 
-    // To the caption, as Apply leaves it: the popover held focus, and closed
-    // it would be left on the page.
-    if (focused) {
-      this.focus(id, CARET_END);
+    if (open && this.#imageContext === id) {
+      // The button the popover was opened from went with the empty image.
+      const anchor = this.#renderer
+        .getView(id)
+        ?.root.querySelector<HTMLElement>('.neditor-image button');
+
+      if (anchor) {
+        this.#imageEditor.pinTo(pinAnchor(anchor));
+      }
     }
+
+    this.#followGround(false);
   }
 
   /** The host's `uploadImage` for one file: the image, or null where it failed. */
@@ -6937,7 +7049,9 @@ export class NEditor {
     try {
       const answer = await this.#uploadImage?.(file);
       const { src, alt } = typeof answer === 'string' ? { src: answer, alt: '' } : (answer ?? {});
-      const url = typeof src === 'string' ? sanitizeImageUrl(src) : null;
+      // Read as content is: `x.png` is a file name here, not the host
+      // `https://x.png/` a reader typing it would mean.
+      const url = typeof src === 'string' ? sanitizeReadImageUrl(src) : null;
 
       if (!url) {
         throw new Error('[neditor] `uploadImage` answered no URL an image can have.');
@@ -6956,24 +7070,19 @@ export class NEditor {
   }
 
   /**
-   * Waits out a composition. An edit made under one records the half-composed
-   * word as the state undo returns to.
+   * Waits until the reader has no composition and no drag under way. An edit
+   * made under the one records the half-composed word as the state undo
+   * returns to, and under the other ends the drag where it was.
+   *
+   * Asked again on a timer, since neither has one event that ends it: a
+   * composition whose host a render took away has no `compositionend`, and a
+   * drag ends at a release, a cancel, Escape, a lock or a new document.
    */
-  async #composed(): Promise<void> {
-    while (this.#composing && !this.#destroyed) {
+  async #atRest(): Promise<void> {
+    while ((this.#composing || this.#drag || this.#textDrag) && !this.#destroyed) {
       await new Promise<void>((resolve) => {
-        this.#composedWaiters.push(resolve);
+        (this.#document.defaultView ?? globalThis).setTimeout(resolve, AT_REST_POLL_MS);
       });
-    }
-  }
-
-  /**
-   * Lets `#composed` ask again. Called where a composition ends, which is not
-   * only at its `compositionend`: one whose host a render took away has none.
-   */
-  #releaseComposed(): void {
-    for (const resolve of this.#composedWaiters.splice(0)) {
-      resolve();
     }
   }
 
@@ -6984,7 +7093,8 @@ export class NEditor {
    * Not where the payload says something besides: an application that copies
    * text or a table puts a picture of it on the clipboard too. An image copied
    * from a page comes with HTML that is nothing but its `<img>`, and there the
-   * file is the one to keep: the address is someone else's.
+   * file is the one to keep: the address is someone else's. Unless the HTML
+   * holds more pictures than there are files, and some would be lost.
    */
   #takeImageFiles(data: DataTransfer, at: () => InsertPoint | null): boolean {
     const files = this.#uploadImage
@@ -6998,38 +7108,71 @@ export class NEditor {
     const html = data.getData('text/html');
     const read = html === '' ? [] : blocksFromHtml(this.#document, html);
 
-    if (read.length === 0 ? data.getData('text/plain').trim() !== '' : !read.every(isBareImage)) {
+    if (
+      read.length === 0
+        ? data.getData('text/plain').trim() !== ''
+        : read.length > files.length || !read.every(isBareImage)
+    ) {
       return false;
     }
 
-    void this.#uploadFiles(files, at());
+    // One picture to a file, or there is no telling whose alt text is whose.
+    const alts = read.length === files.length ? read.map((block) => block.alt ?? '') : [];
+
+    void this.#uploadFiles(files, at(), alts);
 
     return true;
   }
 
-  /** Uploads files together and adds them, in order, as one undo step. */
-  async #uploadFiles(files: readonly File[], at: InsertPoint | null): Promise<void> {
+  /**
+   * Uploads files together and adds them, in order, as one undo step. `alts`
+   * is the alt text each came with, for one the uploader gives none.
+   */
+  async #uploadFiles(
+    files: readonly File[],
+    at: InsertPoint | null,
+    alts: readonly string[],
+  ): Promise<void> {
+    const order = (this.#uploadOrder += 1);
+    const opened = this.#documentsOpened;
+
+    // None to race: what landed before is a picture like any other.
+    if (this.#uploading === 0) {
+      this.#placedUploads.clear();
+    }
+
+    this.#uploading += 1;
+
     this.#announce(formatLabel(this.#labels.imagesUploading, { count: files.length }));
 
     const images = await Promise.all(files.map((file) => this.#upload(file)));
-    await this.#composed();
+    await this.#atRest();
+    this.#uploading -= 1;
 
     if (this.#destroyed) {
       return;
     }
 
-    const landed = images.filter((image) => image !== null);
+    // Not into another document (`#documentsOpened`): nobody pasted it there.
+    const landed =
+      this.#canEdit() && opened === this.#documentsOpened
+        ? images.flatMap((image, index) =>
+            image ? [{ src: image.src, alt: image.alt || (alts[index] ?? '') }] : [],
+          )
+        : [];
+    const lost = files.length - landed.length;
 
-    if (landed.length > 0 && this.#canEdit()) {
-      this.#placeImages(landed, at?.blockId);
-      this.#announce(formatLabel(this.#labels.imagesUploaded, { count: landed.length }));
+    if (landed.length > 0) {
+      this.#placeImages(landed, at?.blockId, order);
     }
 
-    const lost = this.#canEdit() ? files.length - landed.length : files.length;
-
-    if (lost > 0) {
-      this.#announce(formatLabel(this.#labels.imagesNotUploaded, { count: lost }));
-    }
+    // As one: the live region keeps only its last write.
+    this.#announce(
+      joinSentences(
+        landed.length > 0 ? formatLabel(this.#labels.imagesUploaded, { count: landed.length }) : '',
+        lost > 0 ? formatLabel(this.#labels.imagesNotUploaded, { count: lost }) : '',
+      ),
+    );
   }
 
   /**
@@ -7039,17 +7182,43 @@ export class NEditor {
    * The reader has gone on since: the caret is theirs, so unlike
    * `insertBlocks` this moves neither it nor the page, and it never splits the
    * text the paste was made in. Aimed at an empty paragraph, the images go
-   * above it, which leaves the reader on the empty line below them.
+   * above it, which leaves the reader on the empty line below them. Pictures
+   * pasted at one place while others were on their way stand in the order they
+   * were pasted in (`order`), whichever landed first, as long as the block they
+   * were aimed at is there.
    */
-  #placeImages(images: readonly { src: string; alt: string }[], blockId: string | undefined): void {
+  #placeImages(
+    images: readonly { src: string; alt: string }[],
+    blockId: string | undefined,
+    order: number,
+  ): void {
     const found = blockId === undefined ? -1 : findBlockIndex(this.#blocks, blockId);
     const anchor = this.#blocks[found];
     const above = anchor?.type === 'paragraph' && isRichEmpty(anchor.content);
-    const index = !anchor
+    let index = !anchor
       ? this.#blocks.length
       : above
         ? found
         : found + 1 + descendantsOf(this.#blocks, anchor.id).length;
+
+    // Aimed at a picture of this batch is aimed where that one was: files
+    // dropped one by one below the document each find the last one there.
+    const aim = this.#placedUploads.get(blockId ?? '')?.aim ?? blockId;
+    // The order of the picture at `at`, where it was aimed at this same place.
+    const orderAt = (at: number): number => {
+      const placed = this.#placedUploads.get(this.#blocks[at]?.id ?? '');
+
+      return placed?.aim === aim ? (placed?.order ?? order) : order;
+    };
+
+    while (orderAt(index) < order) {
+      index += 1;
+    }
+
+    while (orderAt(index - 1) > order) {
+      index -= 1;
+    }
+
     const created = images.map(({ src, alt }) => ({
       ...createBlock('image', [], anchor?.depth ?? 0),
       src,
@@ -7063,16 +7232,44 @@ export class NEditor {
         created.map((block) => block.id),
       ),
     );
+
+    for (const { id } of created) {
+      this.#placedUploads.set(id, { order, aim });
+    }
+
+    this.#followGround(false);
   }
 
-  #applyImage({ src, alt, width }: ImageEditorValue): void {
+  #applyImage(): void {
     const id = this.#imageContext;
-    const url = sanitizeImageUrl(src);
+    const block = id ? findBlock(this.#blocks, id) : undefined;
 
-    if (!id || !this.#canEdit()) {
+    if (!id || !block || !this.#canEdit()) {
       this.#closeImageEditor();
       return;
     }
+
+    // A field nobody typed in is the document's, which a host or a peer can
+    // have changed under the popover.
+    const upload = this.#uploads.get(id);
+    const { src, alt, width } = { ...imageValueOf(block), ...this.#imageEditor.typed };
+
+    // With a file on its way, an empty or unchanged URL is no other source:
+    // the reader is done with the alt text, and the picture still lands.
+    if (upload && upload.landed === null && (src === '' || src === (block.src ?? ''))) {
+      this.#closeImageEditor();
+      upload.typed = widthAhead(block, upload.typed.width);
+      this.#commit(setImage(this.#blocks, id, { src: block.src ?? '', alt, width }));
+      this.focus(id, CARET_END);
+      return;
+    }
+
+    if (src === '') {
+      this.#removeImage();
+      return;
+    }
+
+    const url = sanitizeImageUrl(src);
 
     if (!url) {
       this.#imageEditor.markInvalid();
@@ -7091,23 +7288,43 @@ export class NEditor {
    */
   #removeImage(): void {
     const id = this.#imageContext;
+
+    if (id) {
+      this.#uploads.delete(id);
+    }
+
     this.#closeImageEditor();
 
     if (!id || !this.#canEdit()) {
       return;
     }
 
-    this.#uploads.delete(id);
     this.#commit(setBlockType(this.#blocks, id, 'paragraph'));
     this.focus(id, 0);
   }
 
+  /**
+   * Closes the popover. What was typed beside an upload outlives it: for one
+   * on its way, until it lands (`draft`); for one that landed in the open
+   * popover, as an edit of its own, since the reader cannot know which of it
+   * the landing took. Escape, Apply and Remove have said what is kept, and
+   * take the block's entry away first.
+   */
   #closeImageEditor(restoreFocus = true): void {
     const id = this.#imageContext;
     const upload = id ? this.#uploads.get(id) : undefined;
 
-    if (upload) {
-      upload.draft = this.#imageEditor.draft;
+    if (id && upload) {
+      upload.typed = { ...upload.typed, ...this.#imageEditor.typed };
+
+      if (upload.landed !== null) {
+        // The press that closed it can be the start of a drag.
+        void this.#atRest().then(() => {
+          if (this.#uploads.get(id) === upload) {
+            this.#keepTyped(id);
+          }
+        });
+      }
     }
 
     this.#imageEditor.close();
@@ -7118,6 +7335,46 @@ export class NEditor {
     if (id && restoreFocus) {
       this.focus(id, CARET_END);
     }
+  }
+
+  /**
+   * Puts in the document what was typed in an image's popover after its upload
+   * landed there: the alt text and the width, each only where it was typed, so
+   * one a host or a peer has set since stands. Nothing where no upload landed,
+   * or where the block has another picture by now.
+   */
+  #keepTyped(id: string): void {
+    const upload = this.#uploads.get(id);
+
+    if (!upload || upload.landed === null) {
+      return;
+    }
+
+    this.#uploads.delete(id);
+
+    const block = findBlock(this.#blocks, id);
+    const { alt, width } = upload.typed;
+
+    if (
+      (alt === undefined && width === undefined) ||
+      block?.type !== 'image' ||
+      block.src !== upload.landed ||
+      !this.#canEdit()
+    ) {
+      return;
+    }
+
+    const value = imageValueOf(block);
+
+    this.#commit(
+      setImage(this.#blocks, id, {
+        ...value,
+        alt: alt ?? value.alt,
+        width: width === undefined ? value.width : width,
+      }),
+      null,
+      this.#snapshotAt(block),
+    );
   }
 
   /* ------------------------------------------------------------ tables -- */
@@ -8802,14 +9059,21 @@ export class NEditor {
     }
   };
 
+  /** A press that opened a native list is no gesture of the editor's (`#pickerPress`). */
+  #forgetListPress(): void {
+    this.#pickerPress = true;
+    this.#pointerDown = false;
+    this.#pressInHere = false;
+    this.#textDrag = null;
+  }
+
   /** Remembers which block a text drag started in. */
   #handleRootPointerDown = (event: PointerEvent): void => {
-    this.#pickerPress = asElement(event.target)?.closest('select') != null;
+    // Asked here too: in a closed shadow root the document is not told of it.
+    this.#pickerPress ||= asElement(event.target)?.closest('select') != null;
 
     if (this.#pickerPress) {
-      this.#pointerDown = false;
-      this.#pressInHere = false;
-      this.#textDrag = null;
+      this.#forgetListPress();
       return;
     }
 
@@ -9416,9 +9680,14 @@ export class NEditor {
       return;
     }
 
+    const path = composedTargets(event);
+
     this.#lockEnded = false;
-    this.#pickerPress = false;
-    this.#pressInHere = this.#pressedHere(composedTargets(event));
+    // A native list -- a code block's, the image popover's, another editor's or
+    // the page's own -- is the browser's own window, and can swallow the
+    // release of the press that opens it.
+    this.#pickerPress = path.some((node) => asElement(node)?.localName === 'select');
+    this.#pressInHere = !this.#pickerPress && this.#pressedHere(path);
 
     if (this.#pressInHere) {
       this.#pointerDown = true;
@@ -10399,14 +10668,12 @@ export class NEditor {
           }
         : null;
       this.#composing = this.#composition !== null;
-      this.#releaseComposed();
 
       return;
     }
 
     this.#composing = false;
     this.#composition = null;
-    this.#releaseComposed();
   }
 
   /**
@@ -10776,6 +11043,14 @@ export class NEditor {
       return;
     }
 
+    this.#followGround();
+  };
+
+  /**
+   * Places every open portal against where its anchor is now: the ground
+   * under it was scrolled, or (not `scrolled`) an upload's picture landed.
+   */
+  #followGround(scrolled = true): void {
     // The slash menu and the format toolbar describe the caret, so they follow
     // it. Dismissing them instead lost the menu to the browser's own
     // scroll-into-view of the caret -- a few pixels, a frame after the `/` --
@@ -10824,6 +11099,8 @@ export class NEditor {
     // being typed was thrown away and the rest of it went into the prose, and
     // a click on a formula in a block the window cut never opened it, since
     // the click's own reveal scrolled.
+    // A picture landing is no sign the user has left: Safari gives a clicked
+    // button no focus, so the popover a file was chosen in holds none.
     for (const [dialog, close] of [
       [this.#linkEditor, (restore: boolean) => this.#closeLinkEditor(restore)],
       [this.#mathEditor, (restore: boolean) => this.#closeMathEditor(restore)],
@@ -10834,15 +11111,15 @@ export class NEditor {
         continue;
       }
 
-      if (!dialog.hasFocus) {
+      if (scrolled && !dialog.hasFocus) {
         close(false);
       } else if (!dialog.reposition()) {
         // Its anchor is gone. Hiding a dialog that holds focus would drop
         // focus on the body, so hand it back to the block if there is one.
-        close(true);
+        close(dialog.hasFocus);
       }
     }
-  };
+  }
 
   #handleCompositionStart = (event: CompositionEvent): void => {
     this.#composing = true;
@@ -10881,7 +11158,6 @@ export class NEditor {
    */
   #handleCompositionEnd = (event: CompositionEvent): void => {
     this.#composing = false;
-    this.#releaseComposed();
 
     const composition = this.#composition;
     this.#composition = null;
@@ -12429,8 +12705,6 @@ export class NEditor {
     const { id } = this.#blocks[index]!;
     const view = this.#renderer.getView(id);
 
-    view?.root.scrollIntoView?.({ block: 'start' });
-
     if (this.#editable) {
       this.focus(id, 0);
     } else if (view?.content) {
@@ -12442,6 +12716,10 @@ export class NEditor {
       content.addEventListener('blur', () => content.removeAttribute('tabindex'), { once: true });
       content.focus({ preventScroll: true });
     }
+
+    // After the focus, whose own reveal stops at the nearest edge and, on a
+    // page that scrolls smoothly, took over a scroll still under way.
+    view?.root.scrollIntoView?.({ block: 'start' });
 
     return true;
   }
@@ -13505,7 +13783,12 @@ export class NEditor {
     }
 
     if (this.#selected.size > 0) {
-      this.#handleBlockSelectionKeys(event);
+      // Focus put on a block's language list by a script or a screen reader
+      // leaves the selection on, and a letter there picks a language.
+      if (asElement(event.target)?.localName !== 'select') {
+        this.#handleBlockSelectionKeys(event);
+      }
+
       return;
     }
 

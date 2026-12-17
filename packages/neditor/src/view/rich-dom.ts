@@ -6653,7 +6653,8 @@ function pushImage(out: Block[], element: Element, depth: number): boolean {
   );
   block.src = src ?? '';
 
-  const width = Number(image?.getAttribute(IMAGE_WIDTH_ATTR) ?? Number.NaN);
+  const written = image?.getAttribute(IMAGE_WIDTH_ATTR) ?? '';
+  const width = /^\d{1,3}$/.test(written) ? Number(written) : null;
 
   if (src && isImageWidth(width)) {
     block.width = width;
@@ -9074,8 +9075,27 @@ export function parseInert(doc: Document, inert: Document, html: string): HTMLTe
 
   template.innerHTML = (policy ? policy.createHTML(html) : html) as string;
   disarmForms(template, html);
+  dropLanguagePickers(template, html);
 
   return template;
+}
+
+/** What the renderer names a code block's language list. */
+const PICKER_CLASS = 'neditor-block__language';
+
+/**
+ * Takes the language lists of a copied view out before anything reads it.
+ *
+ * `user-select: none` does not keep one out of Chromium's copy, and a drag
+ * that ends at the corner of a code block copies the list and no code: read,
+ * it was a code block holding the name of every language.
+ */
+function dropLanguagePickers(template: HTMLTemplateElement, html: string): void {
+  if (html.includes(PICKER_CLASS)) {
+    for (const picker of template.content.querySelectorAll(`select.${PICKER_CLASS}`)) {
+      picker.remove();
+    }
+  }
 }
 
 /** What any HTML that parses to a `<form>` holds: the start of its tag. */

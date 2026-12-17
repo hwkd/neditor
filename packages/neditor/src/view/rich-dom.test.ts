@@ -12796,3 +12796,28 @@ describe('foreign HTML is parsed through a policy of its own under Trusted Types
     }
   });
 });
+
+describe('a code block’s language list in a copy of the view', () => {
+  const PICKER =
+    '<select class="neditor-block__language"><option>Plain text</option><option>Bash</option></select>';
+  const code = (host: string): string =>
+    `<div class="neditor-block" data-block-type="code" data-block-id="c"><pre class="neditor-block__pre">${PICKER}${host}</pre></div>`;
+
+  test('a drag that ended at the block’s corner pastes no block of language names', () => {
+    expect(
+      blocksFromHtml(document, `<p>Above</p>${code('')}`).map((block) => block.content),
+    ).toEqual([[{ text: 'Above' }]]);
+  });
+
+  test('and one that took the code in pastes the code alone', () => {
+    expect(
+      blocksFromHtml(
+        document,
+        `<p>Above</p>${code('<code class="neditor-block__content">let x</code>')}`,
+      ).map((block) => [block.type, block.content]),
+    ).toEqual([
+      ['paragraph', [{ text: 'Above' }]],
+      ['code', [{ text: 'let x' }]],
+    ]);
+  });
+});

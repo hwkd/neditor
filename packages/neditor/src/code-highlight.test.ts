@@ -8,18 +8,26 @@ import { DEFAULT_CODE_LANGUAGES, createEditor, isCodeLanguage } from './index.ts
  * A host's `highlightCode`, painted by the CSS Custom Highlight API, and the
  * language picker.
  *
- * happy-dom has no such API, so `CSS.highlights` and `Highlight` are stood in
- * for here and the ranges are read back from them. That the browser paints
+ * happy-dom has no such API, so `CSS.highlights`, `Highlight` and `StaticRange`
+ * are stood in for here and the ranges are read back from them. That the browser paints
  * them in the theme's colours is pinned in `code.spec.ts`.
  */
 
-const registry = new Map<string, Set<Range>>();
+const registry = new Map<string, Set<StaticRange>>();
 const editors: NEditor[] = [];
 const priorCss = (window as { CSS?: object }).CSS;
 
 beforeEach(() => {
   vi.stubGlobal('CSS', { ...priorCss, highlights: registry });
-  vi.stubGlobal('Highlight', class extends Set<Range> {});
+  vi.stubGlobal('Highlight', class extends Set<StaticRange> {});
+  vi.stubGlobal(
+    'StaticRange',
+    class {
+      constructor(init: StaticRangeInit) {
+        Object.assign(this, init);
+      }
+    },
+  );
 });
 
 afterEach(() => {
@@ -58,7 +66,13 @@ const lets = (text: string): CodeToken[] =>
   }));
 
 const painted = (type = 'keyword'): string[] =>
-  [...(registry.get(`neditor-code-${type}`) ?? [])].map((range) => range.toString());
+  [...(registry.get(`neditor-code-${type}`) ?? [])].map((at) => {
+    const range = document.createRange();
+    range.setStart(at.startContainer, at.startOffset);
+    range.setEnd(at.endContainer, at.endOffset);
+
+    return range.toString();
+  });
 
 const pickerOf = (editor: NEditor): HTMLSelectElement | null =>
   editor.element.querySelector('select.neditor-block__language');
@@ -93,6 +107,27 @@ describe('highlightCode', () => {
       ['let z', { language: null }],
     ]);
     expect(painted()).toEqual(['let', 'let', 'let']);
+  });
+
+  // A live range is empty once the block is taken out and put back, and
+  // nothing asked again (CB6 moves one in a browser).
+  test('a block that moves keeps its colours', () => {
+    const editor = mount([code('a', 'let x'), code('b', 'x')], { highlightCode: lets });
+    editor.setDocument({ blocks: [code('b', 'x'), code('a', 'let x')] });
+    expect(painted()).toEqual(['let']);
+  });
+
+  test('a highlighter that destroys the editor leaves no colour behind', () => {
+    const made: { editor?: NEditor } = {};
+    made.editor = mount([code('a', 'x')], {
+      highlightCode: (text) => {
+        if (text.includes('let')) made.editor?.destroy();
+
+        return lets(text);
+      },
+    });
+    made.editor.setDocument({ blocks: [code('a', 'let x')] });
+    expect(registry.size).toBe(0);
   });
 
   test('leaves the text as one run in the page and in the document', () => {
@@ -217,6 +252,36 @@ describe('highlightCode', () => {
 });
 
 describe('the language picker', () => {
+  test('the reset of a form around the editor keeps the language', () => {
+    const form = document.createElement('form');
+    const host = document.createElement('div');
+    form.append(host);
+    document.body.append(form);
+    const editor = createEditor({
+      element: host,
+      doc: { blocks: [code('a', 'x', { language: 'ts' })] },
+    });
+    editors.push(editor);
+    const chosen = (): (string | null)[] =>
+      [...pickerOf(editor)!.querySelectorAll('option[selected]')].map((option) =>
+        option.getAttribute('value'),
+      );
+
+    // What a reset goes back to; happy-dom's own leaves a list as it is.
+    expect(chosen()).toEqual(['ts']);
+    pick(editor, 'css');
+    expect(chosen()).toEqual(['css']);
+  });
+
+  test('a letter on it picks a language, with blocks selected too', () => {
+    const editor = mount([code('a', 'x'), code('b', 'y')]);
+    editor.selectBlocks(['a', 'b']);
+    const key = new KeyboardEvent('keydown', { key: 'r', bubbles: true, cancelable: true });
+    pickerOf(editor)!.dispatchEvent(key);
+    expect(key.defaultPrevented).toBe(false);
+    expect(editor.getDocument().blocks.map((block) => block.id)).toEqual(['a', 'b']);
+  });
+
   test('every default language is one a block can name', () => {
     expect(DEFAULT_CODE_LANGUAGES.filter(({ value }) => !isCodeLanguage(value))).toEqual([]);
   });

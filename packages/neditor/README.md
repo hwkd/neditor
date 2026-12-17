@@ -1326,9 +1326,10 @@ Blocks keep their semantic element — a heading is an `<h1>`, a quote a
 overrides those with `role="textbox"`.
 
 **Keyboard.** Every control is reachable, as a tab stop or by a key. The toggle
-chevron, the callout icon and the image are real tab stops in every engine,
-WebKit included (the last two only while the editor is editable — read-only,
-they are `disabled` rather than stops that do nothing). The gutter's **+** and
+chevron, the callout icon, the image and a code block's language list are real
+tab stops in every engine, WebKit included (the last three only while the editor is editable — read-only,
+the icon and the image are `disabled` rather than stops that do nothing, and
+the list gives way to a label). The gutter's **+** and
 handle and an editable to-do's checkbox are not stops: `Enter`, `Escape`,
 `⌘`/`Ctrl`+`Shift`+`↑`/`↓` and `⌘`/`Ctrl`+`Enter` do their jobs. `F10` inside a
 table moves focus into the row/column toolbar, where `←`/`→` move between
@@ -1513,8 +1514,10 @@ reader announces the translation; only the glyph a sighted user reads stays
 English.
 
 The table toolbar's `⤫ row` and `⤫ column` **are** in `labels`, as
-`deleteRowGlyph` and `deleteColumnGlyph`, and so is the word printed in the
-corner of a code block that names no language, as `codeBlockLabel`.
+`deleteRowGlyph` and `deleteColumnGlyph`, and so is the corner of a code
+block: `codeLanguage` names the language list and `codeLanguageNone` is its
+entry for no language. `codeBlockLabel` is the word printed there instead,
+read-only or with `codeLanguages: []`, where the block names no language.
 
 Two other things are still missing, and you should decide whether they matter
 for your audience: list blocks are not wrapped in a real `<ul>`/`<ol>`, so the
@@ -1751,7 +1754,7 @@ own their children (below).
 
 **Converting a block** (`setBlockType`, the command menu) keeps its text where
 the new type can hold it, and nothing else of the old type: `checked`, `start`,
-`language`, `icon`, `collapsed`, `src`, `alt`, `rows` and `align` are dropped unless the new type holds
+`language`, `icon`, `collapsed`, `src`, `alt`, `width`, `rows` and `align` are dropped unless the new type holds
 them, and are not remembered (a to-do made a paragraph and a to-do again is
 unchecked).
 
@@ -1877,11 +1880,13 @@ createEditor({ element: '#editor', highlightCode });
   shows code in one colour.
 - **Types.** `comment`, `keyword`, `string`, `number`, `function` and `type` are
   coloured by the [theme tokens](#theming) of those names. Any other name of
-  lower-case letters, digits and `-` is yours to colour:
+  lower-case letters, digits and `-`, a letter first and 32 characters at most,
+  is yours to colour:
   `.neditor ::highlight(neditor-code-punctuation) { color: … }`. A highlight
   can set colours, backgrounds and text decoration, not weight or slant.
 - **When it runs.** For every code block drawn, and after each edit to one, with
-  the whole text: keep it quick. It must answer at once, so load a grammar first
+  the whole text: keep it quick. `language` is `null` where the block names none.
+  It must answer at once, so load a grammar first
   and hand the highlighter over with `editor.setHighlightCode(highlightCode)`;
   `null` takes the colours away.
 - `start` and `end` count UTF-16 units, as JavaScript strings do. A token out of
@@ -1931,11 +1936,11 @@ the end of the toggle's own text.
 
 ### Images
 
-An **image** carries `src` and `alt`, and its `content` is the caption — ordinary
-rich text, so it can hold links and formatting. Clicking the image (or the
+An **image** carries `src`, `alt` and, if set, `width`, and its `content` is the
+caption — ordinary rich text, so it can hold links and formatting. Clicking the image (or the
 placeholder on an empty one) opens a popover for the URL, the alt text and the
-width, with Apply and, for an image that has a source, Remove. `Enter` in either field
-applies. An empty URL, or Remove, turns the block into a paragraph holding its
+width, with Apply and, for an image that has a source, Remove. `Enter` in either
+text field applies. An empty URL (with no [upload](#uploading) under way), or Remove, turns the block into a paragraph holding its
 caption; a URL that is refused keeps the popover open, as in the link editor.
 
 The picture is an `<img>` in its own right, with the button that edits it laid
@@ -1994,19 +1999,23 @@ createEditor({
 ```
 
 - **In the popover**, a button picks a file. The reader can go on typing alt
-  text, or close the popover and write elsewhere: the picture lands in its block
-  when it is ready. `Escape`, or another source applied first, drops it.
+  text, apply it, or press elsewhere and write on: the picture lands in its
+  block when it is ready, and a popover still open then stays open. `Escape`,
+  Remove, or another source applied first, drops it.
 - **Pasted or dropped** image files are uploaded together and added as image
   blocks below the block they were aimed at (above it, where it is an empty
   line), as one undo step. The caret stays with the reader. If that block has
-  gone by then, they go to the end of the document.
+  gone by then, they go to the end of the document; if a `setDocument` kept none
+  of the document's block ids, it is another document, and they are reported as
+  not uploaded. Other files beside them are ignored.
 - A paste that holds text or markup as well is read as that: Word and Excel put a
   picture of the text on the clipboard beside it. An image copied from a web page
   is uploaded, rather than linked to someone else's server.
 - A rejection, or an answer an image cannot have as its source, is reported to
   `onError`, and said to the reader in the popover or the live region.
-- The type is whatever the reader's system says, and only files called
-  `image/…` are offered: check what arrives on the server, SVG above all.
+- The type is whatever the reader's system says. Only files called `image/…` are
+  taken from a paste or a drop, and the popover's button passes on any file the
+  reader chooses: check what arrives on the server, SVG above all.
 - For other files, or to decide case by case, use [`onFiles`](#files), which is
   asked first.
 
@@ -3062,7 +3071,7 @@ quote, and an icon that is not an emoji still names a callout.
 
 Tables are faithful in both formats — a GFM table pasted as plain text becomes a
 real table, cell formatting included, and a ragged one is squared off rather
-than rejected. An image keeps its source, alt text and caption in both. `colspan` and `rowspan` are
+than rejected. An image keeps its source, alt text, width and caption in both. `colspan` and `rowspan` are
 read: a merged cell is read in the column and row it starts in, and a column is
 one of the table's only where some cell starts in it, so a title or "no
 results" row with `colspan="100"` over two real columns pastes as two columns,

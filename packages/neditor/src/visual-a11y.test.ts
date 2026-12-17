@@ -319,7 +319,12 @@ describe('a URL or TeX field reads left to right in a right-to-left dialog', () 
    * its own (an empty value is the same as none), and inherits the dialog's.
    * Not `unicode-bidi: plaintext`: Firefox stops painting the placeholder.
    */
-  const hooks = { onApply: () => undefined, onRemove: () => undefined, onCancel: () => undefined };
+  const hooks = {
+    onApply: () => undefined,
+    onRemove: () => undefined,
+    onCancel: () => undefined,
+    onListPress: () => undefined,
+  };
   const at = new DOMRect(0, 0, 10, 10);
   const dirOf = (input: HTMLInputElement): string => input.getAttribute('dir') ?? '';
 
@@ -514,6 +519,7 @@ describe('a URL dialog describes its field only once there is something to say',
       onApply: () => dialog.markInvalid(),
       onRemove: () => undefined,
       onCancel: () => undefined,
+      onListPress: () => undefined,
     };
     const dialog: Dialog =
       kind === 'link'

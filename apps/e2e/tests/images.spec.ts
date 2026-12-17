@@ -201,7 +201,14 @@ test.describe('15 · images', () => {
       }
     }, src);
 
-  test('IU1 a file chosen in the popover is uploaded into its block', async ({ editor, page }) => {
+  /*
+   * R1-U-2: landing closed the popover under the reader, and the rest of the
+   * alt text was typed into the caption.
+   */
+  test('IU1 a file chosen in the popover lands without taking the keyboard', async ({
+    editor,
+    page,
+  }) => {
     await editor.load({ doc: 'image-empty', upload: true });
     await editor.clickControl(editor.block('img').locator('.neditor-image__placeholder'));
     const dialog = editor.portal('image-editor');
@@ -209,12 +216,43 @@ test.describe('15 · images', () => {
     await dialog.getByRole('button', { name: 'Upload a file' }).click();
     await (await chooser).setFiles(FILE);
     await expect(dialog.getByRole('button', { name: 'Uploading…' })).toBeVisible();
-    await dialog.getByRole('textbox', { name: 'Alt text' }).fill('A shot');
+    await dialog.getByRole('textbox', { name: 'Alt text' }).click();
+    await page.keyboard.type('A sh');
     await finishUpload(page, '/sample.png');
+    await expect(editor.block('img').locator('img')).toHaveAttribute('src', '/sample.png');
+    await expect(dialog.getByRole('textbox', { name: 'Image URL' })).toHaveValue('/sample.png');
+    await page.keyboard.type('ot');
+    await expect(dialog.getByRole('textbox', { name: 'Alt text' })).toHaveValue('A shot');
+    await page.keyboard.press('Enter');
 
     await expect(dialog).toBeHidden();
-    expect(await editor.blockData('img')).toMatchObject({ src: '/sample.png', alt: 'A shot' });
+    expect(await editor.blockData('img')).toMatchObject({
+      src: '/sample.png',
+      alt: 'A shot',
+      content: [],
+    });
     await expect(editor.root.locator('figcaption.neditor-block__content')).toBeFocused();
+  });
+
+  test('IU4 a press elsewhere keeps the alt text typed after it landed', async ({
+    editor,
+    page,
+  }) => {
+    await editor.load({ doc: 'image-empty', upload: true });
+    await editor.clickControl(editor.block('img').locator('.neditor-image__placeholder'));
+    const dialog = editor.portal('image-editor');
+    // By its button, which Safari gives no focus: the picture landing closed a
+    // popover that held none.
+    const chooser = page.waitForEvent('filechooser');
+    await dialog.getByRole('button', { name: 'Upload a file' }).click();
+    await (await chooser).setFiles(FILE);
+    await finishUpload(page, '/sample.png');
+    await expect(editor.block('img').locator('img')).toHaveAttribute('src', '/sample.png');
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('textbox', { name: 'Alt text' }).fill('A shot');
+    await page.mouse.click(1090, 790);
+    await expect(dialog).toBeHidden();
+    await expect.poll(async () => (await editor.blockData('img'))?.alt).toBe('A shot');
   });
 
   test('IU2 a failed upload says so and leaves the popover open', async ({ editor, page }) => {

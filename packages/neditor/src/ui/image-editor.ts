@@ -21,12 +21,25 @@ export interface ImageEditorValue {
 }
 
 export interface ImageEditorHooks {
-  onApply(value: ImageEditorValue): void;
+  /** The editor reads `typed`, an empty `src` included: only it knows of an upload. */
+  onApply(): void;
   onRemove(): void;
   onCancel(): void;
+  /** A press on the width list, whose release the browser may keep to itself. */
+  onListPress(): void;
   /** A file was chosen to upload. Left out, the dialog has no file button. */
   onUpload?(file: File): void;
 }
+
+/**
+ * As `draft` reads the fields back, so that a field nobody typed in equals it:
+ * a text input takes the line breaks out of its value.
+ */
+const asShown = ({ src, alt, width }: ImageEditorValue): ImageEditorValue => ({
+  src: src.replace(/[\r\n]/g, '').trim(),
+  alt: alt.replace(/[\r\n]/g, '').trim(),
+  width,
+});
 
 /** The widths the dialog offers, beside the picture's own and the one it has. */
 const WIDTHS = [25, 50, 75, 100];
@@ -42,7 +55,13 @@ export class ImageEditor {
   readonly #message: string;
   readonly #alt: HTMLInputElement;
   readonly #width: HTMLSelectElement;
+  /**
+   * In the page only while the dialog is open. A `<select>` anywhere after the
+   * editor, hidden or not, changes where Chromium's Tab goes once nothing
+   * tabbable is left: to `<body>`, out of a modal dialog the editor is in.
+   */
   readonly #widthField: HTMLElement;
+  readonly #row: HTMLElement;
   readonly #uploadButton: HTMLButtonElement | null = null;
   readonly #labels: NEditorLabels;
   readonly #removeButton: HTMLButtonElement;
@@ -50,6 +69,8 @@ export class ImageEditor {
 
   #open = false;
   #pin: AnchorPin | null = null;
+  /** What the block held when the fields were last filled from it (`typed`). */
+  #shown: ImageEditorValue = { src: '', alt: '', width: null };
 
   constructor(doc: Document, hooks: ImageEditorHooks, labels: NEditorLabels) {
     this.#hooks = hooks;
@@ -87,6 +108,9 @@ export class ImageEditor {
       if (event.key !== 'Escape') {
         event.stopPropagation();
       }
+    });
+    this.#width.addEventListener('pointerdown', () => {
+      this.#hooks.onListPress();
     });
     this.#widthField.append(labels.imageWidth, this.#width);
 
@@ -130,10 +154,10 @@ export class ImageEditor {
     this.#alert.className = 'neditor-live-region';
     this.#alert.setAttribute('role', 'alert');
 
-    const row = doc.createElement('div');
-    row.className = 'neditor-image-editor__row';
-    row.append(this.#alt, this.#widthField);
-    this.#element.append(this.#src, row, this.#error, actions, this.#alert);
+    this.#row = doc.createElement('div');
+    this.#row.className = 'neditor-image-editor__row';
+    this.#row.append(this.#alt);
+    this.#element.append(this.#src, this.#row, this.#error, actions, this.#alert);
   }
 
   get element(): HTMLElement {
@@ -148,15 +172,23 @@ export class ImageEditor {
     this.#element.dataset.neditorTheme = theme;
   }
 
-  open(anchor: DOMRect, value: ImageEditorValue, pin: AnchorPin | null = null): void {
+  /** `typed` is what was typed in an earlier opening and is in no document yet. */
+  open(
+    anchor: DOMRect,
+    value: ImageEditorValue,
+    pin: AnchorPin | null = null,
+    typed: Partial<ImageEditorValue> = {},
+  ): void {
     this.#pin = pin;
     this.#element.hidden = false;
     this.#open = true;
-    this.#src.value = value.src;
+    this.#shown = asShown(value);
+    this.#src.value = typed.src ?? value.src;
     this.#syncDirection();
     this.#clearInvalid();
-    this.#alt.value = value.alt;
-    this.#offerWidths(value.width);
+    this.#alt.value = typed.alt ?? value.alt;
+    this.#offerWidths(typed.width === undefined ? value.width : typed.width);
+    this.#row.append(this.#widthField);
     this.#removeButton.hidden = value.src.length === 0;
 
     positionPortal(this.#element, anchor, { prefer: 'below' });
@@ -172,6 +204,48 @@ export class ImageEditor {
     this.#open = false;
     this.#pin = null;
     this.#element.hidden = true;
+    this.#widthField.remove();
+  }
+
+  /**
+   * The block changed under the open dialog: shows what it holds now in every
+   * field that is empty or that nobody typed in. Focus and what the reader has
+   * typed stay, a URL of their own included.
+   */
+  show(value: ImageEditorValue): void {
+    const { src, alt, width } = this.typed;
+
+    if (!src) {
+      this.#src.value = value.src;
+      this.#syncDirection();
+    }
+
+    if (!alt) {
+      this.#alt.value = value.alt;
+    }
+
+    if (width === undefined) {
+      this.#offerWidths(value.width);
+    }
+
+    this.#shown = asShown(value);
+    this.#removeButton.hidden = value.src.length === 0;
+  }
+
+  /** Anchors the open dialog to another element: its own went with a render. */
+  pinTo(pin: AnchorPin): void {
+    this.#pin = pin;
+  }
+
+  /** The fields that differ from what the dialog showed there: what was typed. */
+  get typed(): Partial<ImageEditorValue> {
+    const { src, alt, width } = this.draft;
+
+    return {
+      ...(src === this.#shown.src ? {} : { src }),
+      ...(alt === this.#shown.alt ? {} : { alt }),
+      ...(width === this.#shown.width ? {} : { width }),
+    };
   }
 
   /** The fields as they stand, applied or not. */
@@ -351,13 +425,6 @@ export class ImageEditor {
   }
 
   #apply(): void {
-    const value = this.draft;
-
-    if (value.src.length === 0) {
-      this.#hooks.onRemove();
-      return;
-    }
-
-    this.#hooks.onApply(value);
+    this.#hooks.onApply();
   }
 }

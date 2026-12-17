@@ -37,7 +37,8 @@ const UNNAMED = 'section';
 
 /**
  * A heading's text as a fragment, by GitHub's rule: lower case, everything but
- * letters, marks, digits, `_`, `-` and spaces taken out, each space a `-`. The
+ * letters, marks, digits, `_`, `-` and spaces taken out (a `₂` or a `½` is no
+ * digit there), each space a `-`. The
  * static site generators and Markdown hosts follow the same one, so a link
  * written against this editor's HTML works against theirs.
  */
@@ -45,7 +46,7 @@ function slugOf(text: string): string {
   const slug = text
     .trim()
     .toLowerCase()
-    .replace(/[^\p{L}\p{M}\p{N}\p{Pc}\- ]/gu, '')
+    .replace(/[^\p{L}\p{M}\p{Nd}\p{Nl}\p{Pc}\- ]/gu, '')
     .replaceAll(' ', '-');
 
   return slug === '' ? UNNAMED : slug;

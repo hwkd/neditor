@@ -281,7 +281,7 @@ options.
 - L5 Plain click on a link (editable) selects it and opens the editor; Mod+click opens a **new page** with `window.opener === null`; the current page never navigates.
 - L6 A document loaded with `javascript:` hrefs renders no unsafe `href` anywhere in the DOM.
 - L7 Pointerdown outside the dialog closes it **without** pulling focus back (focus lands where clicked).
-- LH1 A link to `#the-end`, a heading's slug, focuses that heading in the editor and opens no page; `⌘`/`Ctrl`-click while editing, a plain click read-only.
+- LH1 A link to `#the-end`, a heading's slug, focuses that heading in the editor, at the window's top on a page that scrolls smoothly, and opens no page; `⌘`/`Ctrl`-click while editing, a plain click read-only.
 
 ### 08 · Block selection (keyboard) — `block-selection.spec.ts` (P0)
 
@@ -338,7 +338,7 @@ and then pasted with a **real** Mod+V.
 - C9 Into a code block: our own copy ⇒ the block's text (no fences, no escape backslashes); plain text from another app ⇒ inserted verbatim.
 - C10 Into a table cell ⇒ flattened text, marks kept.
 - C11 **`<pre>` newline rule (real parser)**: a code block whose text starts with `\n` survives copy → paste unchanged.
-- C11b **Code language**: a code block naming `ts` keeps it through copy → paste into another editor, and both corners draw `ts`.
+- C11b **Code language**: a code block naming `ts` keeps it through copy → paste into another editor, and both corners' lists show `TypeScript`.
 - C12 Native text-mode copy of a partial, formatted range pastes back with its marks.
 - C13 A link copied from the editor and pasted back is a link with no underline mark (the editor writes its own text-range clipboard).
 - C14 A checked to-do's text copied and pasted over itself gains no strikethrough mark.
@@ -410,7 +410,8 @@ set in the source's `dragstart`.
 - I4 Remove / empty URL turns the block into a paragraph.
 - I5 Caption is rich text (marks, links); Backspace at caption start selects the image.
 - I6 Read-only: the image trigger is `disabled`, and an empty image draws no "Add an image" button at all.
-- IU1 The popover's upload button opens the file chooser; alt text typed during the upload is kept, and the picture lands in its block with the caret in the caption.
+- IU1 The popover's upload button opens the file chooser; the picture lands in its block with the popover still open, and alt text typed across the landing goes nowhere else.
+- IU4 A popover whose file was chosen by its button stays open when the picture lands, focus or none (Safari gives the button none), and a press elsewhere keeps the alt text typed after.
 - IU2 A failed upload shows its error, goes to `onError`, and leaves the popover open.
 - IU3 A width of 50% chosen in the popover draws the picture at half its column.
 
@@ -550,6 +551,8 @@ Files from `packages/neditor/dist` served through `page.route`, so headers are c
 - CB3 The picker names the language, and `⌘/Ctrl+Z` with focus on it takes it back.
 - CB4 A click on the picker leaves no press behind: one Escape in a paragraph then selects it.
 - CB5 Read-only, the language is a label and there is no picker.
+- CB6 A code block keeps its colours when it is moved, when a peer reorders the blocks, and when the mount is taken out of the page and put back.
+- CB7 The picker is 24px tall or more and clears the code at a root font of 100%, 62.5% and 50%.
 
 **Size:** planned as ~28 spec files and ~230 cases; the suite is 34 spec files and about 630 `test(` call sites.
 

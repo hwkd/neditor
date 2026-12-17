@@ -46,6 +46,10 @@ const token = (host: Locator, type: string): Promise<string> =>
   );
 
 test.describe('32 · code blocks', () => {
+  // So that a letter has pixels of its own colour: at 1, Linux draws 12px code
+  // almost wholly in the shades between the ink and the ground.
+  test.use({ deviceScaleFactor: 3 });
+
   for (const mount of ['plain', 'shadow', 'iframe'] as const) {
     for (const theme of ['light', 'dark'] as const) {
       test(`CB1 tokens are painted in the theme's colours (${mount}, ${theme})`, async ({
@@ -88,6 +92,61 @@ test.describe('32 · code blocks', () => {
     await editor.press(`${MOD}+z`);
     expect(await host.textContent()).toBe('const x = 1;');
     expect(await inked(page, host, await token(host, 'keyword'))).toBeGreaterThan(20);
+  });
+
+  /*
+   * R1-C1: taking a node out of the page empties every live range in it, and
+   * a block that moved was left in one colour until it was next edited.
+   */
+  test('CB6 a code block keeps its colours through every move', async ({ editor, page }) => {
+    await editor.load({ doc: 'code', highlight: true });
+    const host = editor.content('code');
+    const keyword = await token(host, 'keyword');
+    const ink = await inked(page, host, keyword);
+    const order = async (): Promise<string[]> => (await editor.doc()).blocks.map(({ id }) => id);
+
+    expect(ink).toBeGreaterThan(20);
+    await page.evaluate(() => window.__e2e.editor.selectBlocks(['code']));
+    await editor.press(`${MOD}+Shift+ArrowUp`);
+    expect(await order()).toEqual(['code', 'p1', 'p2']);
+    await editor.clickAt('p2', 0);
+    expect(await inked(page, host, keyword)).toBe(ink);
+
+    // A peer's reorder, and the mount taken out of the page and put back.
+    const doc = await editor.doc();
+    await editor.setDocument({ blocks: [doc.blocks[1]!, doc.blocks[2]!, doc.blocks[0]!] });
+    expect(await order()).toEqual(['p1', 'p2', 'code']);
+    expect(await inked(page, host, keyword)).toBe(ink);
+    await editor.root.evaluate((root) => {
+      const parent = root.parentNode!;
+      const after = root.nextSibling;
+      root.remove();
+      parent.insertBefore(root, after);
+    });
+    expect(await inked(page, host, keyword)).toBe(ink);
+  });
+
+  test('CB7 the picker holds its text at any root font size', async ({ editor, page }) => {
+    await editor.load({ doc: 'code' });
+    const picker = editor.block('code').getByRole('combobox', { name: 'Language' });
+
+    for (const size of ['100%', '62.5%', '50%']) {
+      const { tall, font, over } = await picker.evaluate((element, size) => {
+        document.documentElement.style.fontSize = size;
+        const box = element.getBoundingClientRect();
+        const code = element.parentElement!.querySelector('code')!.getBoundingClientRect();
+
+        return {
+          tall: box.height,
+          font: parseFloat(getComputedStyle(element).fontSize),
+          over: box.bottom - code.top,
+        };
+      }, size);
+
+      expect([size, tall >= 24, tall >= font * 1.4, over <= 0]).toEqual([size, true, true, true]);
+    }
+
+    await page.evaluate(() => document.documentElement.style.removeProperty('font-size'));
   });
 
   test('CB3 the picker names the language, and undo from it takes it back', async ({ editor }) => {
