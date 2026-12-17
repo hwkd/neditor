@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `setEditable` with a value that is no boolean does nothing. `undefined`
+  threw part-way through the switch and left the blocks editable while the
+  editor dropped what was typed in them.
+- `selectBlocks` with no list, `setDocument(doc, null)` and
+  `insertBlocks(blocks, null)` no longer throw, and `on` with no function
+  registers nothing, as the README promises for a bad argument.
+- A Word numbered list copied from its middle keeps its first number: items
+  drawn 3 and 4 pasted as 1 and 2.
+- Typing in a long code block with `highlightCode` set no longer slows down
+  with the square of its length in Chromium (8,000 lines: 270 ms a key).
+
+### Changed
+
+- `setImage` returns `false`, changing nothing, for a width on an image with
+  no source, unless an upload on its way to it holds the width. It returned
+  `true` and stored nothing.
+
 ## 0.4.0 (2026-12-18)
 
 ### Added

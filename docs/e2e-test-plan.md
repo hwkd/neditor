@@ -101,6 +101,8 @@ so every spec can mount exactly what it needs:
 | `labels`                                                              | `fr` (a partial override set of 12 keys, to test localisation)                                                                                                                                                                                                                                                                        |
 | `scroll`                                                              | `1` pads the page above/below the editor so it scrolls                                                                                                                                                                                                                                                                                |
 
+`trusted-types.html` + `trusted-types.ts`: the editor on a page whose CSP enforces Trusted Types and allows only the `neditor` policy; violations go to `window.__violations`.
+
 The page also contains, outside the editor: an `<input>` before and after it
 (`#before`, `#after`, to prove Tab leaves), a `draggable` **foreign source** element whose
 `dragstart` sets a chosen `text/html` / `text/plain` payload (for real native
@@ -513,13 +515,16 @@ Files from `packages/neditor/dist` served through `page.route`, so headers are c
 
 ### 27 · Demo site smoke — `demo.spec.ts` (P2)
 
-- DS1 `apps/web` index loads with no console errors; every seed block type renders; `/sample.png` loads.
+- DS1 `apps/web` index loads with no console errors; every seed block type renders; `/sample.png` loads; KaTeX, fetched after mount, draws the seeded formulas.
 - DS2 Undo/Redo buttons enable/disable and work without stealing the caret; the Markdown/JSON inspector tabs switch and update on typing.
 - DS3 Undo pressed from the keyboard (Space on the focused button) until the history is empty disables it and hands focus to Redo, and back again: the next Space redoes rather than typing a space into the document.
 - DS4 A reload leaves Undo and Redo disabled: Firefox's form-state restoration does not bring back the buttons enabled over a history that no longer exists.
 - DS5 The lede keeps the space before every element that opens a source line (`Type **bold**`, not `Type**bold**`), which Astro's HTML compression dropped.
-- DS6 The shortcuts in the copy (every `<kbd>` and the Undo/Redo hint) name the keys of the platform, for `navigator.platform` answered as `MacIntel` and as `Win32`: Apple's glyphs (`⌘Z / ⇧⌘Z`) on the one, `Ctrl+Z / Ctrl+Shift+Z` on the other, modifiers in that order, and neither spelling on the other platform.
+- DS6 The shortcuts in the copy (every `<kbd>` and the Undo/Redo hint) name the keys of the platform, for a browser with no `navigator.userAgentData` and `platform` `MacIntel`, and one whose `userAgentData.platform` is `Windows` while `platform` still says `MacIntel` (so only a page that asks `userAgentData` first passes): Apple's glyphs (`⌘Z / ⇧⌘Z`) on the one, `Ctrl+Z / Ctrl+Shift+Z` on the other, modifiers in that order, and neither spelling on the other platform.
 - DS7 The demo is served without Astro's dev toolbar (`DEMO_NO_TOOLBAR`), whose own console errors would otherwise fail a test that reloads the page.
+- DS8 The Contents tab lists the seeded headings and a click goes to one; the seeded TypeScript is coloured (`CSS.highlights` keyword ranges).
+- DS9 The code block's language picker offers only the languages the demo can colour (bash, css, html, js, json, python, ts).
+- DS10 The inspector writes only the panel on show, once a frame (five changes in one task are one write), and a `data:` URL from the demo's uploader shows as its type and size in the Markdown and the JSON, never its base64.
 
 ### 28 · Robustness & performance — `perf.spec.ts` (P2, `@slow`, Chromium only)
 
@@ -546,7 +551,7 @@ Files from `packages/neditor/dist` served through `page.route`, so headers are c
 
 ### 32 · Code blocks — `code.spec.ts` (P1)
 
-- CB1 A highlighter's tokens are painted in the theme's colours, counted in a screenshot's pixels, in a page, a shadow root and an iframe, light and dark; the code stays one text node.
+- CB1 A highlighter's tokens are painted in the theme's colours, counted in a screenshot's pixels, in a page, a shadow root and an iframe, light and dark; the code stays text, with no element per token.
 - CB2 Typing `// why ` in front of a line keeps the caret and turns the line to a comment; undo brings its colours back.
 - CB3 The picker names the language, and `⌘/Ctrl+Z` with focus on it takes it back.
 - CB4 A click on the picker leaves no press behind: one Escape in a paragraph then selects it.
@@ -554,7 +559,11 @@ Files from `packages/neditor/dist` served through `page.route`, so headers are c
 - CB6 A code block keeps its colours when it is moved, when a peer reorders the blocks, and when the mount is taken out of the page and put back.
 - CB7 The picker is 24px tall or more and clears the code at a root font of 100%, 62.5% and 50%.
 
-**Size:** planned as ~28 spec files and ~230 cases; the suite is 34 spec files and about 630 `test(` call sites.
+### 33 · Trusted Types — `trusted-types.spec.ts` (P1, Chromium only)
+
+- TT1 The page refuses a string assigned as HTML; a paste of HTML (bold, a link, a list) lands as blocks with no Trusted Types violation.
+
+**Size:** planned as ~28 spec files and ~230 cases; the suite is 35 spec files and about 630 `test(` call sites.
 
 ## 5. CI
 

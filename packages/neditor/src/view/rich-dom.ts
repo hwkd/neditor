@@ -7,6 +7,7 @@ import {
   isBlockType,
   isCodeLanguage,
   isImageWidth,
+  isListStart,
   normalizeCalloutIcon,
 } from '../model/document.ts';
 import { fragmentOf, headingOutline } from '../model/outline.ts';
@@ -3964,6 +3965,8 @@ const WORD_PUNCTUATED_LETTER = /^\(?(?:[a-z]{1,3}|[ivxlcdm]+)[.)]$/i;
  * (`2024   Annual results`, R4-FMT-4).
  */
 const WORD_BARE_NUMBER = /^\d+(?:\.\d+)*$/;
+/** A marker that is one decimal number: `3.`, `3)`, `(3)`, a bare `3`. */
+const WORD_DECIMAL_MARKER = /^\(?(\d+)[.)]?$/;
 /** Either: what is numbered. */
 const WORD_ORDERED_MARKER = /^(?:\(?(?:\d+(?:\.\d+)*|[a-z]{1,3}|[ivxlcdm]+)[.)]|\d+(?:\.\d+)*)$/i;
 /** The Unicode bullets Word draws a bullet with, as text: `·` in Symbol, `•`. */
@@ -3996,6 +3999,8 @@ interface WordListItem {
   strip: RegExp | null;
   /** What the text skips: the marker span, a picture bullet. */
   skip: SkipPredicate;
+  /** The marker Word drew, for {@link wordListNumber}. */
+  marker: string;
 }
 
 /** Word's marker span: text that only draws a list item's bullet or number. */
@@ -4032,17 +4037,40 @@ function wordListItem(element: Element): WordListItem | null {
     level: Math.max(1, Math.min(Number.parseInt(level[1]!, 10), MAX_LIST_NESTING)),
     strip: null,
     skip: isWordListMarker,
+    marker,
   };
 }
 
 /**
  * Emits a paragraph {@link wordListItem} recognised, without its marker, and
  * then the pictures in its text as the item's children, as a list item's are.
+ * A numbered item notes the number its marker says, so a list copied from
+ * its middle (`3.`, `4.`) keeps its start, as an `<ol start>` does.
  */
 function pushWordListItem(out: Block[], element: Element, depth: number, word: WordListItem): void {
   const itemDepth = depth + word.level - 1;
+  const at = out.length;
 
   pushBlock(out, word.type, element, itemDepth, itemDepth + 1, word.skip, word.strip);
+
+  const item = out[at];
+  const value = wordListNumber(word);
+
+  if (item?.type === 'numbered_list' && value !== null) {
+    writtenNumbers.set(item, { marker: `${value}. `, value });
+  }
+}
+
+/**
+ * The number a Word item's marker says, when it is one decimal number the
+ * model can start a list from; null for a letter, a numeral, a multilevel
+ * `2.3.` or a number past `MAX_LIST_START`, which the list is drawn without.
+ */
+function wordListNumber(word: WordListItem): number | null {
+  const digits = WORD_DECIMAL_MARKER.exec(word.marker)?.[1];
+  const value = digits === undefined ? Number.NaN : Number(digits);
+
+  return isListStart(value) ? value : null;
 }
 
 /** Word's own class for a list paragraph, which WebKit's sanitizer keeps. */
@@ -4124,6 +4152,7 @@ function wordListItemSanitized(element: Element, style: string): WordListItem | 
     skip: picture
       ? (candidate, tag) => isNestedList(candidate, tag) || candidate === picture
       : isNestedList,
+    marker: marker?.[1] ?? '',
   };
 }
 

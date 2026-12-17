@@ -102,14 +102,24 @@ test.describe('02 · typing & caret', () => {
       // so the line Enter opens under it is below the window whatever the
       // block's line height.
       const end = await host.evaluate((element) => {
-        const text = element.firstChild as Text;
+        // A code host is drawn one text node per line: find the offset's node.
+        const place = (offset: number): [Node, number] => {
+          const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            const { length } = (node as Text).data;
+            if (offset < length) return [node, offset];
+            offset -= length;
+          }
+          throw new Error('offset past the text');
+        };
+        const text = element.textContent!;
         const range = document.createRange();
         let last = -1;
         let bottom = 0;
         for (let i = 0; i < 59; i++) {
-          const at = text.data.indexOf(`line ${i}\n`);
-          range.setStart(text, at);
-          range.setEnd(text, at + 1);
+          const at = text.indexOf(`line ${i}\n`);
+          range.setStart(...place(at));
+          range.setEnd(...place(at + 1));
           if (range.getBoundingClientRect().bottom <= innerHeight - 2) {
             last = at + `line ${i}`.length;
             bottom = range.getBoundingClientRect().bottom;
@@ -128,9 +138,19 @@ test.describe('02 · typing & caret', () => {
       await editor.settleScroll();
       expect((await editor.texts())[1]).toContain('\n\n');
       const line = await host.evaluate((element, at) => {
+        // A code host is drawn one text node per line: find the offset's node.
+        const place = (offset: number): [Node, number] => {
+          const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            const { length } = (node as Text).data;
+            if (offset < length) return [node, offset];
+            offset -= length;
+          }
+          throw new Error('offset past the text');
+        };
         const range = document.createRange();
-        range.setStart(element.firstChild!, at);
-        range.setEnd(element.firstChild!, at + 1);
+        range.setStart(...place(at));
+        range.setEnd(...place(at + 1));
         const box = range.getBoundingClientRect();
         return { top: box.top, bottom: box.bottom };
       }, end + 1);

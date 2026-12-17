@@ -10,7 +10,7 @@ import {
   richToPlainText,
 } from '../model/rich-text.ts';
 import { matchInputRule } from './input-rules.ts';
-import { LINEAR, growth } from '../test-timing.ts';
+import { LINEAR, growth, growthOf, ratioOf } from '../test-timing.ts';
 import { blocksFromMarkdown, normalizeLineBreaks, parseInlineMarkdown } from './markdown.ts';
 
 const types = (md: string) => blocksFromMarkdown(md).map((b) => b.type);
@@ -101,14 +101,18 @@ describe('parseInlineMarkdown', () => {
     // An unmatched `[` is what a link label reaches back over, so the scan has
     // to keep it in hand — but keeping the runs behind it in hand as well made
     // every span after it cost the whole stretch, and this took half a minute.
-    const source = `[ ${'*a* '.repeat(250)}[ `.repeat(24);
-    const started = performance.now();
-    const runs = parseInlineMarkdown(source);
+    const source = (stretches: number): string => `[ ${'*a* '.repeat(250)}[ `.repeat(stretches);
 
-    // An order of magnitude off the ~200ms this takes, and far under the many
-    // seconds the same input cost when the working set grew with the window.
-    expect(performance.now() - started).toBeLessThan(2000);
-    expect(runs.filter((run) => run.marks?.includes('italic'))).toHaveLength(6000);
+    expect(
+      parseInlineMarkdown(source(24)).filter((run) => run.marks?.includes('italic')),
+    ).toHaveLength(6000);
+    expect(
+      growthOf((stretches) => {
+        const text = source(stretches);
+
+        return () => parseInlineMarkdown(text);
+      }, 2),
+    ).toBeLessThan(LINEAR);
   });
 });
 
@@ -621,13 +625,18 @@ describe('markdown round trip', () => {
   });
 
   test('a long line of emphasis stays linear, not quadratic', () => {
-    const started = performance.now();
-    const runs = parseInlineMarkdown('**b** '.repeat(4000));
+    // Six seconds at 4,000 spans when the cost of a span grew with the spans
+    // before it.
+    expect(
+      parseInlineMarkdown('**b** '.repeat(4000)).filter((run) => run.marks?.includes('bold')),
+    ).toHaveLength(4000);
+    expect(
+      growthOf((spans) => {
+        const text = '**b** '.repeat(spans);
 
-    // Two orders of magnitude off the ~40ms this takes, and well under the six
-    // seconds it took when the cost of a span grew with the spans before it.
-    expect(performance.now() - started).toBeLessThan(2000);
-    expect(runs.filter((run) => run.marks?.includes('bold'))).toHaveLength(4000);
+        return () => parseInlineMarkdown(text);
+      }, 250),
+    ).toBeLessThan(LINEAR);
   });
 });
 
@@ -665,31 +674,16 @@ describe('a span that reaches back is bounded work, not unbounded', () => {
   test('nested spans over one stretch grow linearly', () => {
     // Each closing delimiter used to drag the whole reach back and rebuild it,
     // so this shape was quadratic: 176KB took 47s inside the paste handler.
-    // Measured as growth, best of three, as the other growth tests are: the
-    // four-second stopwatch it replaced failed on a loaded machine with
-    // nothing wrong. Eight times the nesting costs about 9 times as much now;
-    // the parser before `0dcfc8f` measured 33 at a quarter of these sizes, and
-    // a quadratic one only grows more at these. They are this large so the
-    // short side takes ~13ms: at 100 levels it took ~2ms, and scheduling
-    // jitter under the parallel suite pushed the ratio past the bound.
-    const elapsed = (source: string): number => {
-      let best = Infinity;
+    // Eight times the nesting costs about 9 times as much now; the parser
+    // before `0dcfc8f` measured 33 at a quarter of these sizes, and a
+    // quadratic one only grows more at these.
+    const reading = (levels: number) => () => {
+      const text = nested(levels);
 
-      for (let run = 0; run < 3; run += 1) {
-        const started = performance.now();
-
-        blocksFromMarkdown(source);
-        best = Math.min(best, performance.now() - started);
-      }
-
-      return Math.max(best, 0.1);
+      return () => blocksFromMarkdown(text);
     };
-    const short = elapsed(nested(400));
-    const long = elapsed(nested(3200));
 
-    expect(long / short, `long ${Math.round(long)}ms vs short ${Math.round(short)}ms`).toBeLessThan(
-      20,
-    );
+    expect(ratioOf(reading(3200), reading(400), 20)).toBeLessThan(20);
   });
 
   test('a genuinely long span still closes', () => {
@@ -752,12 +746,17 @@ describe('a span that reaches back is bounded work, not unbounded', () => {
   });
 
   test('ordinary documents never reach the budget at all', () => {
-    const links = Array.from({ length: 500 }, (_, i) => `[l${i}](https://a.test/${i})`).join(' ');
-    const started = performance.now();
-    const runs = blocksFromMarkdown(links)[0]!.content;
+    const links = (count: number): string =>
+      Array.from({ length: count }, (_, i) => `[l${i}](https://a.test/${i})`).join(' ');
 
-    expect(runs.filter((run) => run.link).length).toBe(500);
-    expect(performance.now() - started).toBeLessThan(500);
+    expect(blocksFromMarkdown(links(500))[0]!.content.filter((run) => run.link).length).toBe(500);
+    expect(
+      growthOf((count) => {
+        const text = links(count);
+
+        return () => blocksFromMarkdown(text);
+      }, 32),
+    ).toBeLessThan(LINEAR);
   });
 });
 
@@ -917,8 +916,7 @@ describe('a long line on which no rule fires stays linear', () => {
    *
    * Measured as growth rather than against a stopwatch: four times the line
    * should cost about four times as much. Unfixed these ratios were near 50;
-   * fixed they sit near 4. The best of three runs, as the HTML growth tests do,
-   * so one stalled run cannot decide it.
+   * fixed they sit near 4.
    *
    * `>` and `)` rather than the finding's `*`, though `*b ` was fixed by the
    * same change (1.8 s to 0.4 s at 80,000 repeats): every `*` also runs the
@@ -926,27 +924,12 @@ describe('a long line on which no rule fires stays linear', () => {
    * that its unfixed ratio, about 16, sat too close to the bound to pin it on
    * a loaded machine. The cheaper closers leave only the growth to measure.
    */
-  function elapsed(source: string): number {
-    let best = Infinity;
-
-    for (let run = 0; run < 3; run += 1) {
-      const started = performance.now();
-
-      parseInlineMarkdown(source);
-      best = Math.min(best, performance.now() - started);
-    }
-
-    return Math.max(best, 0.1);
-  }
+  const reading = (source: string) => () => () => parseInlineMarkdown(source);
 
   test.each(['<b> ', '(b) '])('%j repeated', (unit) => {
     const n = 20000;
-    const short = elapsed(unit.repeat(n));
-    const long = elapsed(unit.repeat(4 * n));
 
-    expect(long / short, `long ${Math.round(long)}ms vs short ${Math.round(short)}ms`).toBeLessThan(
-      10,
-    );
+    expect(ratioOf(reading(unit.repeat(4 * n)), reading(unit.repeat(n)), 10)).toBeLessThan(10);
   });
 
   test('and still reads what it holds', () => {
@@ -1193,8 +1176,8 @@ describe('a backtick that begins inside a link destination', () => {
   });
 
   /**
-   * Measured as growth, best of three, as the other growth tests here are:
-   * eight times the line should cost about eight times as much.
+   * Measured as growth: eight times the line should cost about eight times as
+   * much.
    *
    * A backtick that is part of a URL is an escaped character to the rules, and
    * reading one back out of a destination used to fold the unparsed tail of
@@ -1205,18 +1188,7 @@ describe('a backtick that begins inside a link destination', () => {
    * literal sent `[a](x`)` down the same path. Unfixed the 8x ratio is about
    * 30; fixed it sits near 8.
    */
-  const elapsed = (source: string): number => {
-    let best = Infinity;
-
-    for (let run = 0; run < 3; run += 1) {
-      const started = performance.now();
-
-      parseInlineMarkdown(source);
-      best = Math.min(best, performance.now() - started);
-    }
-
-    return Math.max(best, 0.1);
-  };
+  const reading = (source: string) => () => () => parseInlineMarkdown(source);
 
   test.each([
     ['a refused link holding a bare backtick', (n: number) => '[a](x`)'.repeat(n)],
@@ -1226,13 +1198,8 @@ describe('a backtick that begins inside a link destination', () => {
     '%s, repeated, stays linear',
     (_name, line) => {
       const n = 5000;
-      const short = elapsed(line(n));
-      const long = elapsed(line(8 * n));
 
-      expect(
-        long / short,
-        `long ${Math.round(long)}ms vs short ${Math.round(short)}ms`,
-      ).toBeLessThan(20);
+      expect(ratioOf(reading(line(8 * n)), reading(line(n)), 20)).toBeLessThan(20);
       // About 2 s here and over 5 s on a shared CI runner: the time a growth
       // test needs, as the others have it, not vitest's 5 s default.
     },

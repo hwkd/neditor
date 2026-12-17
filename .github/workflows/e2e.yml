@@ -47,8 +47,19 @@ jobs:
       - run: pnpm install --frozen-lockfile
 
       # The suite tests the built package -- what consumers install -- so the
-      # exports map and the code-split Markdown chunk are exercised too.
+      # exports map and the shared chunks the entries import are exercised too.
       - run: pnpm --filter @neditor/core run build
+
+      # The browser is cached by the installed Playwright's version, which
+      # names the browser builds it downloads. `install --with-deps` skips a
+      # browser already there and still installs the system packages, which
+      # are not cached.
+      - id: playwright
+        run: echo "version=$(pnpm --filter e2e exec playwright --version | awk '{ print $2 }')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-${{ matrix.browser }}
 
       # The matrix values reach the scripts as variables, not as text pasted
       # into them.

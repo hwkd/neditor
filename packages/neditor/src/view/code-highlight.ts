@@ -6,7 +6,7 @@
  * browser's own undo all live in those nodes, and what is read back from them
  * is the document. So the host's highlighter hands back ranges, not markup, and
  * they are drawn with the CSS Custom Highlight API: the browser paints them and
- * the DOM stays one run of text. Nothing a highlighter returns can reach the
+ * the DOM stays plain text. Nothing a highlighter returns can reach the
  * document, the clipboard or the page as HTML.
  *
  * Where the browser has no such API (before Chrome 105, Safari 17.2 and
@@ -73,6 +73,58 @@ function textNodesOf(host: Element): { node: Text; start: number; end: number }[
   visit(host);
 
   return nodes;
+}
+
+/**
+ * Cuts every text node under `root` in front of each line break it holds, so
+ * a code host's text is one node per line.
+ *
+ * Chromium matches each line of a text node against every highlight range on
+ * that node, so one node holding the whole block made a paint cost its lines
+ * times its tokens. A break starts its node rather than ending one: a caret
+ * at the start of a line is then inside a node, never at the end of the node
+ * before it. The parser reads adjacent text back as one run, so the text is
+ * the same; typing is DOM-first and may join two lines' nodes again, which
+ * costs only until the next render cuts them.
+ */
+export function cutAtLines(root: Node): void {
+  const texts: Text[] = [];
+
+  const visit = (parent: Node): void => {
+    for (let node = parent.firstChild; node; node = node.nextSibling) {
+      if (node.nodeType === TEXT_NODE) {
+        texts.push(node as Text);
+      } else {
+        visit(node);
+      }
+    }
+  };
+
+  visit(root);
+
+  for (const text of texts) {
+    const { data } = text;
+    let next = data.indexOf('\n', 1);
+
+    if (next === -1) {
+      continue;
+    }
+
+    // Built afresh rather than by `splitText`, which copies the rest of the
+    // text at every cut.
+    const doc = text.ownerDocument;
+    const lines = doc.createDocumentFragment();
+    let from = 0;
+
+    while (next !== -1) {
+      lines.append(doc.createTextNode(data.slice(from, next)));
+      from = next;
+      next = data.indexOf('\n', next + 1);
+    }
+
+    lines.append(doc.createTextNode(data.slice(from)));
+    text.parentNode?.replaceChild(lines, text);
+  }
 }
 
 /**

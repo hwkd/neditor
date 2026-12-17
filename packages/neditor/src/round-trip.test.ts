@@ -11,7 +11,7 @@ import {
   richToPlainText,
   toMarkdown,
 } from './index.ts';
-import { LINEAR, growth } from './test-timing.ts';
+import { LINEAR, growth, ratioOf } from './test-timing.ts';
 
 /**
  * Round-trip properties.
@@ -610,6 +610,8 @@ function shape(blocks: readonly Block[]): unknown {
     start: block.start ?? null,
     language: block.language ?? null,
     align: block.align ?? null,
+    width: block.width ?? null,
+    collapsed: block.collapsed ?? null,
   }));
 }
 
@@ -789,7 +791,17 @@ describe('round-trip coverage is not silently shrinking', () => {
   test('the corpus still covers every field a block carries beside its text', () => {
     const blocks = Object.values(CORPUS).flat();
 
-    for (const field of ['start', 'language', 'align', 'checked', 'icon', 'src', 'rows'] as const) {
+    for (const field of [
+      'start',
+      'language',
+      'align',
+      'checked',
+      'icon',
+      'src',
+      'rows',
+      'width',
+      'collapsed',
+    ] as const) {
       expect(
         blocks.some((block) => block[field] !== undefined),
         `no round-trip case covers "${field}"`,
@@ -1014,14 +1026,20 @@ describe('audit 2: what other readers see, and what this one must not misread', 
     expect(runs.at(-1)).toEqual({ text: 'y', marks: ['italic'] });
   });
 
-  test('the open-destination check is linear', () => {
-    const line = `${']('.repeat(1000)}${' *'.repeat(1000)}`;
-    const began = performance.now();
-    blocksFromMarkdown(line.repeat(10));
-    // A budget, not a ratio: the check works on a bounded window, so what it
-    // cost was a constant factor (3.6 s here) rather than a growth rate. Set
-    // well clear of the ~50 ms it takes, which a loaded machine has tripled.
-    expect(performance.now() - began).toBeLessThan(1500);
+  test('the open-destination check costs what the line costs', () => {
+    // The check works on a bounded window, so what it cost was a constant
+    // factor (3.6 s here, against about 50 ms) rather than a growth rate.
+    // Timed against the same line with no `](` in it.
+    const line = `${']('.repeat(1000)}${' *'.repeat(1000)}`.repeat(10);
+    const control = `${'x('.repeat(1000)}${' *'.repeat(1000)}`.repeat(10);
+
+    expect(
+      ratioOf(
+        () => () => blocksFromMarkdown(line),
+        () => () => blocksFromMarkdown(control),
+        8,
+      ),
+    ).toBeLessThan(8);
   });
 });
 
@@ -1560,25 +1578,6 @@ describe('audit 3', () => {
     expect(throughMarkdown(blocks)[0]?.content).toEqual(start(blocks)[0]?.content);
   });
 });
-
-/**
- * Best of three, so one slow run on a loaded machine does not decide it.
- *
- * Timed as a ratio between two sizes rather than against a budget: a budget is
- * a statement about the machine, and the absolute version of this test failed
- * on an unmodified tree while passing on code that was still quadratic.
- */
-const bestOf = (work: () => void): number => {
-  let best = Infinity;
-
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const began = performance.now();
-    work();
-    best = Math.min(best, performance.now() - began);
-  }
-
-  return best;
-};
 
 /**
  * How much more a nesting may cost than the same items flat. Linear work
@@ -3173,19 +3172,12 @@ describe('audit 28', () => {
   // The table case cannot regress that way today -- a table nested in a cell
   // is dropped, so only the outer one is read -- and stands guard over the
   // cell reader, which once copied the cell's subtree per table.
-  const nestedOverFlat = (nested: string, flat: string): number => {
-    let least = Infinity;
-
-    for (let attempt = 0; attempt < 3 && least >= NESTED_OVER_FLAT; attempt += 1) {
-      blocksFromHtml(document, nested);
-      const deep = bestOf(() => blocksFromHtml(document, nested));
-      const wide = bestOf(() => blocksFromHtml(document, flat));
-
-      least = Math.min(least, deep / Math.max(wide, 0.5));
-    }
-
-    return least;
-  };
+  const nestedOverFlat = (nested: string, flat: string): number =>
+    ratioOf(
+      () => () => blocksFromHtml(document, nested),
+      () => () => blocksFromHtml(document, flat),
+      NESTED_OVER_FLAT,
+    );
 
   test.each([
     ['a quote', '<blockquote>', '</blockquote>'],

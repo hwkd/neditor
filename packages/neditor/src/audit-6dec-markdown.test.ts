@@ -12,7 +12,7 @@ import {
   validateDocument,
 } from './index.ts';
 import type { NEditor } from './editor.ts';
-import { growth, growthOf, LINEAR, perCall } from './test-timing.ts';
+import { growth, growthOf, LINEAR, ratioOf } from './test-timing.ts';
 
 /**
  * The 6 December security audit's findings in the Markdown writer and reader
@@ -394,10 +394,14 @@ describe('a long run is read once (DOS-2, DOS-3)', () => {
     ['tildes', (n: number) => `${'~'.repeat(n)}x~`],
   ])('a line opening with a long run of %s costs what the run costs', (_name, line) => {
     const size = 80_000;
-    const fenced = perCall(() => blocksFromMarkdown(line(size)));
-    const control = perCall(() => blocksFromMarkdown(`x${line(size)}`));
 
-    expect(fenced / control).toBeLessThan(2.5);
+    expect(
+      ratioOf(
+        () => () => blocksFromMarkdown(line(size)),
+        () => () => blocksFromMarkdown(`x${line(size)}`),
+        2.5,
+      ),
+    ).toBeLessThan(2.5);
   });
 
   // The forms the old pattern's comments name, and the ones beside them.

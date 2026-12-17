@@ -114,21 +114,24 @@ import Layout from '../layouts/Layout.astro';
 <script>
   import {
     createEditor,
+    DEFAULT_CODE_LANGUAGES,
     headingOutline,
+    toMarkdown,
     type Block,
     type CodeToken,
     type NEditorDocument,
   } from '@neditor/core';
-  import katex from 'katex';
-  import 'katex/dist/katex.min.css';
   import Prism from 'prismjs';
   import 'prismjs/components/prism-typescript';
   import 'prismjs/components/prism-bash';
   import 'prismjs/components/prism-json';
   import 'prismjs/components/prism-python';
 
-  // The editor uses Ctrl off Apple platforms; the copy says so too.
-  const mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
+  // The editor uses Ctrl off Apple platforms; the copy says so too. Asked as
+  // the editor asks: `userAgentData` where there is one, since `platform` is
+  // deprecated, and `platform` where there is none (Firefox, Safari).
+  const agent = navigator as Navigator & { userAgentData?: { platform?: string } };
+  const mac = /^(mac|iphone|ipad|ipod)/i.test(agent.userAgentData?.platform ?? navigator.platform);
   const SHORTCUT_K = mac ? 'Cmd+K' : 'Ctrl+K';
 
   if (!mac) {
@@ -331,9 +334,6 @@ import Layout from '../layouts/Layout.astro';
   const mount = document.querySelector<HTMLElement>('#editor');
 
   if (mount) {
-    const markdownOut = document.querySelector<HTMLElement>('[data-output="markdown"]');
-    const jsonOut = document.querySelector<HTMLElement>('[data-output="json"]');
-
     // What Prism calls each kind of token, as the names the editor colours.
     const TOKEN_TYPES: Record<string, string> = {
       'attr-name': 'type',
@@ -407,17 +407,69 @@ import Layout from '../layouts/Layout.astro';
       );
     };
 
+    // The uploader below keeps a picture in the document as a data: URL,
+    // megabytes of base64. The inspector shows each as its type and size: the
+    // writers are handed a short stand-in, swapped for that once written.
+    const STAND_IN = /data:image\/png;base64,NEDITORDEMO(\d+)/g;
+    const forDisplay = (blocks: readonly Block[]) => {
+      const shown: string[] = [];
+      const stoodIn = blocks.map((block) => {
+        if (!block.src?.startsWith('data:')) {
+          return block;
+        }
+
+        const comma = block.src.indexOf(',');
+        const kilobytes = Math.ceil(((block.src.length - comma - 1) * 3) / 4 / 1024);
+        shown.push(`${block.src.slice(0, comma + 1)}… (${kilobytes} KB)`);
+
+        return { ...block, src: `data:image/png;base64,NEDITORDEMO${shown.length - 1}` };
+      });
+
+      return {
+        blocks: stoodIn,
+        restore: (text: string) =>
+          text.replace(STAND_IN, (match, index: string) => shown[Number(index)] ?? match),
+      };
+    };
+
+    let latest: NEditorDocument = seed;
+    const panels = [...document.querySelectorAll<HTMLElement>('[data-output]')];
+    const fill: Record<string, (panel: HTMLElement) => void> = {
+      markdown: (panel) => {
+        const { blocks, restore } = forDisplay(latest.blocks);
+        panel.textContent = restore(toMarkdown({ blocks }));
+      },
+      json: (panel) => {
+        const { blocks, restore } = forDisplay(latest.blocks);
+        panel.textContent = restore(JSON.stringify({ ...latest, blocks }, null, 2));
+      },
+      contents: () => {
+        listContents(latest.blocks);
+      },
+    };
+
+    // Only the panel on show is written, at most once a frame; the others wait
+    // for their tab.
+    const stale = new Set(panels);
+    let frame = 0;
+    const fillShown = (): void => {
+      for (const panel of panels) {
+        if (!panel.hidden && stale.delete(panel)) {
+          fill[panel.dataset.output ?? '']?.(panel);
+        }
+      }
+    };
+
     const editor = createEditor({
       element: mount,
       doc: seed,
       autofocus: false,
-      // The package bundles no typesetter; the page brings its own. KaTeX's
-      // defaults keep \href and friends off, which matters: the TeX comes from
-      // the document, and the HTML it returns is drawn as it stands. Throwing
-      // is how the editor learns the TeX is invalid, and says so in words.
-      renderMath: (tex, { displayMode }) =>
-        katex.renderToString(tex, { displayMode, throwOnError: true }),
       highlightCode,
+      // Only the languages Prism has a grammar for on this page: one it cannot
+      // colour would look broken.
+      codeLanguages: DEFAULT_CODE_LANGUAGES.filter(({ value }) =>
+        Object.hasOwn(Prism.languages, value),
+      ),
       // No server here, so the picture becomes part of the document. A real
       // page stores the file and answers its address.
       uploadImage: (file) =>
@@ -432,28 +484,34 @@ import Layout from '../layouts/Layout.astro';
           reader.readAsDataURL(file);
         }),
       onChange: (doc) => {
-        listContents(doc.blocks);
+        latest = doc;
 
-        if (markdownOut) {
-          markdownOut.textContent = editor.getMarkdown();
+        for (const panel of panels) {
+          stale.add(panel);
         }
 
-        if (jsonOut) {
-          jsonOut.textContent = JSON.stringify(doc, null, 2);
-        }
+        frame ||= requestAnimationFrame(() => {
+          frame = 0;
+          fillShown();
+        });
       },
     });
 
-    listContents(editor.getDocument().blocks);
+    latest = editor.getDocument();
+    fillShown();
 
-    // Paint the inspector with the seed content.
-    if (markdownOut) {
-      markdownOut.textContent = editor.getMarkdown();
-    }
-
-    if (jsonOut) {
-      jsonOut.textContent = JSON.stringify(editor.getDocument(), null, 2);
-    }
+    // The package bundles no typesetter; the page brings its own, fetched once
+    // the editor is up (formulas show as TeX until then). KaTeX's defaults
+    // keep \href and friends off, which matters: the TeX comes from the
+    // document, and the HTML it returns is drawn as it stands. Throwing is how
+    // the editor learns the TeX is invalid, and says so in words.
+    void Promise.all([import('katex'), import('katex/dist/katex.min.css')]).then(
+      ([{ default: katex }]) => {
+        editor.setRenderMath((tex, { displayMode }) =>
+          katex.renderToString(tex, { displayMode, throwOnError: true }),
+        );
+      },
+    );
 
     const undoButton = document.querySelector<HTMLButtonElement>('[data-action="undo"]');
     const redoButton = document.querySelector<HTMLButtonElement>('[data-action="redo"]');
@@ -508,9 +566,11 @@ import Layout from '../layouts/Layout.astro';
         other.tabIndex = selected ? 0 : -1;
       }
 
-      for (const panel of document.querySelectorAll<HTMLElement>('[data-output]')) {
+      for (const panel of panels) {
         panel.hidden = panel.dataset.output !== tab.dataset.panel;
       }
+
+      fillShown();
     };
 
     for (const tab of tabs) {
