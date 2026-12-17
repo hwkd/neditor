@@ -2,6 +2,7 @@
 import { describe, expect, test, vi } from 'vitest';
 
 import { richDelete } from '../model/rich-text.ts';
+import { ratioOf } from '../test-timing.ts';
 import { codePointStart, graphemeEnd, graphemeStart } from '../util/grapheme.ts';
 import {
   carryOffset,
@@ -1592,23 +1593,16 @@ describe('graphemeStart and graphemeEnd ask for one cluster, not every one befor
   // growth of the two is the same and a growth ratio cannot tell them apart;
   // what differs is the constant, by two to three orders of magnitude
   // (measured in Node: 1.3 ms against 457 ms for 50 calls on 224,000
-  // characters). Best of three, against a bound far from both.
-  test('fifty calls near the end of a 224,000-character block take milliseconds', () => {
+  // characters). So the end of the block is timed against its start, where
+  // the walk had nothing to walk.
+  test('a call near the end of a 224,000-character block costs what one near its start does', () => {
     const text = 'abcé😀 '.repeat(32000);
-    let best = Infinity;
+    const calls = (offset: number) => () => () => {
+      graphemeStart(text, offset);
+      graphemeEnd(text, offset);
+    };
 
-    for (let run = 0; run < 3; run += 1) {
-      const started = performance.now();
-
-      for (let call = 0; call < 25; call += 1) {
-        graphemeStart(text, text.length - 3);
-        graphemeEnd(text, text.length - 3);
-      }
-
-      best = Math.min(best, performance.now() - started);
-    }
-
-    expect(best).toBeLessThan(150);
+    expect(ratioOf(calls(text.length - 3), calls(3), 10)).toBeLessThan(10);
   });
 });
 

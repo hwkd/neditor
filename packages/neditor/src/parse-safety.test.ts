@@ -5,7 +5,7 @@ import { blocksFromMarkdown } from './input/markdown.ts';
 import type { Block } from './model/document.ts';
 import { toMarkdown } from './model/document.ts';
 import { MATH_ATOM, richToPlainText } from './model/rich-text.ts';
-import { growth as measuredGrowth } from './test-timing.ts';
+import { LINEAR, growth, now } from './test-timing.ts';
 import { blocksFromHtml, parseRichTextFromHtml } from './view/rich-dom.ts';
 
 /**
@@ -192,46 +192,6 @@ describe('parsing foreign HTML never creates a node in the live document', () =>
   });
 });
 
-/**
- * Best of three, so one slow run on a loaded machine does not decide it.
- */
-const bestOf = (work: () => void): number => {
-  let best = Infinity;
-
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const began = performance.now();
-    work();
-    best = Math.min(best, performance.now() - began);
-  }
-
-  return best;
-};
-
-/**
- * How much longer sixteen times the input takes: about 16x for linear work,
- * about 256x for quadratic.
- *
- * A ratio between two sizes rather than a budget, because a budget is a
- * statement about the machine. The line is drawn wide between the two, since
- * allocation makes honest linear work come out at 30x or so at these sizes,
- * and a loaded machine only ever makes the ratio worse -- so the lowest of a
- * few measurements is the honest one, and quadratic work is over the line
- * every time.
- */
-const LINEAR = 90;
-const growth = (work: (size: number) => void, size: number): number => {
-  let least = Infinity;
-
-  for (let attempt = 0; attempt < 3 && least >= LINEAR; attempt += 1) {
-    work(size);
-    const small = bestOf(() => work(size));
-    const large = bestOf(() => work(size * 16));
-    least = Math.min(least, large / Math.max(small, 0.5));
-  }
-
-  return least;
-};
-
 const paragraph = (text: string): Block => ({
   id: 'p',
   type: 'paragraph',
@@ -248,7 +208,8 @@ describe('a bracketed label does not backtrack exponentially', () => {
    * tab. That is exponential, not quadratic, so a growth ratio between two
    * sizes would not finish on the defect; the sizes here are the largest the
    * unfixed pattern still gets through in seconds, and the budget is three
-   * orders of magnitude over what the fixed one needs.
+   * orders of magnitude over what the fixed one needs. It is a budget of the
+   * thread's CPU time (`now`), which a loaded machine does not inflate.
    */
   test.each([
     ['an image line', (pairs: number) => `![${'a\\'.repeat(pairs)}`],
@@ -256,11 +217,10 @@ describe('a bracketed label does not backtrack exponentially', () => {
     ['an image line ending in a bracket', (pairs: number) => `![${'a\\'.repeat(pairs)}](`],
   ])('%s', (_name, line) => {
     // One run: unfixed, each of these takes seconds on its own.
-    const began = performance.now();
+    const began = now();
     blocksFromMarkdown(line(30));
-    const took = performance.now() - began;
 
-    expect(took).toBeLessThan(250);
+    expect(now() - began).toBeLessThan(250);
   });
 
   test('an escaped bracket in a label is still read as one', () => {
@@ -402,7 +362,7 @@ describe('a pasted number is read once, however many digits it has', () => {
     ],
   ])('%s', (_name, html) => {
     expect(
-      measuredGrowth((size) => {
+      growth((size) => {
         blocksFromHtml(document, html(size));
       }, 1000),
     ).toBeLessThan(LINEAR);

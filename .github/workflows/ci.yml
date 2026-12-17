@@ -8,13 +8,18 @@ on:
   # Called by release.yml, so a publish runs the same gates a push does rather
   # than a second copy of them that drifts.
   workflow_call:
+  # The flake watch (`timing`) runs only on these two.
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
 
 # No job here writes to the repository or calls the API with the job token.
 permissions:
   contents: read
 
+# By event too, so a push to main does not cancel the weekly flake watch.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
@@ -47,18 +52,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
 
-      # `--retry=3` is here for one reason, and it is not "tests are allowed to
-      # be unreliable". The timing job measured the real rate on this runner:
-      # 5 of 15 runs. At 33% per attempt, three attempts would still red about one
-      # push in 27; four brings it near one in 80. `--retry=3` is the first attempt
-      # and three retries, so four in all. Three tests in rich-dom.test.ts assert a ratio of two
-      # wall-clock measurements, and the faster side of the ratio is about 2ms.
-      # A shared CI runner descheduling the process for 40ms inflates that ratio
-      # by an order of magnitude without anything having regressed. A real
-      # regression puts the ratio in the hundreds on every attempt, so it still
-      # fails every one. The `timing` job below is what actually watches those
-      # three; this flag only stops runner noise from reddening everything else.
-      - run: pnpm --filter @neditor/core exec vp test --run --retry=3
+      - run: pnpm --filter @neditor/core exec vp test --run
 
   build:
     name: Build and package gates
@@ -83,6 +77,11 @@ jobs:
         working-directory: packages/neditor
         run: pnpm dlx publint@0.3.25
 
+      # `astro check` types the demo's `.astro` files against the package as
+      # built, which is why it is here and not in `check`.
+      - name: Type-check the demo
+        run: pnpm exec vp -C apps/web run check
+
       - name: The package must not name another company's product
         run: |
           if grep -rniq notion packages/neditor/dist packages/neditor/README.md packages/neditor/package.json; then
@@ -94,6 +93,11 @@ jobs:
 
   timing:
     name: Timing tests (flake watch)
+    # Weekly and by hand, never on a push, a pull request or a release's gates:
+    # release.yml calls this file from a tag push, so it is skipped there, and
+    # a skipped job leaves the gates passing. While it ran on every push it took
+    # 27.7 to 40.8 minutes a run, 48% of the project's runner minutes.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -106,25 +110,15 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
 
-      # Several tests assert a ratio between two wall-clock measurements --
-      # nested against flat parse cost, a large document against a small one.
-      # Unfixed those ratios are in the hundreds; fixed they are near one, and
-      # the thresholds sit at 15 and 25. Wide margins, except that the fast side
-      # of the ratio is between 0.05ms and 2ms, so a shared runner descheduling
-      # the process for a few tens of milliseconds crosses them with nothing
-      # having regressed.
+      # The suite's timing tests (`src/test-timing.ts`) time the thread's CPU,
+      # not the wall clock, and assert ratios rather than budgets, so `test`
+      # runs them once with no retry. This job measures how often they fail
+      # anyway: the whole suite REPEATS times, no retry, and the rate in the
+      # summary. A majority of failures fails the job; fewer is a warning.
       #
-      # Running once and reporting pass/fail cannot tell a regression from a
-      # busy runner. So run REPEATS times and read the rate: a regression fails
-      # nearly every attempt, noise fails a few. Failing the job needs a
-      # majority; anything short of that is surfaced as a warning rather than
-      # swallowed, so the flake rate is visible on every run instead of being
-      # discovered the day it finally blocks someone.
-      #
-      # The file list is derived, not written down. A hand-kept list silently
-      # stops covering the timing test someone adds next month -- and that has
-      # already happened once here, where a watch aimed at one file missed a
-      # second flaky test in another.
+      # The whole suite, not a list of timing files: a hand-kept list stopped
+      # covering a timing test added in another file once already. A run took
+      # 100 to 165 s on the runner.
       - name: Repeat the suite and measure the failure rate
         working-directory: packages/neditor
         env:
@@ -133,16 +127,6 @@ jobs:
           mkdir -p /tmp/timing
           failures=0
           for i in $(seq 1 "$REPEATS"); do
-            # The whole suite, not a list of timing files. A hand-kept list
-            # stops covering the timing test someone adds next month, and that
-            # has already happened here -- a watch aimed at one file missed a
-            # second flaky test in another. The suite took 55 s on a developer
-            # machine (the runner's time is not recorded here), so REPEATS runs
-            # are the price of covering everything instead of maintaining a
-            # list that quietly goes wrong.
-            #
-            # Deliberately no --retry. Retry is what the `test` job uses to stay
-            # green; this job exists to measure what retry hides.
             if pnpm exec vp test --run > "/tmp/timing/run-$i.log" 2>&1; then
               printf 'run %2d/%s  pass\n' "$i" "$REPEATS"
             else
@@ -150,7 +134,7 @@ jobs:
               clean=$(sed $'s/\033\[[0-9;]*m//g' "/tmp/timing/run-$i.log")
               name=$(printf '%s' "$clean" | grep -oE 'FAIL +[^ ]+\.test\.ts > .*' | head -1)
               detail=$(printf '%s' "$clean" \
-                       | grep -oE '[0-9.]+ms vs [0-9.]+ms|expected [0-9.]+ to be less than [0-9.]+' | head -1)
+                       | grep -oE 'expected [0-9.]+ to be less than [0-9.]+' | head -1)
               printf 'run %2d/%s  FAIL  %s  %s\n' "$i" "$REPEATS" "${name:-unknown test}" "${detail:-}"
             fi
           done
@@ -170,7 +154,8 @@ jobs:
 
           if [ "$failures" -gt 0 ]; then
             echo "::warning::Flaky on this runner: $failures/$REPEATS runs failed. Under the\
-           majority threshold, so not treated as a regression -- but the margin is thin enough to watch."
+           majority threshold, so not treated as a regression -- but a test that fails at all\
+           is a defect."
           else
             echo "All $REPEATS runs passed."
           fi

@@ -106,10 +106,11 @@ The package is a working foundation, not a finished product. Rich text
 (bold, italic, underline, strikethrough, inline code and links), the selection
 toolbar, inline and block Markdown input rules, the slash menu, nesting,
 undo/redo, block selection with drag handles, callouts, collapsible toggles,
-images, tables, math (TeX, drawn by a renderer such as KaTeX that the host
-passes in), and a sanitized multi-block clipboard all work. The known gaps
-(list semantics, IME input rules, Markdown round-tripping of empty paragraphs)
-are listed in [`packages/neditor/README.md`](packages/neditor/README.md#roadmap).
+images (with upload and width), code blocks (coloured by a highlighter the host
+passes in), heading ids and an outline, tables, math (TeX, drawn by a renderer
+such as KaTeX that the host passes in), and a sanitized multi-block clipboard
+all work. The known gaps (list semantics, IME input rules, Markdown
+round-tripping of empty paragraphs) are listed in [`packages/neditor/README.md`](packages/neditor/README.md#roadmap).
 
 ## License
 

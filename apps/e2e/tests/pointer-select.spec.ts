@@ -1433,11 +1433,20 @@ test.describe('10 · pointer selection across blocks', () => {
         ed.setDocument(doc);
       }, code);
       const at = await editor.content('code').evaluate((host) => {
-        const node = host.firstChild!;
+        // A code host is drawn one text node per line: find the offset's node.
+        const place = (offset: number): [Node, number] => {
+          const walker = host.ownerDocument.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            const { length } = (node as Text).data;
+            if (offset < length) return [node, offset];
+            offset -= length;
+          }
+          throw new Error('offset past the text');
+        };
         const box = (offset: number) => {
           const range = host.ownerDocument.createRange();
-          range.setStart(node, offset);
-          range.setEnd(node, offset + 1);
+          range.setStart(...place(offset));
+          range.setEnd(...place(offset + 1));
           return range.getBoundingClientRect();
         };
         const press = box(14);

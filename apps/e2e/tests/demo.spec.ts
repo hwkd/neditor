@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { expect, test } from '../helpers/test.ts';
 
 /**
@@ -53,6 +54,8 @@ test.describe('27 · demo site smoke', () => {
     await expect
       .poll(() => editor.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth))
       .toBeGreaterThan(0);
+    // KaTeX, fetched once the editor is up, draws the seeded formulas.
+    await expect(editor.locator('[data-block-id="seed-21"] .katex')).toHaveCount(3);
   });
 
   test('DS2 undo/redo buttons follow history without stealing the caret; the inspector tracks edits', async ({
@@ -143,20 +146,28 @@ test.describe('27 · demo site smoke', () => {
 
   // The copy is written in Apple's glyphs and order (`⇧⌘Z`) and, off Apple
   // platforms, rewritten to the keys the editor takes there. The page asks
-  // `navigator.platform`, so each test answers for it: both hold on any host.
-  for (const platform of ['MacIntel', 'Win32']) {
+  // `navigator.userAgentData` and, where there is none, `navigator.platform`,
+  // so each test answers for both: they hold on any host. The second says
+  // `MacIntel` too, so only a page that asks `userAgentData` first passes it.
+  for (const [platform, agentData] of [
+    ['MacIntel', null],
+    ['Windows', 'Windows'],
+  ] as const) {
     test(`DS6 the shortcuts in the copy name the keys of the platform (${platform})`, async ({
       page,
     }) => {
       await page.addInitScript((value) => {
         Object.defineProperty(Navigator.prototype, 'platform', {
           configurable: true,
-          get: () => value,
+          get: () => 'MacIntel',
         });
-      }, platform);
+        Object.defineProperty(Navigator.prototype, 'userAgentData', {
+          configurable: true,
+          get: () => (value === null ? undefined : { platform: value }),
+        });
+      }, agentData);
       await page.goto(DEMO_URL);
       await page.locator('#editor.neditor').waitFor();
-      expect(await page.evaluate(() => navigator.platform)).toBe(platform);
 
       const keys = (await page.locator('kbd').allTextContents()).map((text) => text.trim());
       const hint = ((await page.locator('.editor-actions__hint').textContent()) ?? '').trim();
@@ -189,5 +200,102 @@ test.describe('27 · demo site smoke', () => {
     await page.locator('#editor.neditor').waitFor();
     await expect(page.locator('script[src*="dev-toolbar"]')).toHaveCount(0);
     await expect(page.locator('astro-dev-toolbar')).toHaveCount(0);
+  });
+
+  test('DS8 the Contents tab lists the headings and goes to one; the code is coloured', async ({
+    page,
+  }) => {
+    await page.goto(DEMO_URL);
+    const contents = page.locator('[data-contents]');
+    await page.getByRole('tab', { name: 'Contents' }).click();
+    await expect(contents.getByRole('button')).toHaveText([
+      'A block editor, from scratch',
+      'Rich text',
+      'Math',
+      'Code',
+      'Next up',
+    ]);
+    await contents.getByRole('button', { name: 'Code' }).click();
+    await expect(page.locator('[data-block-id="seed-30"] .neditor-block__content')).toBeFocused();
+
+    // Prism's TypeScript, through `highlightCode`: the ranges the editor
+    // colours as keywords.
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          [...(CSS.highlights.get('neditor-code-keyword') ?? [])].map((range) =>
+            (range.startContainer as Text).data.slice(range.startOffset, range.endOffset),
+          ),
+        ),
+      )
+      .toEqual(expect.arrayContaining(['import', 'from', 'const']));
+  });
+
+  test('DS9 the language picker offers only the languages the page can colour', async ({
+    page,
+  }) => {
+    await page.goto(DEMO_URL);
+    const picker = page
+      .locator('[data-block-id="seed-31"]')
+      .getByRole('combobox', { name: 'Language' });
+    await expect(picker).toHaveValue('ts');
+    const offered = await picker
+      .locator('option')
+      .evaluateAll((options) =>
+        options.map((option) => (option as HTMLOptionElement).value).filter(Boolean),
+      );
+    expect(offered).toEqual(['bash', 'css', 'html', 'js', 'json', 'python', 'ts']);
+  });
+
+  test('DS10 the inspector writes only the panel on show, once a frame, with data: URLs cut short', async ({
+    page,
+  }) => {
+    await page.goto(DEMO_URL);
+    const markdown = page.locator('[data-output="markdown"]');
+    const json = page.locator('[data-output="json"]');
+    await expect(markdown).toContainText('# A block editor, from scratch');
+    // Hidden panels wait for their tab.
+    await expect(json).toHaveText('');
+    await expect(page.locator('[data-contents] li')).toHaveCount(0);
+
+    // Five changes in one task are one write.
+    await page.locator('[data-block-id="seed-13"] .neditor-block__content').click();
+    const writes = await page.evaluate(async () => {
+      const panel = document.querySelector('[data-output="markdown"]')!;
+      let count = 0;
+      const observer = new MutationObserver((records) => {
+        count += records.length;
+      });
+      observer.observe(panel, { childList: true });
+
+      for (const letter of 'abcde') {
+        document.execCommand('insertText', false, letter);
+      }
+
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      observer.disconnect();
+      return count;
+    });
+    expect(writes).toBe(1);
+    await expect(markdown).toContainText('abcde');
+
+    // The demo's uploader keeps the file as a data: URL.
+    await page.locator('[data-block-id="seed-18"] .neditor-image__trigger').click();
+    await page
+      .locator('.neditor-image-editor input[type="file"]')
+      .setInputFiles(fileURLToPath(new URL('../../web/public/sample.png', import.meta.url)));
+    await expect(page.locator('[data-block-id="seed-18"] img')).toHaveAttribute(
+      'src',
+      /^data:image\/png;base64,/,
+    );
+    await page.keyboard.press('Escape');
+
+    const shortened = 'data:image/png;base64,… (6 KB)';
+    await expect(markdown).toContainText(`<img src="${shortened}"`);
+    await expect(markdown).not.toContainText('iVBORw0KGgo');
+    await page.getByRole('tab', { name: 'JSON' }).click();
+    await expect(json).toContainText(`"src": "${shortened}"`);
+    await expect(json).toContainText('abcde');
+    await expect(json).not.toContainText('iVBORw0KGgo');
   });
 });

@@ -19,7 +19,7 @@ import {
   renderRichText,
   richTextToHtml,
 } from './rich-dom.ts';
-import { LINEAR, growth, growthOf, perCall } from '../test-timing.ts';
+import { LINEAR, growth, growthOf, ratioOf } from '../test-timing.ts';
 
 function render(content: RichText): string {
   const host = document.createElement('div');
@@ -509,14 +509,6 @@ describe('blocksFromHtml', () => {
     /** A block at every level, so the wrappers are lifted out of real content. */
     const staircase = (depth = DEEP): string => '<b><p>p</p>'.repeat(depth) + '</b>'.repeat(depth);
 
-    const parseTime = (html: string): number => {
-      const started = performance.now();
-
-      parse(html);
-
-      return performance.now() - started;
-    };
-
     /** Subtree queries run while parsing: every one of them walks everything. */
     const subtreeQueries = (html: string): number => {
       const prototype = Element.prototype as {
@@ -546,12 +538,23 @@ describe('blocksFromHtml', () => {
       // re-scanned everything below it, one level further down. In Chrome, 4.5
       // KB of nested <b> — what a drag out of a hostile page can carry — froze
       // the tab for eleven seconds inside the paste event, and 9 KB for six
-      // minutes. The bound here is loose on purpose: the work is linear now,
-      // so this is milliseconds, and anything quadratic blows straight past it.
-      expect(parseTime(chain('<b>', '</b>', '<p>x</p>'))).toBeLessThan(1000);
-      expect(parseTime(chain('<span>', '</span>', '<p>x</p>'))).toBeLessThan(1000);
-      expect(parseTime(chain('<a href="https://a.test/">', '</a>', '<p>x</p>'))).toBeLessThan(1000);
-      expect(parseTime(staircase())).toBeLessThan(1000);
+      // minutes. Timed as growth from a sixteenth of the depth.
+      const shapes: ((depth: number) => string)[] = [
+        (depth) => chain('<b>', '</b>', '<p>x</p>', depth),
+        (depth) => chain('<span>', '</span>', '<p>x</p>', depth),
+        (depth) => chain('<a href="https://a.test/">', '</a>', '<p>x</p>', depth),
+        staircase,
+      ];
+
+      for (const shape of shapes) {
+        expect(
+          growthOf((depth) => {
+            const html = shape(depth);
+
+            return () => parse(html);
+          }, DEEP / 16),
+        ).toBeLessThan(LINEAR);
+      }
     });
 
     test('costs no more to look through the deeper it is', () => {
@@ -1450,56 +1453,46 @@ describe('reading a pasted subtree is linear in its size', () => {
   const RATIO = 25;
 
   /**
-   * The best of five runs, not one.
+   * One read of `slow` over one of `fast` (`ratioOf`), each first checked to
+   * read as `expected` blocks, so the two are the same document in two shapes.
    *
-   * A single timing of a ~0.6ms parse is mostly whatever else the machine was
-   * doing: over fifteen trials the ratio below ranged 0.8 to 4.1 with one
-   * reading, and 1.2 to 1.8 with three. It takes one stalled run to spoil a
-   * single measurement and five to spoil this minimum, and that is the whole
-   * difference between this failing on a busy CI runner and not. Five runs of
-   * a 0.6ms parse costs 3ms, so the margin is close to free.
-   *
-   * The sizes cannot grow to solve it instead: `parseRichText` bounds list
+   * The sizes cannot grow to sharpen the ratio: `parseRichText` bounds list
    * nesting at 256 levels, so a nested `<ul>` past that stops producing one
    * block per level -- at n=1000 it yields 257 against the flat spelling's
    * 1000, and the two sides are no longer the same document in two shapes.
    */
-  function elapsed(html: string, expected: number): number {
-    let best = Infinity;
+  function costRatio(slow: string, fast: string, expected: number): number {
+    expect(blocksFromHtml(document, slow)).toHaveLength(expected);
+    expect(blocksFromHtml(document, fast)).toHaveLength(expected);
 
-    for (let run = 0; run < 5; run += 1) {
-      const started = performance.now();
-      const blocks = blocksFromHtml(document, html);
-
-      expect(blocks).toHaveLength(expected);
-      best = Math.min(best, performance.now() - started);
-    }
-
-    return Math.max(best, 0.1);
+    return ratioOf(
+      () => () => blocksFromHtml(document, slow),
+      () => () => blocksFromHtml(document, fast),
+      RATIO,
+    );
   }
 
   test('deeply nested lists cost about what the same blocks cost flat', () => {
     const n = 250;
-    const nested = elapsed(`${'<ul><li>a'.repeat(n)}${'</li></ul>'.repeat(n)}`, n);
-    const flat = elapsed(`<ul>${'<li>a</li>'.repeat(n)}</ul>`, n);
 
     expect(
-      nested / flat,
-      `nested ${Math.round(nested)}ms vs flat ${Math.round(flat)}ms`,
+      costRatio(
+        `${'<ul><li>a'.repeat(n)}${'</li></ul>'.repeat(n)}`,
+        `<ul>${'<li>a</li>'.repeat(n)}</ul>`,
+        n,
+      ),
     ).toBeLessThan(RATIO);
   });
 
   test('deeply nested toggles do too', () => {
     const n = 250;
-    const nested = elapsed(
-      `${'<details><summary>s</summary>'.repeat(n)}${'</details>'.repeat(n)}`,
-      n,
-    );
-    const flat = elapsed(`${'<details><summary>s</summary></details>'.repeat(n)}`, n);
 
     expect(
-      nested / flat,
-      `nested ${Math.round(nested)}ms vs flat ${Math.round(flat)}ms`,
+      costRatio(
+        `${'<details><summary>s</summary>'.repeat(n)}${'</details>'.repeat(n)}`,
+        `${'<details><summary>s</summary></details>'.repeat(n)}`,
+        n,
+      ),
     ).toBeLessThan(RATIO);
   });
 
@@ -1514,18 +1507,13 @@ describe('reading a pasted subtree is linear in its size', () => {
     // same blocks out, the same text.
     const n = 180;
     const body = '<p>b</p>'.repeat(10);
-    const wrapped = elapsed(
-      `${`<details><span><summary>t</summary></span>${body}`.repeat(n)}${'</details>'.repeat(n)}`,
-      n * 11,
-    );
-    const direct = elapsed(
-      `${`<details><summary>t</summary>${body}`.repeat(n)}${'</details>'.repeat(n)}`,
-      n * 11,
-    );
 
     expect(
-      wrapped / direct,
-      `wrapped ${Math.round(wrapped)}ms vs direct ${Math.round(direct)}ms`,
+      costRatio(
+        `${`<details><span><summary>t</summary></span>${body}`.repeat(n)}${'</details>'.repeat(n)}`,
+        `${`<details><summary>t</summary>${body}`.repeat(n)}${'</details>'.repeat(n)}`,
+        n * 11,
+      ),
     ).toBeLessThan(RATIO);
   });
 
@@ -1538,12 +1526,13 @@ describe('reading a pasted subtree is linear in its size', () => {
     // baseline: the same nodes to parse, the same blocks out.
     const n = 100;
     const hidden = `<noscript>${'<div>'.repeat(n)}${'<summary>s</summary>'.repeat(4 * n)}${'</div>'.repeat(n)}</noscript>`;
-    const below = elapsed(`${'<details>'.repeat(n)}${hidden}${'</details>'.repeat(n)}`, n);
-    const beside = elapsed(`${'<details>'.repeat(n)}${'</details>'.repeat(n)}${hidden}`, n);
 
     expect(
-      below / beside,
-      `below ${Math.round(below)}ms vs beside ${Math.round(beside)}ms`,
+      costRatio(
+        `${'<details>'.repeat(n)}${hidden}${'</details>'.repeat(n)}`,
+        `${'<details>'.repeat(n)}${'</details>'.repeat(n)}${hidden}`,
+        n,
+      ),
     ).toBeLessThan(RATIO);
   });
 
@@ -4924,25 +4913,10 @@ describe('the plain text decides what a stylesheet preserved', () => {
     // Bounded, the plain text costs a few kilobytes a block on top of the read.
     const html = Array.from({ length: 2000 }, (_, i) => `<p>line ${i}\n   wrapped</p>`).join('');
     const plain = 'z'.repeat(2_000_000);
-    const time = (options: { plain?: string }): number => {
-      const start = performance.now();
+    const reading = (options: { plain?: string }) => () => () =>
       blocksFromHtml(document, html, options);
-      return performance.now() - start;
-    };
 
-    time({});
-    // Up to four readings, keeping the best of each, as `growthOf` does: a
-    // single reading under the full parallel suite failed on bounded code, and
-    // a whole-text search is over the bound on every reading.
-    let without = Infinity;
-    let withPlain = Infinity;
-
-    for (let round = 0; round < 4 && !(withPlain / without < 4); round += 1) {
-      without = Math.min(without, time({}), time({}));
-      withPlain = Math.min(withPlain, time({ plain }), time({ plain }));
-    }
-
-    expect(withPlain / without).toBeLessThan(4);
+    expect(ratioOf(reading({ plain }), reading({}), 4)).toBeLessThan(4);
   });
 });
 
@@ -5067,23 +5041,12 @@ describe('the plain text is read where each block stands in it', () => {
     const half = 'ab'.repeat(50_000);
     const html = `<p>${half}  ${half}</p>`;
     const plain = `${half} `.repeat(3);
-    const time = (options: { plain?: string }): number => {
-      const start = performance.now();
+    const reading = (options: { plain?: string }) => () => () =>
       blocksFromHtml(document, html, options);
-      return performance.now() - start;
-    };
 
-    // Best of five each, and 8x: the defect this guards ran 90x slower, while
-    // the honest ratio sits near 2-3 and a loaded machine pushed a best of two
-    // past 4 in rounds 8 and 9 alike (measured, R10 gate) -- a flaky guard is
-    // one nobody believes.
-    time({});
-    const best = (options: { plain?: string }) =>
-      Math.min(...Array.from({ length: 5 }, () => time(options)));
-    const without = best({});
-    const withPlain = best({ plain });
-
-    expect(withPlain / without).toBeLessThan(8);
+    // 8x: the defect this guards ran 90x slower, while the honest ratio sits
+    // near 2-3.
+    expect(ratioOf(reading({ plain }), reading({}), 8)).toBeLessThan(8);
   });
 
   test('blocks the cursor misses are looked for a bounded number of lines on', () => {
@@ -5093,25 +5056,10 @@ describe('the plain text is read where each block stands in it', () => {
     const line = 'x'.repeat(49);
     const html = Array.from({ length: 4000 }, () => `<p>${line}q\n  w</p>`).join('');
     const plain = Array.from({ length: 4000 }, () => `${line}z w`).join('\n');
-    const time = (options: { plain?: string }): number => {
-      const start = performance.now();
+    const reading = (options: { plain?: string }) => () => () =>
       blocksFromHtml(document, html, options);
-      return performance.now() - start;
-    };
 
-    time({});
-    // Up to four readings, keeping the best of each, as `growthOf` does: a
-    // single reading under the full parallel suite failed on bounded code, and
-    // a whole-text search is over the bound on every reading.
-    let without = Infinity;
-    let withPlain = Infinity;
-
-    for (let round = 0; round < 4 && !(withPlain / without < 4); round += 1) {
-      without = Math.min(without, time({}), time({}));
-      withPlain = Math.min(withPlain, time({ plain }), time({ plain }));
-    }
-
-    expect(withPlain / without).toBeLessThan(4);
+    expect(ratioOf(reading({ plain }), reading({}), 4)).toBeLessThan(4);
   });
 
   test('a block after many single-line paragraphs is still found', () => {
@@ -6607,20 +6555,10 @@ describe('a leading space a stylesheet draws stands where the plain text has it'
       ' p0',
       ' p1',
     ]);
-    const time = (options: { plain?: string }): number => {
-      let best = Infinity;
+    const reading = (options: { plain?: string }) => () => () =>
+      blocksFromHtml(document, html, options);
 
-      for (let run = 0; run < 3; run += 1) {
-        const start = performance.now();
-        blocksFromHtml(document, html, options);
-        best = Math.min(best, performance.now() - start);
-      }
-
-      return Math.max(best, 0.1);
-    };
-
-    time({});
-    expect(time({ plain }) / time({})).toBeLessThan(4);
+    expect(ratioOf(reading({ plain }), reading({}), 4)).toBeLessThan(4);
   });
 
   test('the end edge is still asked of a cell only', () => {
@@ -6677,25 +6615,10 @@ describe('a cell spelled differently costs the cells after it in its row nothing
     const word = 'w'.repeat(200);
     const html = `<table><tbody><tr>${Array.from({ length: count }, (_, i) => `<td><q>${word}${i}</q></td>`).join('')}</tr></tbody></table>`;
     const plain = Array.from({ length: count }, (_, i) => `"${word}${i}"`).join('\t');
-    const time = (options: { plain?: string }): number => {
-      const start = performance.now();
+    const reading = (options: { plain?: string }) => () => () =>
       blocksFromHtml(document, html, options);
-      return performance.now() - start;
-    };
 
-    time({});
-    // Up to four readings, keeping the best of each, as `growthOf` does: a
-    // single reading under the full parallel suite failed on bounded code, and
-    // a whole-text search is over the bound on every reading.
-    let without = Infinity;
-    let withPlain = Infinity;
-
-    for (let round = 0; round < 4 && !(withPlain / without < 4); round += 1) {
-      without = Math.min(without, time({}), time({}));
-      withPlain = Math.min(withPlain, time({ plain }), time({ plain }));
-    }
-
-    expect(withPlain / without).toBeLessThan(4);
+    expect(ratioOf(reading({ plain }), reading({}), 4)).toBeLessThan(4);
   });
 
   test('many rows against one long line without a tab stay linear', () => {
@@ -6710,25 +6633,14 @@ describe('a cell spelled differently costs the cells after it in its row nothing
     const rows = 2000;
     const html = `<p>Export</p><table><tbody>${Array.from({ length: rows }, (_, i) => `<tr><td>r${i}</td><td>s${i}</td></tr>`).join('')}</tbody></table>`;
     const line = JSON.stringify({ data: 'y'.repeat(200_000) });
-    const time = (source: string, options: { plain?: string }): number => {
-      let best = Infinity;
-
-      for (let run = 0; run < 3; run += 1) {
-        const start = performance.now();
-        blocksFromHtml(document, source, options);
-        best = Math.min(best, performance.now() - start);
-      }
-
-      return Math.max(best, 0.1);
-    };
-
-    time(html, {});
-
     for (const plain of [`Export ${line}`, `Export ${line}\n${line}`]) {
-      const apart = time(html, {}) + time('<p>Export</p>', { plain });
-      const together = time(html, { plain });
+      const together = () => () => blocksFromHtml(document, html, { plain });
+      const apart = () => () => {
+        blocksFromHtml(document, html);
+        blocksFromHtml(document, '<p>Export</p>', { plain });
+      };
 
-      expect(together / apart).toBeLessThan(4);
+      expect(ratioOf(together, apart, 4)).toBeLessThan(4);
     }
   });
 });
@@ -6816,23 +6728,13 @@ describe('a row whose first cell is empty or missed is placed on its own line', 
     const rows = 2000;
     const html = `<p>Export</p><table><tbody>${Array.from({ length: rows }, (_, i) => `<tr><td></td><td>s${i}</td></tr>`).join('')}</tbody></table>`;
     const plain = `Export\n\t${' '.repeat(200_000)}x`;
-    const time = (source: string, options: { plain?: string }): number => {
-      let best = Infinity;
-
-      for (let run = 0; run < 3; run += 1) {
-        const start = performance.now();
-        blocksFromHtml(document, source, options);
-        best = Math.min(best, performance.now() - start);
-      }
-
-      return Math.max(best, 0.1);
+    const together = () => () => blocksFromHtml(document, html, { plain });
+    const apart = () => () => {
+      blocksFromHtml(document, html);
+      blocksFromHtml(document, '<p>Export</p>', { plain });
     };
 
-    time(html, {});
-    const apart = time(html, {}) + time('<p>Export</p>', { plain });
-    const together = time(html, { plain });
-
-    expect(together / apart).toBeLessThan(4);
+    expect(ratioOf(together, apart, 4)).toBeLessThan(4);
   });
 });
 
@@ -7074,21 +6976,13 @@ describe('a `<details>` that opens a copy without its own summary is its body', 
   });
 
   test('wrapped and nested without end, it costs the nesting once', () => {
-    const time = (levels: number): number => {
+    const reading = (levels: number) => () => {
       const html = `${'<div><slot><details>'.repeat(levels)}<p>deep</p>`;
-      let best = Infinity;
 
-      for (let run = 0; run < 3; run += 1) {
-        const start = performance.now();
-        blocksFromHtml(document, html);
-        best = Math.min(best, performance.now() - start);
-      }
-
-      return Math.max(best, 0.1);
+      return () => blocksFromHtml(document, html);
     };
 
-    time(100);
-    expect(time(1600) / time(400)).toBeLessThan(8);
+    expect(ratioOf(reading(1600), reading(400), 8)).toBeLessThan(8);
     expect(read(`${'<div><slot><details>'.repeat(3)}<p>deep</p>`)).toEqual(['paragraph@0:deep']);
   });
 
@@ -7147,33 +7041,14 @@ describe('a `<details>` that opens a copy without its own summary is its body', 
   test('nested without end, it costs the nesting once', () => {
     // A hostile copy can open as many summary-less `<details>` as it likes.
     // Four times the nesting: 3x to 4.5x measured when it costs the nesting
-    // once, over 10x when every level walks what is under it. Load only ever
-    // adds time to a sample, so each size keeps the fastest it was measured
-    // at: three single runs of two milliseconds read 10x on linear code with
-    // the type checker running beside them.
-    const time = (levels: number): number => {
+    // once, over 10x when every level walks what is under it.
+    const reading = (levels: number) => () => {
       const html = `${'<details>'.repeat(levels)}<p>deep</p>`;
 
-      return perCall(() => {
-        blocksFromHtml(document, html);
-      });
+      return () => blocksFromHtml(document, html);
     };
 
-    time(100);
-
-    let small = Infinity;
-    let large = Infinity;
-
-    for (let round = 0; round < 4; round += 1) {
-      small = Math.min(small, time(400));
-      large = Math.min(large, time(1600));
-
-      if (large / small < 6) {
-        break;
-      }
-    }
-
-    expect(large / small).toBeLessThan(8);
+    expect(ratioOf(reading(1600), reading(400), 8)).toBeLessThan(8);
     expect(read(`${'<details>'.repeat(3)}<p>deep</p>`)).toEqual(['paragraph@0:deep']);
   });
 });
@@ -7592,22 +7467,14 @@ describe("Firefox's indentation, line by line and for the text's own element", (
   });
 
   test('a cell of many lines in many lists costs its length', () => {
-    const time = (lines: number): number => {
+    const reading = (lines: number) => {
       const html = `<table><tbody><tr><td>${'<p>para</p><ul><li class="pw">  item</li></ul>'.repeat(lines)}</td></tr></tbody></table>`;
       const plain = 'para\n\n      item\n\n'.repeat(lines);
-      let best = Infinity;
 
-      for (let run = 0; run < 3; run += 1) {
-        const start = performance.now();
-        blocksFromHtml(document, html, { plain });
-        best = Math.min(best, performance.now() - start);
-      }
-
-      return Math.max(best, 0.1);
+      return () => blocksFromHtml(document, html, { plain });
     };
 
-    time(200);
-    expect(time(3200) / time(800)).toBeLessThan(8);
+    expect(growthOf(reading, 800)).toBeLessThan(LINEAR);
     expect(
       read(
         `<table><tbody><tr><td>${'<p>para</p><ul><li class="pw">  item</li></ul>'.repeat(2)}</td></tr></tbody></table>`,
@@ -7681,23 +7548,15 @@ describe("Firefox's indentation, line by line and for the text's own element", (
   test('each line costs its own length, however many there are', () => {
     // Every gap is asked whether it shows the indentation, a blank line is
     // passed over, and a block is walked once for the breaks it holds.
-    const time = (lines: number): number => {
+    const reading = (lines: number) => {
       const text = Array.from({ length: lines }, (_, index) => `line ${index}`);
       const html = `<p>start</p><ul><li><ul><li>${text.join('\n\n')}</li></ul></li></ul><p>${text.join('<br> ')}</p>`;
       const plain = `start\n\n        ${text.join('\n\n        ')}\n\n${text.join('\n ')}`;
-      let best = Infinity;
 
-      for (let run = 0; run < 3; run += 1) {
-        const start = performance.now();
-        blocksFromHtml(document, html, { plain });
-        best = Math.min(best, performance.now() - start);
-      }
-
-      return Math.max(best, 0.1);
+      return () => blocksFromHtml(document, html, { plain });
     };
 
-    time(200);
-    expect(time(8000) / time(2000)).toBeLessThan(8);
+    expect(growthOf(reading, 2000)).toBeLessThan(LINEAR);
     expect(
       read(
         '<p>start</p><ul><li><ul><li>a\n\nb</li></ul></li></ul>',

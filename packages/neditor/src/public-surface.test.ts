@@ -1150,3 +1150,93 @@ describe('every export is in the README', () => {
     expect(missing).toEqual([]);
   });
 });
+
+describe('a bad argument does nothing', () => {
+  // The README's promise for every method. A plain-JS host passes an unset
+  // prop straight through (`setEditable(props.editable)`,
+  // `selectBlocks(saved?.ids)`), and a throw part-way through a switch left
+  // the hosts editable over a model that refused what was typed there.
+  test('setEditable with a non-boolean switches nothing', () => {
+    const editor = mount([block({ id: 'a', content: [{ text: 'hello' }] })]);
+    const changes: unknown[] = [];
+    editor.on('change', (doc) => changes.push(doc));
+
+    for (const value of [undefined, null, 0, 1, '', 'false', {}, []]) {
+      expect(() => editor.setEditable(value as never)).not.toThrow();
+    }
+
+    expect(editor.editable).toBe(true);
+
+    const host = editor.element.querySelector<HTMLElement>('.neditor-block__content')!;
+    expect(host.contentEditable).toBe('true');
+
+    host.textContent = 'hello world';
+    host.dispatchEvent(new InputEvent('input', { inputType: 'insertText', bubbles: true }));
+
+    expect(editor.getMarkdown().trim()).toBe('hello world');
+    expect(changes).toHaveLength(1);
+
+    editor.setEditable(false);
+    editor.setEditable(undefined as never);
+    expect(editor.editable).toBe(false);
+  });
+
+  test('selectBlocks with no list changes nothing', () => {
+    const editor = mount([block({ id: 'a' }), block({ id: 'b' })]);
+    editor.selectBlocks(['b']);
+
+    for (const value of [undefined, null, 'a', 5, {}, true]) {
+      expect(() => editor.selectBlocks(value as never)).not.toThrow();
+    }
+
+    expect(editor.getSelectedBlocks()).toEqual(['b']);
+  });
+
+  test('a null options bag is the default one', () => {
+    const editor = mount([block({ id: 'a', content: [{ text: 'one' }] })]);
+    const changes: unknown[] = [];
+    editor.on('change', (doc) => changes.push(doc));
+
+    expect(() =>
+      editor.setDocument({ blocks: [block({ content: [{ text: 'two' }] })] }, null as never),
+    ).not.toThrow();
+    expect(editor.getMarkdown().trim()).toBe('two');
+    expect(changes).toHaveLength(1);
+
+    expect(editor.insertBlocks([block({ content: [{ text: 'three' }] })], null as never)).toBe(
+      true,
+    );
+    expect(editor.getMarkdown()).toContain('three');
+  });
+
+  test('on with no function registers nothing', () => {
+    const errors: unknown[] = [];
+    const editor = mount([block({ id: 'a' })], { onError: (error: unknown) => errors.push(error) });
+
+    const offs = [undefined, null, 'f', {}].map((value) => editor.on('change', value as never));
+    editor.setBlockType('a', 'heading1');
+
+    expect(editor.getDocument().blocks[0]?.type).toBe('heading1');
+    expect(errors).toEqual([]);
+
+    for (const off of offs) {
+      expect(() => off()).not.toThrow();
+    }
+  });
+
+  test('a width for an image with no source, and no upload to hold it, is refused', () => {
+    const editor = mount([block({ id: 'i', type: 'image', src: '', alt: '' })]);
+    const changes: unknown[] = [];
+    editor.on('change', (doc) => changes.push(doc));
+
+    expect(editor.setImage('i', { width: 50 })).toBe(false);
+    expect(editor.setImage('i', { src: '', width: 50 })).toBe(false);
+    expect(editor.setImage('i', { alt: 'A cat', width: null })).toBe(true);
+    expect(editor.getDocument().blocks[0]).toMatchObject({ src: '', alt: 'A cat' });
+    expect(editor.getDocument().blocks[0]?.width).toBeUndefined();
+    expect(changes).toHaveLength(1);
+
+    expect(editor.setImage('i', { src: '/cat.png', width: 50 })).toBe(true);
+    expect(editor.getDocument().blocks[0]?.width).toBe(50);
+  });
+});

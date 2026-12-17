@@ -20,7 +20,7 @@ import { IMAGE_WIDTH_ATTR, renderRichText } from './rich-dom.ts';
 import { readSelection } from './selection.ts';
 import type { CodeLanguageOption } from '../ui/code-languages.ts';
 import type { CodeHighlighter } from './code-highlight.ts';
-import { CodePainter } from './code-highlight.ts';
+import { CodePainter, cutAtLines } from './code-highlight.ts';
 import type { MathRenderer } from './math.ts';
 import { MATH_ATTR, drawMath } from './math.ts';
 
@@ -1431,7 +1431,7 @@ export class Renderer {
       const key = contentKey(block.content);
 
       if (view.contentKey !== key) {
-        this.#drawRuns(content, block.content);
+        this.#drawRuns(content, block.content, block.type === 'code');
         view.contentKey = key;
         // The ranges that coloured it went with the nodes they were over.
         this.#coloured.delete(content);
@@ -1474,8 +1474,10 @@ export class Renderer {
    * it back through the host's typesetter, 50 ms for a paragraph of 100 KaTeX
    * formulas. They were drawn by the renderer in use, since `setRenderMath`
    * draws every formula on screen again. Only new TeX is drawn.
+   *
+   * A code host's text is drawn one node per line (`cutAtLines`).
    */
-  #drawRuns(host: HTMLElement, content: RichText): void {
+  #drawRuns(host: HTMLElement, content: RichText, lines = false): void {
     const doc = host.ownerDocument;
     const renderer = this.#renderMath;
     const drawn = new Map<string, HTMLElement[]>();
@@ -1494,7 +1496,13 @@ export class Renderer {
     }
 
     if (drawn.size === 0) {
-      host.replaceChildren(renderRichText(doc, content, this.#richOptions));
+      const runs = renderRichText(doc, content, this.#richOptions);
+
+      if (lines) {
+        cutAtLines(runs);
+      }
+
+      host.replaceChildren(runs);
       return;
     }
 
@@ -1516,6 +1524,10 @@ export class Renderer {
       } else {
         drawMath(formula, tex, false, renderer);
       }
+    }
+
+    if (lines) {
+      cutAtLines(runs);
     }
 
     host.replaceChildren(runs);
