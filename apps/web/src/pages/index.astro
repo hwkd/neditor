@@ -500,8 +500,9 @@ import Layout from '../layouts/Layout.astro';
     latest = editor.getDocument();
     fillShown();
 
-    // The package bundles no typesetter; the page brings its own, fetched once
-    // the editor is up (formulas show as TeX until then). KaTeX's defaults
+    // The package bundles no typesetter; the page brings its own, its script
+    // fetched once the editor is up (formulas show as TeX until then; Astro
+    // links the stylesheet in the head all the same). KaTeX's defaults
     // keep \href and friends off, which matters: the TeX comes from the
     // document, and the HTML it returns is drawn as it stands. Throwing is how
     // the editor learns the TeX is invalid, and says so in words.

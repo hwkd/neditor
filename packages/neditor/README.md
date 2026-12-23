@@ -2594,7 +2594,10 @@ at their level, without the marker.
 - A numbered list keeps the number its first item was drawn with when that
   marker is one decimal number (`3.`, `3)`, `(3)`, `3`), so a list copied from
   its middle starts at 3. A letter, a numeral, a multilevel `2.3.` or a number
-  past `MAX_LIST_START` gives none, and the list is drawn from 1.
+  past `MAX_LIST_START` gives none, and the list is drawn from 1. A list
+  directly after another at its level goes on with that one's numbers, and a
+  copy that starts in a sublist and goes on to the outer list is one list,
+  numbered from its first item.
 - A picture in an item's text is the item's child image.
 - A `List Paragraph` without `mso-list` is Word's style with no numbering, and
   stays a paragraph.

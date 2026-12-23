@@ -559,7 +559,7 @@ Files from `packages/neditor/dist` served through `page.route`, so headers are c
 - CB6 A code block keeps its colours when it is moved, when a peer reorders the blocks, and when the mount is taken out of the page and put back.
 - CB7 The picker is 24px tall or more and clears the code at a root font of 100%, 62.5% and 50%.
 
-### 33 · Trusted Types — `trusted-types.spec.ts` (P1, Chromium only)
+### 33 · Trusted Types — `trusted-types.spec.ts` (P1)
 
 - TT1 The page refuses a string assigned as HTML; a paste of HTML (bold, a link, a list) lands as blocks with no Trusted Types violation.
 
@@ -578,8 +578,7 @@ Files from `packages/neditor/dist` served through `page.route`, so headers are c
   at which point `release.yml`, which reuses `ci.yml`, gates publishing on it.
 - Retries: `retries: 1` in CI. The rule that a test needing its retry twice in
   a week is quarantined with `test.fixme` plus an issue has no mechanism yet:
-  nothing records retries used, and the suite holds no `test.fixme`. (Unit CI
-  uses `--retry=3` only for wall-clock ratio tests.)
+  nothing records retries used, and the suite holds no `test.fixme`.
 - Screenshot baselines run only on Chromium on Linux, where they are recorded.
 - Root `ready` stays fast; `vp run e2e` is the separate script.
 

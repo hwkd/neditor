@@ -13,6 +13,7 @@ on:
       - 'package.json'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
+      - 'tsconfig.json'
       - '.npmrc'
       - '.github/workflows/pages.yml'
   workflow_dispatch:

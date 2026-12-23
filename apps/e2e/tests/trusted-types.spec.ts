@@ -5,14 +5,8 @@ import { expect, MOD, test } from '../helpers/test.ts';
  * The editor on a page that enforces Trusted Types and allows no policy but
  * the editor's own (fixtures/trusted-types.html). happy-dom enforces nothing,
  * so the unit test can only mock the policy; this is the browser's own check.
- * Chromium only: Firefox and WebKit do not enforce the directive yet.
  */
 test.describe('33 · Trusted Types', () => {
-  test.skip(
-    ({ browserName }) => browserName !== 'chromium',
-    'Trusted Types is enforced in Chromium',
-  );
-
   test('TT1 a paste of HTML lands with no Trusted Types violation', async ({
     page,
     consoleErrors,
