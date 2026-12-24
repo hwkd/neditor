@@ -30,6 +30,9 @@
 - `Tab` in a code block indents the code. It nested the block, or moved focus
   to a button and lost what was typed next.
 - A picture that cannot be loaded says so, where one with no alt text was blank.
+- A mark turned off at the caret stays off for text composed with an input
+  method or an accent key, and one turned on inside a link no longer cuts the
+  link in two.
 
 ### Changed
 

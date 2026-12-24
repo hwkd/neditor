@@ -662,6 +662,89 @@ describe('Mod+\\ takes every mark off', () => {
     // Nothing left to take off: the key is the browser's.
     expect(press(editor, { key: '\\' })).toBe(false);
   });
+
+  test('at a caret, what is composed next is plain too', () => {
+    const editor = mount([{ id: 'p', content: content.slice(0, 2) }]);
+    editor.focus('p', 7);
+    expect(press(editor, { key: '\\' })).toBe(true);
+    const host = document.querySelector<HTMLElement>(
+      '[data-block-id="p"] .neditor-block__content',
+    )!;
+    host.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    // Every engine composes inside the element the caret stands in.
+    const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+    let last = walker.nextNode() as Text;
+    while (walker.nextNode()) last = walker.currentNode as Text;
+    last.data += '\u00E9';
+    getSelection()!.collapse(last, last.length);
+    host.dispatchEvent(
+      new InputEvent('input', {
+        inputType: 'insertCompositionText',
+        data: '\u00E9',
+        bubbles: true,
+      }),
+    );
+    host.dispatchEvent(new CompositionEvent('compositionend', { data: '\u00E9', bubbles: true }));
+    expect(editor.getDocument().blocks[0]!.content).toEqual([
+      { text: 'E = mc' },
+      { text: '2', marks: ['bold', 'superscript'] },
+      { text: '\u00E9' },
+    ]);
+    editor.undo();
+    expect(editor.getDocument().blocks[0]!.content).toHaveLength(2);
+  });
+});
+
+describe('a mark turned on inside a link', () => {
+  const link = 'https://a.test/';
+  const typed = (at: number, content: RichText): RichText => {
+    const editor = mount([{ id: 'p', content }]);
+    editor.focus('p', at);
+    editor.toggleMark('bold');
+    const host = document.querySelector<HTMLElement>(
+      '[data-block-id="p"] .neditor-block__content',
+    )!;
+    const event = new InputEvent('beforeinput', {
+      inputType: 'insertText',
+      data: 'X',
+      bubbles: true,
+      cancelable: true,
+    });
+    host.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    return editor.getDocument().blocks[0]!.content;
+  };
+
+  test('is typed into the link, which stays one', () => {
+    expect(typed(2, [{ text: 'link', link }])).toEqual([
+      { text: 'li', link },
+      { text: 'X', marks: ['bold'], link },
+      { text: 'nk', link },
+    ]);
+  });
+
+  test.each<[string, number, RichText]>([
+    ['at its start', 0, [{ text: 'link', link }]],
+    ['at its end', 4, [{ text: 'link', link }]],
+    [
+      'between it and a formula',
+      4,
+      [
+        { text: 'link', link },
+        { text: '\uFFFC', math: 'x' },
+      ],
+    ],
+    [
+      'between two',
+      4,
+      [
+        { text: 'link', link },
+        { text: 'b', link: 'https://b.test/' },
+      ],
+    ],
+  ])('%s is not', (_where, at, content) => {
+    expect(typed(at, content)).toContainEqual({ text: 'X', marks: ['bold'] });
+  });
 });
 
 describe('an address given where one stands', () => {

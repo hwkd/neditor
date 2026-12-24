@@ -11361,8 +11361,12 @@ export class NEditor {
     let next = parsed;
 
     if (armed) {
-      for (const mark of this.#armedMarks(resolved.block, pending.marks)) {
-        next = richSetMark(next, offset, end, mark, true);
+      const on = this.#armedMarks(resolved.block, pending.marks);
+
+      // Off as well as on: the browser composed it with the marks of the text
+      // it stands in, which `Mod+\` or a second `Mod+B` had turned off.
+      for (const mark of MARKS) {
+        next = richSetMark(next, offset, end, mark, on.includes(mark));
       }
 
       this.#pending = null;
@@ -11498,11 +11502,18 @@ export class NEditor {
     this.#pending = null;
 
     const inserted = event.data;
-    const withoutSelection = richDelete(this.#contentOf(resolved), range.start, range.end);
+    const content = this.#contentOf(resolved);
+    // Inside a link it is the link's text, as a letter the browser types there
+    // is: plain, it cut the link in two.
+    const link = range.start > 0 ? richLinkAt(content, range.start - 1) : null;
     const next = richInsert(
-      withoutSelection,
+      content,
       range.start,
-      richFromPlainText(inserted, this.#armedMarks(resolved.block, pending.marks)),
+      richFromPlainText(
+        inserted,
+        this.#armedMarks(resolved.block, pending.marks),
+        link !== null && link === richLinkAt(content, range.start) ? link : undefined,
+      ),
     );
     const caret = range.start + inserted.length;
 
