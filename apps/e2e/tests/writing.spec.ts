@@ -208,6 +208,17 @@ test.describe('34 · writing', () => {
       link,
     });
 
+    // With the bold word deleted the text is one run again, but still drawn as
+    // two anchors, with the caret between them.
+    for (let i = 0; i < 'verylish'.length; i += 1) {
+      await page.keyboard.press('Backspace');
+    }
+
+    await page.keyboard.type('quite');
+    expect((await editor.blockData('p'))!.content).toEqual([
+      { text: 'a quite big \nnew link here', link },
+    ]);
+
     // Past its end the text is the paragraph's, as always.
     await editor.caretAtEnd('p');
     await page.keyboard.press('ControlOrMeta+b');

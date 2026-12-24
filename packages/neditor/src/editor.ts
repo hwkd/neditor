@@ -645,6 +645,15 @@ function linkAround(content: RichText, offset: number): string | undefined {
   return link !== null && link === richLinkAt(content, offset) ? link : undefined;
 }
 
+/** Whether `offset` of the host is at an end of an anchor, where no engine types into it. */
+function atAnchorEdge(host: HTMLElement, offset: number): boolean {
+  const { node } = locate(host, offset);
+  const anchor = (isElement(node) ? node : node.parentElement)?.closest('a');
+  const range = anchor && host.contains(anchor) ? offsetsOfNode(host, anchor) : null;
+
+  return range === null || range.start === offset || range.end === offset;
+}
+
 /** True when two hosts are the same cell — or both are a block's own content. */
 function sameCell(a: CellCoords | undefined, b: CellCoords | undefined): boolean {
   return a?.row === b?.row && a?.column === b?.column;
@@ -11564,7 +11573,7 @@ export class NEditor {
    * (`#formatComposed`). A collapsed caret is left to the browser, which is
    * what keeps IME, autocorrect and spellcheck working everywhere else, except
    * at the one caret a link continuation is waiting at (`#typingOver`) and
-   * where two runs of one link meet (`#replacementFormatting`).
+   * where two anchors of one link meet (`#replacementFormatting`).
    */
   #typeOver(event: InputEvent): boolean {
     const continuing = this.#typingOver;
@@ -11650,10 +11659,12 @@ export class NEditor {
    *
    * Over a range: the first replaced character's marks and link. At a
    * collapsed caret: a link continuation's, and only one waiting at exactly
-   * this caret in exactly this text (`#typeOver`); or, where two runs of one
-   * link meet, that link's and the marks of the run the caret ends. Each run
-   * is an anchor of its own, and every engine types outside an anchor at its
-   * end, which cut a link in two at the edge of any bold word in it.
+   * this caret in exactly this text (`#typeOver`); or, where two anchors of
+   * one link meet, that link's and the marks of the character before the
+   * caret. Each run is drawn as an anchor of its own, and every engine types
+   * outside one at its end, which cut a link in two at the edge of any bold
+   * word in it. The anchors are asked, not the runs: with a bold word deleted
+   * the text is one run again, still drawn as two.
    */
   #replacementFormatting(
     resolved: ResolvedTarget,
@@ -11690,9 +11701,14 @@ export class NEditor {
     }
 
     const link = linkAround(current, range.start);
-    const [left, right] = link ? richSlice(current, range.start - 1, range.start + 1) : [];
 
-    return left && right ? { ...(left.marks ? { marks: left.marks } : {}), link } : null;
+    if (!link || !atAnchorEdge(resolved.content, range.start)) {
+      return null;
+    }
+
+    const marks = richSlice(current, range.start - 1, range.start)[0]?.marks;
+
+    return { ...(marks ? { marks } : {}), link };
   }
 
   #continueTypingOver(
