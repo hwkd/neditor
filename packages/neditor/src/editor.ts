@@ -69,6 +69,7 @@ import { History } from './model/history.ts';
 import type { Mark, RichText, TextRun } from './model/rich-text.ts';
 import {
   isMathRun,
+  MARKS,
   normalizeInlineTex,
   normalizeRuns,
   richActiveLink,
@@ -158,10 +159,10 @@ import {
 } from './util/dom.ts';
 import { codePointStart, farUnit, graphemeEnd, graphemeStart } from './util/grapheme.ts';
 import {
-  sanitizeImageUrl,
   sanitizeReadImageUrl,
   sanitizeReadUrl,
-  sanitizeUrl,
+  sanitizeRetyped,
+  sanitizeRetypedImage,
 } from './util/url.ts';
 
 export interface NEditorOptions {
@@ -505,6 +506,15 @@ interface CaretSource {
     options?: { shadowRoots?: readonly ShadowRoot[] },
   ) => { offsetNode: Node | null; offset: number } | null;
   caretRangeFromPoint?: (x: number, y: number) => Range | null;
+}
+
+/** A checked `href` against the page its link is drawn in, not the script's. */
+function resolveFrom(anchor: HTMLAnchorElement, href: string): string {
+  try {
+    return new URL(href, anchor.baseURI).href;
+  } catch {
+    return href;
+  }
 }
 
 /**
@@ -3743,6 +3753,61 @@ export class NEditor {
     this.#syncToolbar();
   }
 
+  /**
+   * Takes every mark off the selection, or off what is typed next: the one
+   * keyboard way out of a pasted superscript, whose mark has no key of its
+   * own. Links and formulas stay. Answers whether there was a mark.
+   */
+  #clearMarks(target: ResolvedTarget): boolean {
+    const range = getSelectionRange(target.content);
+
+    if (!range || isLiteralType(target.block.type)) {
+      return false;
+    }
+
+    const content = this.#contentOf(target);
+    const caret = range.start === range.end;
+    const present = caret
+      ? (this.#pending?.marks ?? richMarksAt(content, range.start))
+      : MARKS.filter((mark) =>
+          richSlice(content, range.start, range.end).some((run) => run.marks?.includes(mark)),
+        );
+
+    if (present.length === 0) {
+      return false;
+    }
+
+    // One undo step for a range, however many marks it had.
+    if (!caret) {
+      const plain = present.reduce(
+        (runs, mark) => richSetMark(runs, range.start, range.end, mark, false),
+        content,
+      );
+      const ends = getSelectionEnds(target.content);
+
+      this.#commitResolved(target, plain);
+      this.#focusResolved(
+        target,
+        range.start,
+        range.end,
+        ends !== null && ends.focus < ends.anchor,
+      );
+      this.#syncToolbar();
+      return true;
+    }
+
+    this.#typingOver = null;
+    this.#pending = {
+      blockId: target.block.id,
+      offset: range.start,
+      marks: [],
+      ...(target.cell ? { cell: target.cell } : {}),
+    };
+    this.#toolbar.update({ marks: [], link: null });
+    this.#emitter.emit('selection', this.getSelectionState());
+    return true;
+  }
+
   /** Sets or clears a link over the selection. Returns false for an unsafe URL. */
   setLink(href: string | null): boolean {
     const target = this.#selectionTarget();
@@ -3756,13 +3821,14 @@ export class NEditor {
       return false;
     }
 
-    const url = href === null ? null : sanitizeUrl(href);
+    const { range } = target;
+    const held = richActiveLink(this.#contentOf(target), range.start, range.end);
+    const url = href === null ? null : sanitizeRetyped(href, held);
 
     if (href !== null && url === null) {
       return false;
     }
 
-    const { range } = target;
     this.#commitResolved(target, richSetLink(this.#contentOf(target), range.start, range.end, url));
     // In the direction the reader made it, as `toggleMark` restores it.
     this.#focusResolved(target, range.start, range.end, target.backward);
@@ -4482,9 +4548,9 @@ export class NEditor {
    * where it links to (`null` for nowhere). A field
    * left out stays as it is. Returns `false`, changing nothing, for a block
    * that is no image, a source or a link the editor would drop as unsafe, any
-   * other width, a width or a link for an image with no source (unless an upload on its way
-   * holds it), or an editor that cannot edit. One undo step, and a `change`,
-   * only where something changes.
+   * other width, a link for an image with no source, a width for one (unless an
+   * upload on its way holds it), or an editor that cannot edit. One undo step,
+   * and a `change`, only where something changes.
    */
   setImage(id: string, image: ImageValue): boolean {
     if (
@@ -4499,8 +4565,12 @@ export class NEditor {
 
     const block = findBlock(this.#blocks, id);
     const width = image.width === undefined ? (block?.width ?? null) : image.width;
-    const src = image.src === undefined ? (block?.src ?? '') : sanitizeImageUrl(image.src);
-    const href = typeof image.href === 'string' ? sanitizeUrl(image.href) : image.href;
+    // An address the block already holds is not typed: handed back with a new
+    // alt text, a pasted `logo.png` would become `https://logo.png/`.
+    const src =
+      image.src === undefined ? (block?.src ?? '') : sanitizeRetypedImage(image.src, block?.src);
+    const href =
+      typeof image.href === 'string' ? sanitizeRetyped(image.href, block?.href) : image.href;
     // The model gives a picture with no source no width; only a file on its
     // way to the block holds one for it (`widthAhead`).
     const unheld =
@@ -7306,8 +7376,7 @@ export class NEditor {
       return;
     }
 
-    // The source it has is no typed one: `img/a.png` is a path, not a host.
-    const url = src === block.src ? src : sanitizeImageUrl(src);
+    const url = sanitizeRetypedImage(src, block.src);
 
     if (!url) {
       this.#imageEditor.markInvalid();
@@ -12099,23 +12168,23 @@ export class NEditor {
     let { start, end: until } = range;
     let at = first;
 
-    const lines = text
-      .slice(first, end)
-      .split('\n')
+    const covered = text.slice(first, end).split('\n');
+    // An empty line among others takes no trailing spaces; where all are
+    // empty the key would do nothing, and Tab went on to nest the block.
+    const allEmpty = covered.every((line) => line === '');
+    const lines = covered
       .map((line) => {
         const own = at;
         at += line.length + 1;
 
         const taken = outdent ? (/^(?:\t| {1,2})/.exec(line)?.[0].length ?? 0) : 0;
-        const added = outdent || line === '' ? '' : level;
+        const added = outdent || (line === '' && !allEmpty) ? '' : level;
         // An end inside what was taken off goes to the line's start.
-        const move = (offset: number, inclusive: boolean): number =>
-          offset > own || (inclusive && offset === own)
-            ? added.length - Math.min(taken, offset - own)
-            : 0;
+        const move = (offset: number): number =>
+          offset > own ? added.length - Math.min(taken, offset - own) : 0;
 
-        start += move(range.start, false);
-        until += move(range.end, false);
+        start += move(range.start);
+        until += move(range.end);
 
         return added + line.slice(taken);
       })
@@ -12127,7 +12196,13 @@ export class NEditor {
     }
 
     this.#commitResolved(target, richFromPlainText(next));
-    this.#placeRangeInView(target, start, until, backward);
+    this.#placeRange(target.block.id, start, until, target.cell, backward, false);
+
+    // A range taller than the window has its end out of sight as it was.
+    if (!this.#selectionOnScreen(target.content)) {
+      this.#revealPlacedCaret(target.content);
+    }
+
     return true;
   }
 
@@ -12484,14 +12559,8 @@ export class NEditor {
     }
 
     const linked = this.#targetFor(context.blockId, context.cell);
-    // The address it has, applied again, is no typed one: `docs/a.md` is a
-    // path, not a host.
-    const url =
-      href === null
-        ? null
-        : linked && href === richActiveLink(this.#contentOf(linked), context.start, context.end)
-          ? href
-          : sanitizeUrl(href);
+    const held = linked && richActiveLink(this.#contentOf(linked), context.start, context.end);
+    const url = href === null ? null : sanitizeRetyped(href, held);
 
     if (href !== null && url === null) {
       this.#linkEditor.markInvalid();
@@ -12717,7 +12786,10 @@ export class NEditor {
       return;
     }
 
-    const anchor = node?.closest<HTMLAnchorElement>('a.neditor-link');
+    // A picture's link is followed as a text's is. While the block can be
+    // edited its button lies over the picture, so only a script or a screen
+    // reader reaches the link, and it edits, as a text link's click does.
+    const anchor = node?.closest<HTMLAnchorElement>('a.neditor-link, a.neditor-image__link');
 
     if (!anchor) {
       return;
@@ -12742,7 +12814,17 @@ export class NEditor {
         return;
       }
 
-      this.#document.defaultView?.open(href, '_blank', 'noopener,noreferrer');
+      this.#document.defaultView?.open(resolveFrom(anchor, href), '_blank', 'noopener,noreferrer');
+      return;
+    }
+
+    if (anchor.matches('.neditor-image__link')) {
+      const picture = this.#renderer.blockIdFromNode(anchor);
+
+      if (picture) {
+        this.#openImageEditor(picture, anchor);
+      }
+
       return;
     }
 
@@ -13948,6 +14030,18 @@ export class NEditor {
       if (event.shiftKey && key === 'x') {
         event.preventDefault();
         this.toggleMark('strikethrough');
+        return;
+      }
+
+      // By the key's place too, `\` being behind AltGr on many layouts, where
+      // that key types a character no browser has a shortcut on: it is `x` on
+      // Turkish F and `]` on a Japanese keyboard.
+      if (
+        !event.shiftKey &&
+        (key === '\\' || (event.code === 'Backslash' && /^[#'*$\P{ASCII}]$/u.test(key))) &&
+        this.#clearMarks(resolved)
+      ) {
+        event.preventDefault();
         return;
       }
 

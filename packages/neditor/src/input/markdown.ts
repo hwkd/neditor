@@ -31,6 +31,7 @@ import {
   calloutIconOf,
   displayMathAt,
   frontMatterEnd,
+  looksLikeTex,
 } from './block-syntax.ts';
 import type { DestinationAhead } from './inline-rules.ts';
 import {
@@ -1109,7 +1110,7 @@ function joinSoftBreaks(lines: readonly string[], level: number): Array<string |
 
       // Past the deepest level a document has, a callout is a quote: each
       // level is read by a call of its own.
-      const callout = level < MAX_DEPTH ? calloutAt(lines, index) : null;
+      const callout = level <= MAX_DEPTH ? calloutAt(lines, index) : null;
 
       if (callout) {
         out.push(callout.callout);
@@ -1122,7 +1123,12 @@ function joinSoftBreaks(lines: readonly string[], level: number): Array<string |
       if (display) {
         const indent = line.slice(0, line.length - trimmed.length);
 
-        out.push(`${indent}$$`, ...display.tex, `${indent}$$`);
+        out.push(`${indent}$$`);
+        // Pushed one at a time: a long equation's lines overflow one call's arguments.
+        for (const line of display.tex) {
+          out.push(line);
+        }
+        out.push(`${indent}$$`);
         index = display.end;
         continue;
       }
@@ -1705,9 +1711,17 @@ function readInline(source: string, images?: InlineImage[]): RichText {
       return null;
     }
 
-    // `$$` stands in prose too (a process id, a price): against a space it
-    // has to look like TeX.
-    if (!parens && /\s/.test(tex[0]! + tex.at(-1)!) && !/[\\^_={}+]/.test(tex)) {
+    // `$$` stands in prose too, a process id or a price tier (`$$-$$$`, `($$),
+    // quality ($$$)`): three dollars, or nothing to draw, is no formula, and
+    // against a space it has to look like TeX. (Four are two formulas that
+    // touch; and an escaped dollar, or a formula's, is no `$` in `matchable`.)
+    if (
+      !parens &&
+      ((text[end + 2] === '$' && text[end + 3] !== '$') ||
+        matchable.endsWith('$') ||
+        !/[\p{L}\p{N}\\]|[^\P{Sm}\p{ASCII}]/u.test(tex) ||
+        (/\s/.test(tex[0]! + tex.at(-1)!) && !looksLikeTex(tex, /[\\^_={}+]/)))
+    ) {
       return null;
     }
 
@@ -1721,7 +1735,7 @@ function readInline(source: string, images?: InlineImage[]): RichText {
       // Inside a formula a later `$` closes: `$\text{a \(b\)}$`.
       if (
         open !== -1 &&
-        !/\s/.test(matchable[open + 1] ?? ' ') &&
+        !/\s/.test(matchable[open + 1] ?? '') &&
         !matchable.includes('\n', open) &&
         closesFormulaAfter(text, end + 2)
       ) {
@@ -1750,6 +1764,7 @@ function readInline(source: string, images?: InlineImage[]): RichText {
         flush();
         content = richConcat(content, richMath(withTitles(formula.tex, own)));
         matchable += MATH_ATOM;
+        afterFormula = formula.end;
         index = formula.end - 1;
         park();
         retire();
@@ -1880,7 +1895,14 @@ function readInline(source: string, images?: InlineImage[]): RichText {
         continue;
       }
 
-      const formula = richMath(withTitles(tex, takeTitles(tex)));
+      // The source of the TeX ends here, so its titles are the last lifted,
+      // whether or not a link in it has closed over one.
+      const count = titles.length === 0 ? 0 : tex.split(LINK_TITLE).length - 1;
+      const first = lifted - count;
+      const own = Array.from({ length: count }, (_, at) => first + at);
+      const formula = richMath(withTitles(tex, own));
+
+      standing = standing.filter((at) => at < first);
 
       flush();
       recall(match.start);
@@ -2428,7 +2450,8 @@ function unindentBody(lines: readonly string[], indent: string): string {
 
 /** Parses Markdown text into blocks. Returns an empty list for blank input. */
 export function blocksFromMarkdown(text: string): Block[] {
-  const lines = normalizeControlCharacters(text).split('\n');
+  // A file saved on Windows can open with a byte order mark.
+  const lines = normalizeControlCharacters(text.replace(/^\uFEFF/, '')).split('\n');
   // Metadata, and only at the very top of the text: kept as it is written, as
   // a code block, where its `---` made a divider and its last key a heading.
   const end = frontMatterEnd(lines);

@@ -123,12 +123,16 @@ describe('sanitizeImageUrl', () => {
 });
 
 describe('a scheme-less destination must look like a host', () => {
-  test.each(['bar', './rel', 'foo/baz', 'notahost'])('%j is not a URL', (input) => {
-    // Assuming any bare token was a host turned `bar` into `https://bar/` and
-    // `./rel` into `https://./rel`, so a Markdown relative destination resolved
-    // somewhere that does not exist — and `[foo](bar)` sitting inside a longer
+  test.each(['bar', 'foo/baz', 'notahost'])('%j is not a URL', (input) => {
+    // Assuming any bare token was a host turned `bar` into `https://bar/`, so a
+    // Markdown relative destination resolved somewhere that does not exist — and `[foo](bar)` sitting inside a longer
     // URL began matching as a link of its own.
     expect(sanitizeUrl(input)).toBeNull();
+  });
+
+  test('a path that starts with dots is a path, typed or read', () => {
+    expect(sanitizeUrl('./rel')).toBe('./rel');
+    expect(sanitizeUrl('../a/b.md')).toBe('../a/b.md');
   });
 
   test.each([
@@ -278,10 +282,20 @@ describe('a destination read out of content is never taken for a host', () => {
   // `https://contributing.md/`, a stranger's domain, because a file name
   // passes the host test: `.md`, `.py`, `.zip` and `.png` look like TLDs.
   test.each(['README.md', 'setup.py', 'release.zip', 'logo.png', 'CHANGELOG.md', 'example.com'])(
-    '%j is a relative path there, so no link',
+    '%j is a relative path there, kept as it was written',
     (input) => {
-      expect(sanitizeReadUrl(input)).toBeNull();
-      expect(sanitizeReadImageUrl(input)).toBeNull();
+      expect(sanitizeReadUrl(input)).toBe(input);
+      expect(sanitizeReadImageUrl(input)).toBe(input);
+    },
+  );
+
+  test.each(['<u@x.test', 'a b@x.test', './a b.md', 'docs/<c>.md', 'a@b.>'])(
+    '%j asked again answers the same',
+    (input) => {
+      const read = sanitizeReadUrl(input);
+
+      // Every address is asked again where it is written.
+      expect(read === null ? null : sanitizeReadUrl(read)).toBe(read);
     },
   );
 

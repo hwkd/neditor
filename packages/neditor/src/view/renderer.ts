@@ -1492,21 +1492,26 @@ export class Renderer {
       return;
     }
 
-    if (link) {
-      if (link.getAttribute('href') !== href) {
-        link.setAttribute('href', href);
-      }
+    const anchor = link ?? image.ownerDocument.createElement('a');
 
-      return;
+    if (anchor.getAttribute('href') !== href) {
+      anchor.setAttribute('href', href);
     }
 
-    const anchor = image.ownerDocument.createElement('a');
-    anchor.className = 'neditor-image__link';
-    anchor.setAttribute('href', href);
-    anchor.setAttribute('rel', 'noopener noreferrer');
-    anchor.tabIndex = this.#editable ? -1 : 0;
-    image.replaceWith(anchor);
-    anchor.append(image);
+    // The picture's alt text names its link; without one, where it goes does.
+    if (block.alt) {
+      anchor.removeAttribute('aria-label');
+    } else {
+      anchor.setAttribute('aria-label', href);
+    }
+
+    if (!link) {
+      anchor.className = 'neditor-image__link';
+      anchor.setAttribute('rel', 'noopener noreferrer');
+      anchor.tabIndex = this.#editable ? -1 : 0;
+      image.replaceWith(anchor);
+      anchor.append(image);
+    }
   }
 
   /**

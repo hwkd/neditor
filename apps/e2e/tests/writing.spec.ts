@@ -126,5 +126,43 @@ test.describe('34 · writing', () => {
         [box.x + box.width / 2, box.y + box.height / 2],
       ),
     ).toBe('#there');
+
+    // Followed as a text's link is: in a tab of its own, a relative path
+    // against the page the editor is in.
+    await editor.setDocument(doc([{ ...(linked.blocks[0] as object), href: './docs/other.html' }]));
+    const url = page.url();
+    const opened = page.waitForEvent('popup');
+    await link.click();
+    const tab = await opened;
+    await tab.waitForURL('**/docs/other.html');
+    expect(tab.url()).toBe(new URL('./docs/other.html', url).href);
+    expect(page.url()).toBe(url);
+    await tab.close();
+  });
+
+  test('W6 the clear-formatting key takes a superscript off, then types plain', async ({
+    editor,
+    page,
+  }) => {
+    await editor.setDocument(
+      doc([
+        {
+          id: 'p',
+          type: 'paragraph',
+          depth: 0,
+          content: [{ text: 'mc' }, { text: '2', marks: ['superscript'] }],
+        },
+      ]),
+    );
+    await editor.caretAtEnd('p');
+    await page.keyboard.press('ControlOrMeta+Backslash');
+    await page.keyboard.type(' ok');
+    expect(await editor.content('p').locator('sup').innerText()).toBe('2');
+    expect((await editor.texts())[0]).toBe('mc2 ok');
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.press('ControlOrMeta+Backslash');
+    await expect(editor.content('p').locator('sup')).toHaveCount(0);
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(editor.content('p').locator('sup')).toHaveText('2');
   });
 });

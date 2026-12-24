@@ -40,8 +40,8 @@ const BUTTONS: readonly ToolbarButton[] = [
   { mark: 'underline', glyph: 'U', shortcut: 'Mod+U' },
   { mark: 'strikethrough', glyph: 'S', shortcut: 'Mod+Shift+X' },
   { mark: 'code', glyph: '</>', shortcut: 'Mod+E' },
-  // Marks a paste brings in. Nothing types one, so a toolbar with three more
-  // buttons for them on every selection would be paying for the rare case.
+  // Marks that arrive in pasted text, or typed as a tag (`<sub>2</sub>`): three
+  // more buttons on every selection would be paying for the rare case.
   { mark: 'subscript', glyph: 'x\u2082', whenActive: true },
   { mark: 'superscript', glyph: 'x\u00B2', whenActive: true },
   { mark: 'highlight', glyph: 'H', whenActive: true },

@@ -12045,17 +12045,19 @@ describe('the reader builds nothing in the live document', () => {
   });
 });
 
-describe('a relative href or src is no URL (CB1)', () => {
-  test('a link to a file keeps its text and no link', () => {
+describe('a relative href or src is a path, not a host (CB1)', () => {
+  test('a link to a file links to the file', () => {
     const [block] = blocksFromHtml(document, '<p>See <a href="CHANGELOG.md">the log</a>.</p>');
 
-    expect(block!.content).toEqual([{ text: 'See the log.' }]);
+    expect(block!.content).toEqual([
+      { text: 'See ' },
+      { text: 'the log', link: 'CHANGELOG.md' },
+      { text: '.' },
+    ]);
   });
 
-  test('an image with a relative source is no image block', () => {
-    expect(blocksFromHtml(document, '<img src="rel.png">').some((b) => b.type === 'image')).toBe(
-      false,
-    );
+  test('an image with a relative source is that image', () => {
+    expect(blocksFromHtml(document, '<img src="rel.png">')[0]?.src).toBe('rel.png');
     expect(blocksFromHtml(document, '<img src="https://a.test/rel.png">')[0]?.src).toBe(
       'https://a.test/rel.png',
     );

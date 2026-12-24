@@ -48,7 +48,7 @@ export interface NEditorLabels {
   italic: string;
   underline: string;
   strikethrough: string;
-  /** Drawn only while the selection has the mark, which a paste brings in. */
+  /** Drawn only while the selection has the mark, as pasted text can. */
   subscript: string;
   superscript: string;
   highlight: string;

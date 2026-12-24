@@ -679,6 +679,7 @@ Select text and the format toolbar appears, or use the keyboard:
 | `⌘`/`Ctrl` + `U`           | Underline                                                    |
 | `⌘`/`Ctrl` + `E`           | Inline code                                                  |
 | `⌘`/`Ctrl` + `Shift` + `X` | Strikethrough                                                |
+| `⌘`/`Ctrl` + `\`           | Take every mark off (links stay)                             |
 | `⌘`/`Ctrl` + `K`           | Add or edit a link (with a caret in a link, that whole link) |
 
 With nothing selected, a mark shortcut _arms_ the formatting and the next text
@@ -695,10 +696,12 @@ than clearing what is already bold.
 - **The format toolbar** holds Bold, Italic, Underline, Strikethrough, Code,
   Link and Inline equation. Each is named from `labels` and titled with its
   shortcut, and the marks and Link carry `aria-pressed`. Subscript,
-  Superscript and Highlight have no shortcut, and a button only while the
-  whole selection has the mark, to take it off; they come in by paste, by
-  their HTML tag typed around the text, or through `toggleMark`. Its buttons are not
-  tab stops: it is a pointer's toolbar, and the shortcuts are the keyboard's.
+  Superscript and Highlight have no shortcut of their own, and a button only
+  while the whole selection has the mark, to take it off; they come in by
+  paste, by their HTML tag typed around the text, or through `toggleMark`.
+  `⌘`/`Ctrl`+`\` takes them off, and with nothing selected goes on without them
+  (so does the key in its place on another layout, where that types `#`, `'`,
+  `*`, `$` or a letter outside a to z). Its buttons are not tab stops: it is a pointer's toolbar, and the shortcuts are the keyboard's.
   It is not drawn in a code block or a display equation, over a selection of
   formulas alone, while blocks are selected, in a read-only view, or while the
   link or equation popover is open.
@@ -1964,8 +1967,8 @@ Sources are sanitized: `http`, `https`, protocol-relative (`//host/…`, stored 
 `https://`), site-relative and relative paths, and base64 `data:image/` in PNG,
 JPEG, GIF, WebP, AVIF, BMP or ICO are accepted. A path read from content
 (`logo.png`, `../img/a.png`) is kept as it was written, as a link's is (see
-[Copying and pasting](#copying-and-pasting)), and your page resolves it. One, stored or
-pasted, is fetched from your own origin when the picture is drawn, with the
+[Copying and pasting](#copying-and-pasting)), and your page resolves it. A picture at
+such a path is fetched from your own origin when the picture is drawn, with the
 reader's cookies and no click, like any `<img>` on your page.
 `data:image/svg+xml` is
 deliberately refused — an
@@ -1979,7 +1982,7 @@ under its alt text where it has one.
 address is. It is read from a linked image (`[![alt](src)](href)`, an `<img>`
 inside an `<a href>`) and written back as one. While the block can be edited a
 click opens the image popover, which does not show the link; in a read-only view
-it follows it. `setImage(id, { href })` sets it, and `null` clears it.
+it follows the link, as [a text's](#links) is followed. `setImage(id, { href })` sets it, and `null` clears it.
 
 **Width.** `width` is a whole percentage of the column, from 1 to 100
 (`isImageWidth`); without one the picture is drawn at its own size, or the
@@ -1992,8 +1995,9 @@ editor.setImage(id, { src: '/cat.png', alt: 'A cat', width: null }); // its own 
 ```
 
 `setImage` returns `false` and changes nothing for a block that is no image, a
-source, a link or a width it refuses, a link or a width for an image with no source (unless an
-[upload](#uploading) on its way to it holds it), or a read-only view.
+source, a link or a width it refuses, a link for an image with no source, a width
+for one (unless an [upload](#uploading) on its way to it holds it), or a
+read-only view. An address given to it is read as [typed](#copying-and-pasting).
 
 Markdown's image has no width, so one that is set is written as
 `<img src="…" alt="…" width="50%" />`, which GitHub, MDX and most site generators
@@ -2033,8 +2037,9 @@ createEditor({
 - A paste that holds text or markup as well is read as that: Word and Excel put a
   picture of the text on the clipboard beside it. An image copied from a web page
   is uploaded, rather than linked to someone else's server.
-- A rejection, or an answer an image cannot have as its source, is reported to
-  `onError`, and said to the reader in the popover or the live region.
+- A rejection, or an answer that is no `http(s)`, `/…` or `data:image/` address
+  (a relative path such as `img/x.png` included), is reported to `onError`, and
+  said to the reader in the popover or the live region.
 - The type is whatever the reader's system says. Only files called `image/…` are
   taken from a paste or a drop, and the popover's button passes on any file the
   reader chooses: check what arrives on the server, SVG above all.
@@ -2303,9 +2308,10 @@ draw, and the formula is shown as its source.
 **Limits.**
 
 - Some TeX has no Markdown spelling, and does not round-trip through
-  `toMarkdown` (HTML keeps it). Three shapes are invalid TeX anyway: a bare `$`
-  inside a formula, a formula ending in an unpaired backslash, and an equation
-  with a line that is exactly `$$`. One is not: in a table cell, a backtick in
+  `toMarkdown` (HTML keeps it). Two shapes are invalid TeX anyway: a formula
+  ending in an unpaired backslash, and an equation with a line that is exactly
+  `$$`. A formula holding a bare `$` is written `\(…\)`, unless it holds a `\)`
+  too. One is not: in a table cell, a backtick in
   TeX beside a code span, which GFM pairs before anything else is read. Nor
   does an inline formula of about 2,000 characters or more, the furthest the
   inline reader looks back for an opening `$`. (A `](` or an autolink opener
@@ -2449,7 +2455,7 @@ the document and a `message` in English. It refuses:
 | `language`      | a code block's `language` that `isCodeLanguage` refuses                                                   |
 | `width`         | an image's `width` that is not a whole percentage from 1 to 100                                           |
 | `align`         | a table's `align` that is not a list of `'left'`, `'center'`, `'right'` and `null`                        |
-| `url`           | a link or an image source the editor would drop as unsafe (`javascript:`, a bare host)                    |
+| `url`           | a link or an image source the editor would drop as unsafe (`javascript:`, `ftp:`)                         |
 | `table_size`    | more than `MAX_TABLE_ROWS` (1,000) rows, or more than `MAX_TABLE_COLUMNS` (64) cells in a row             |
 
 Everything else `normalizeDocument` would tidy is accepted, and comes back
@@ -2476,9 +2482,9 @@ have `\r` and control characters read as the model holds them.
 
 `richSetLink(content, start, end, href)` reads `href` as a destination found
 in content, not as typed input, and stores it sanitised (`//a.b` as
-`https://a.b/`). A refused `href` (`example.com`, `javascript:…`, `''`)
-changes nothing; only `null` clears a link. For typed input pass
-`sanitizeUrl(href)`'s answer, as `editor.setLink` does.
+`https://a.b/`). A refused `href` (`javascript:…`, `''`) changes nothing; only
+`null` clears a link. A bare `example.com` is a relative path to it: for typed
+input pass `sanitizeUrl(href)`'s answer, as `editor.setLink` does.
 
 `createBlock(type = 'paragraph', content = [], depth = 0)` builds the block as
 its type holds it: no content for a divider or a table, plain text for `code`
@@ -2509,11 +2515,13 @@ kept.
 
 - A destination with no scheme that looks like a host (`example.com/docs`)
   becomes `https://…` where it is typed: in the link editor, the image popover,
-  `setLink`, or a Markdown link typed into a block.
+  `setLink`, `setImage`, or a Markdown link typed into a block. Not where that
+  very path stands already: `post.md` given again, or made `post.md#intro`, is
+  still the path. Write any other relative path with its `./`.
 - Read out of content (a pasted or dropped Markdown destination, an HTML `href`
   or `src`, a stored document) the same destination is a relative path
   (`README.md`, `logo.png`), kept as it was written: never a host, and
-  resolved by the page that shows it. `./` and `../` begin a path typed too.
+  resolved by the page that shows it.
   Any other scheme, or a `:` that could be read as one, is refused.
 - A destination that is only an email address (`me@example.com`), or an address
   and a query or fragment (`me@example.com?subject=Hello there`), becomes
@@ -2879,16 +2887,20 @@ trailing double spaces do not.
 - An `<img>` tag alone on a line, its attributes in double quotes, is an image
   (see [Images](#images)). Any other tag stays text.
 - YAML front matter at the very top of the text (`---`, a `key:` line, and a
-  later `---` or `...`) is one code block whose `language` is `frontmatter`,
+  later `---` or `...`, with no key of more than three words, and no blank line
+  where one is of several) is one code block whose `language` is `frontmatter`,
   as it was written, and is written back between its `---` lines while it opens
   the document. TOML's `+++` is read as text.
 - A title is read with its link or image (`[a](url "title")`). A link's is
   dropped; an image's becomes its caption, unless it has one.
 - LaTeX's own delimiters are read, as chat assistants write them: `\(…\)` in a
-  line is an inline formula, and so is `$$…$$` there; `\[ … \]` is a display
-  equation where the two stand on lines of their own, or stand alone on their
-  lines around what looks like TeX (a command, `^`, `_{`, `=`). `\[note\]` is
-  still the text `[note]`.
+  line is an inline formula, and so is `$$…$$` there, but not with a third
+  dollar beside it (`$$-$$$` is a price range); `\[ … \]` is a display
+  equation where each bracket has a line to itself, or where the pair fills its
+  lines. That last, and `$$…$$` with a space next to either `$$`, ask for what looks like
+  TeX: a command, `_{`, or a `^` or `=` with spaces inside both delimiters
+  (`\[ PV = nRT \]`) or with no word of three letters. `\[note\]`,
+  `\[level=info\]` and the footnote `\[^1\]` are still text.
 - `> [!WARNING]` and its like are callouts, with what is quoted under them (see
   [How blocks are written](#how-blocks-are-written)).
 

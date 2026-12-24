@@ -15,7 +15,13 @@
  */
 export const FRONT_MATTER_LANGUAGE = 'frontmatter';
 
-const FRONT_MATTER_KEY = /^(?:[A-Za-z_][\w.-]*|"[^"\n]*"|'[^'\n]*')[ \t]*:(?:[ \t]|$)/;
+/**
+ * A key, captured unless it is quoted: a word in any script, or up to three
+ * (`date created`, as Obsidian's linter writes one). More is a sentence, and
+ * `1. Name: …` a list.
+ */
+const FRONT_MATTER_KEY =
+  /^(?:"[^"]*"|'[^']*'|((?!\d+[.)] )[\p{L}\p{N}_$@/.<][^\s:]*(?: [^\s:]+){0,2}))[ \t]*:(?:[ \t]|$)/u;
 /** What else a line of YAML at the margin starts with: a comment, a list item, a closing bracket. */
 const FRONT_MATTER_LINE = /^(?:[ \t#}\]]|-(?:[ \t]|$))/;
 
@@ -26,22 +32,36 @@ const FRONT_MATTER_LINE = /^(?:[ \t#}\]]|-(?:[ \t]|$))/;
  * `---` alone, a `key:` on the very next line, and a later `---` or `...`,
  * with nothing between them that is not YAML's own shape. A document that
  * merely starts with a divider has prose under it, or a blank line, which is
- * what the writer always puts there.
+ * what the writer always puts there; and notes between two dividers, whose
+ * `Next steps: …` could be a key, have a blank line somewhere, which metadata
+ * with a key of several words may not. (So does one whose metadata opens with a
+ * `# comment`: that is a heading under a divider.)
  */
 export function frontMatterEnd(lines: readonly string[]): number {
-  if (lines[0]?.trimEnd() !== '---' || !FRONT_MATTER_KEY.test(lines[1] ?? '')) {
+  if (lines[0]?.trimEnd() !== '---') {
     return -1;
   }
 
-  for (let index = 2; index < lines.length; index += 1) {
+  let spaced = false;
+  let blank = false;
+
+  for (let index = 1; index < lines.length; index += 1) {
     const line = lines[index]!;
     const end = line.trimEnd();
+    const key = FRONT_MATTER_KEY.exec(line);
 
-    if (end === '---' || end === '...') {
+    if (index > 1 && (end === '---' || end === '...')) {
       return index;
     }
 
-    if (end !== '' && !FRONT_MATTER_KEY.test(line) && !FRONT_MATTER_LINE.test(line)) {
+    if (key === null && (index === 1 || (end !== '' && !FRONT_MATTER_LINE.test(line)))) {
+      return -1;
+    }
+
+    spaced ||= key?.[1]?.includes(' ') === true;
+    blank ||= end === '';
+
+    if (spaced && blank) {
       return -1;
     }
   }
@@ -51,22 +71,39 @@ export function frontMatterEnd(lines: readonly string[]): number {
 
 /** The most lines a `\[ … \]` equation is looked for over. */
 const DISPLAY_LINES = 200;
-/** What says a bracketed line is TeX: a command, a power, a braced index, an equals sign. */
-const DISPLAY_SIGNAL = /\\[A-Za-z]|\^|_\{|=/;
 
-/** Whether `text` ends in `\]`, its backslash not itself escaped. */
-function closesDisplay(text: string): boolean {
-  if (!text.endsWith('\\]')) {
-    return false;
+/**
+ * Whether what stands between delimiters that prose uses too is TeX: it holds
+ * a command or a braced index, or one of `weak`, and then stands apart from
+ * both delimiters (` PV = nRT `, but not the ` = cheap, ` of a price list) or
+ * holds no plain word. Earlier versions wrote a paragraph wholly in brackets as
+ * `\[…\]`, so `[level=info]`, the footnote `[^1]` and `[C:\Users]` (its
+ * backslash doubled) are in stored Markdown, and stay the text they were.
+ */
+export function looksLikeTex(tex: string, weak: RegExp): boolean {
+  const body = tex.replace(/\\\\/g, ' ');
+
+  if (/\\[A-Za-z]|(?<!\\)_\{/.test(body)) {
+    return true;
   }
 
-  let slashes = 0;
+  return (
+    weak.test(body) &&
+    (/^\s/.test(body) && /\s$/.test(body)
+      ? !/^\s*=/.test(body)
+      : !/\p{L}{3}|^\^[\p{L}\p{N}]*$/u.test(body))
+  );
+}
 
-  while (text.charCodeAt(text.length - 2 - slashes) === 92) {
-    slashes += 1;
+/** Where the first `\[` or `\]` of `text` stands, its backslash not itself escaped; -1 for none. */
+function displayBracket(text: string): number {
+  for (let at = text.indexOf('\\'); at !== -1; at = text.indexOf('\\', at + 2)) {
+    if (text[at + 1] === '[' || text[at + 1] === ']') {
+      return at;
+    }
   }
 
-  return slashes % 2 === 1;
+  return -1;
 }
 
 /**
@@ -100,18 +137,34 @@ export function displayMathAt(
       return null;
     }
 
-    if (!closesDisplay(text)) {
+    const bracket = displayBracket(text);
+    const open = end > at && tex[0]!.trim() === '';
+
+    // After text on the bracket's own line, a lone backslash at the end is
+    // Markdown's line break. After a bracket alone on its line, all is TeX up
+    // to the next at a line's end (`\text{see \[1\]}`).
+    if (
+      open
+        ? bracket === -1 || bracket !== text.length - 2 || text.endsWith('[')
+        : bracket === -1 && !/(?<!\\)(?:\\\\)*\\$/.test(text)
+    ) {
       tex.push(line);
       continue;
     }
 
+    // Brackets that are no pair around the whole of it are escaped ones:
+    // `\[1\] Smith, a=b \[PDF\]`.
+    if (bracket === -1 || bracket !== text.length - 2 || text.endsWith('[')) {
+      return null;
+    }
+
     const last = text.slice(0, -2);
-    const alone = end > at && tex[0]!.trim() === '' && last.trim() === '';
+    const alone = open && last.trim() === '';
     tex.push(last);
 
     const body = tex.filter((part, index) => part.trim() !== '' || (index > 0 && index < end - at));
 
-    return body.length > 0 && (alone || DISPLAY_SIGNAL.test(body.join('\n')))
+    return body.length > 0 && (alone || looksLikeTex(tex.join('\n'), /[=^]/))
       ? { tex: end === at ? [last.trim()] : body, end }
       : null;
   }
@@ -151,12 +204,15 @@ const NAME_OF = new Map(CALLOUT_TYPES.map(([icon, name]) => [icon, name!] as con
 /**
  * The icon of the callout type `label` names, in any case; undefined where it
  * is no word, and so an icon itself. A word that is no known type is a note,
- * as Obsidian draws it: read as an icon, `[!recipe]` left an "r".
+ * as Obsidian draws it: read as an icon, `[!recipe]` left an "r". What follows
+ * a `|` is Obsidian's metadata, not the type.
  */
 export function calloutIconOf(label: string): string | undefined {
+  const type = label.split('|', 1)[0]!.trim();
+
   return (
-    ICON_OF.get(label.trim().toLowerCase()) ??
-    (/^[A-Za-z][\w-]+$/.test(label.trim()) ? CALLOUT_TYPES[0]![0] : undefined)
+    ICON_OF.get(type.toLowerCase()) ??
+    (/^[A-Za-z][\w-]+$/.test(type) ? CALLOUT_TYPES[0]![0] : undefined)
   );
 }
 

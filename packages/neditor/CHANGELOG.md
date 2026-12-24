@@ -14,7 +14,6 @@
   drawn 3 and 4 pasted as 1 and 2.
 - Typing in a long code block with `highlightCode` set no longer slows down
   with the square of its length in Chromium (8,000 lines: 270 ms a key).
-
 - **iPhone and iPad.** The first tap on a block places the caret. It drew the
   gutter's controls and nothing else, and the keyboard came up on the second.
 - `---` typed on a phone makes a divider, where smart punctuation has turned
@@ -23,7 +22,8 @@
   divider and a heading.
 - Relative links and pictures (`./post.md`, `img/a.png`) are links and pictures,
   and a title (`[a](url "title")`) no longer turns either into text.
-- A linked image keeps its link, in the new `href` of an image block.
+- A linked image keeps its link, in the new `href` of an image block, which
+  `setImage` sets.
 - GitHub's alerts and Obsidian's callouts keep their type and their text.
 - `\(…\)`, `\[…\]` and `$$…$$` inside a line paste as formulas.
 - Subscript, superscript and highlighted text survive a paste, as marks.
@@ -36,7 +36,16 @@
 - A callout whose icon is one GitHub or Obsidian has a type for is written as
   that type (`> [!TIP]`, its text on the next line), and blocks nested in a
   callout are written inside its quote. What earlier versions wrote still reads.
-- The validator accepts a relative path as a link or an image source.
+- A formula that holds a `$` (`\text{if $x$}`) is written `\(…\)`.
+- In Markdown from an earlier version, a paragraph that is one short equation in
+  brackets (`[x=1]`, `[ a = b ]`) now reads as a display equation. `[key=value]`
+  stays text.
+- A relative path is kept as a link or an image source by the readers,
+  `normalizeDocument`, `richSetLink` and the validator, `example.com` included:
+  pass `sanitizeUrl` anything a person typed. They dropped it.
+- `Mark` has `subscript`, `superscript` and `highlight`, and `labels` a name for
+  each and `imageBroken`. `--neditor-highlight-bg` colours a highlight.
+- `⌘`/`Ctrl` + `\` takes every mark off the selection, or off what is typed next.
 - `setImage` returns `false`, changing nothing, for a width on an image with
   no source, unless an upload on its way to it holds the width. It returned
   `true` and stored nothing.

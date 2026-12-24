@@ -2360,9 +2360,10 @@ interface RunContext {
  * auto-render over rendered HTML -- may still emphasise inside a formula;
  * there is no spelling that is literal to every reader.
  *
- * Two shapes cannot be written, and both are invalid TeX: a bare `$` inside
- * the formula, which ends math mode in TeX as it ends the span here, and an
- * unpaired backslash at its end, which escapes the closing `$`. Edge
+ * One shape cannot be written, and is invalid TeX: an unpaired backslash at
+ * its end, which escapes the closing `$`. A formula that holds a bare `$`
+ * (`\\text{if $x$}`) goes between `\\(` and `\\)`, unless it holds a `\\)` as
+ * well. Edge
  * whitespace and line breaks never reach this point: the model normalizes
  * them away (`normalizeInlineTex`), since `$` cannot open or close against
  * whitespace.
@@ -2377,7 +2378,10 @@ interface RunContext {
  * the space costs: math mode ignores it, `\text{…}` draws it).
  */
 function mathToMarkdown(tex: string, inTable: boolean): string {
-  return `$${untagged(inTable ? tex.replaceAll('|', '\\|') : tex)}$`;
+  const source = untagged(inTable ? tex.replaceAll('|', '\\|') : tex);
+  const bare = tex.replace(/\\[^]/g, (pair) => (pair === '\\)' ? pair : ''));
+
+  return bare.includes('$') && !bare.includes('\\') ? `\\(${source}\\)` : `$${source}$`;
 }
 
 /**
@@ -2947,26 +2951,27 @@ function escapeDisplayMath(text: string): string {
 
 /** Serializes the document to Markdown. Useful for copy/paste and export. */
 export function toMarkdown(doc: NEditorDocument): string {
-  const first = doc.blocks[0];
-
-  // Front matter goes back between its `---` lines where it opens the
-  // document and would be read back as itself, which is what a site generator
-  // reads it by. Anywhere else it is the code block it is drawn as.
-  if (first?.type === 'code' && first.language === FRONT_MATTER_LANGUAGE) {
-    const lines = blockText(first).replace(/\r\n?/g, '\n').split('\n');
-
-    if (frontMatterEnd(['---', ...lines, '---']) === lines.length + 1) {
-      const rest = blocksToMarkdown(doc.blocks.slice(1));
-
-      return `---\n${lines.join('\n')}\n---${rest === '' ? '' : `\n\n${rest}`}`;
-    }
-  }
-
-  return blocksToMarkdown(doc.blocks);
+  return blocksToMarkdown(doc.blocks, true);
 }
 
-/** Blocks as Markdown: a document's, or a callout's own children. */
-function blocksToMarkdown(source: readonly Block[]): string {
+/**
+ * Front matter between its `---` lines, which is what a site generator reads
+ * it by, where it would be read back as itself; null for any other code.
+ */
+function frontMatterToMarkdown(block: Block): string | null {
+  if (block.language !== FRONT_MATTER_LANGUAGE) {
+    return null;
+  }
+
+  const lines = blockText(block).replace(/\r\n?/g, '\n').split('\n');
+
+  return frontMatterEnd(['---', ...lines, '---']) === lines.length + 1
+    ? `---\n${lines.join('\n')}\n---`
+    : null;
+}
+
+/** Blocks as Markdown: a whole `document`'s, or a callout's own children. */
+function blocksToMarkdown(source: readonly Block[], document = false): string {
   // The depths are re-clamped before any is read, which changes nothing in a
   // document that has been through `normalizeDocument`. One that has not is
   // what the HTML reader hands back, its depths as the markup states them,
@@ -3077,7 +3082,18 @@ function blocksToMarkdown(source: readonly Block[]): string {
         const lines =
           type === undefined
             ? [text === '' ? label : `${label} ${text}`]
-            : [label, ...(text === '' ? [] : [escapeDisplayMath(escapeLeadingMarker(text))])];
+            : [
+                label,
+                // Its text is a line under the marker's, so `===` there is a
+                // heading underline too (`escapeContinuations`).
+                ...(text === ''
+                  ? []
+                  : [
+                      escapeDisplayMath(
+                        escapeContinuations(`\\\n${escapeLeadingMarker(text)}`).slice(2),
+                      ),
+                    ]),
+              ];
 
         quoted = index + 1;
 
@@ -3103,6 +3119,14 @@ function blocksToMarkdown(source: readonly Block[]): string {
       case 'toggle':
         return marked(`- ${block.collapsed ? '\u25B8' : '\u25BE'}`);
       case 'code': {
+        // Front matter that opens the document. Anywhere else it is the code
+        // block it is drawn as.
+        const matter = document && index === 0 ? frontMatterToMarkdown(block) : null;
+
+        if (matter !== null) {
+          return matter;
+        }
+
         const fence = fenceFor(text);
 
         // The body is indented as far as the fence. Under a list item, a

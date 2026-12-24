@@ -1069,9 +1069,12 @@ describe('a plain destination never begins with "<"', () => {
     // there which form this was, the reader took the angled one and sliced off
     // a character at each end -- `https://u@x.tes/`, a link to another host.
     // Read as content, a destination with no scheme names no host at all
-    // (`sanitizeReadUrl`): the span stays the text it was, every character.
+    // (`sanitizeReadUrl`): a path keeps every character, and one that would
+    // read as an email address once encoded is refused.
     expect(parseInlineMarkdown('[a](\\<u@x.test)')).toEqual([{ text: '[a](<u@x.test)' }]);
-    expect(parseInlineMarkdown('[a](\\<u@x.test/p)')).toEqual([{ text: '[a](<u@x.test/p)' }]);
+    expect(parseInlineMarkdown('[a](\\<u@x.test/p)')).toEqual([
+      { text: 'a', link: '%3Cu@x.test/p' },
+    ]);
   });
 
   test('an escape inside a bracketed destination still reads as one', () => {
@@ -1387,20 +1390,21 @@ const shown = (markdown: string): Array<readonly [string, number, string]> =>
   ]);
 
 describe('a relative destination is no host (CB1)', () => {
-  test('a file name links nowhere, and the span stays the text it was', () => {
+  test('a file name links to the file, as it was written', () => {
     const blocks = blocksFromMarkdown(
-      'See [the guide](README.md), [setup](setup.py), [download](release.zip) and ![logo](logo.png)',
+      'See [the guide](README.md), [setup](setup.py) and [download](release.zip)',
     );
 
     expect(blocks).toHaveLength(1);
-    expect(blocks[0]!.content.some((run) => run.link !== undefined)).toBe(false);
-    expect(blockText(blocks[0]!)).toBe(
-      'See [the guide](README.md), [setup](setup.py), [download](release.zip) and ![logo](logo.png)',
-    );
+    expect(blocks[0]!.content.flatMap((run) => run.link ?? [])).toEqual([
+      'README.md',
+      'setup.py',
+      'release.zip',
+    ]);
   });
 
-  test('an image line with a relative source is no image either', () => {
-    expect(shown('![logo](logo.png)')).toEqual([['paragraph', 0, '![logo](logo.png)']]);
+  test('an image line with a relative source is that image', () => {
+    expect(shown('![logo](logo.png)')).toEqual([['image', 0, 'logo@logo.png']]);
   });
 
   test('absolute, site-relative and in-page destinations still link', () => {
@@ -1463,9 +1467,8 @@ describe('an image inside a line is an image (CB2)', () => {
     // A label holding more than the picture is a link like any other, and an
     // escaped bracket opens nothing.
     expect(shown('[![a](https://a.test/b.png) more](LICENSE)')).toEqual([
-      ['paragraph', 0, '['],
       ['image', 0, 'a@https://a.test/b.png'],
-      ['paragraph', 0, 'more](LICENSE)'],
+      ['paragraph', 0, 'more'],
     ]);
     expect(shown('\\[![a](https://a.test/b.png)](LICENSE)')).toEqual([
       ['paragraph', 0, '['],

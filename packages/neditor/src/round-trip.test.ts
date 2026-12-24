@@ -49,6 +49,10 @@ const CORPUS: Record<string, Block[]> = {
   'front matter holding its own closer': [
     b({ type: 'code', language: 'frontmatter', content: t('a: b\n---\nc: d') }),
   ],
+  'front matter as the first block in a callout': [
+    b({ type: 'callout', icon: '\u{1F4A1}', content: t('x') }),
+    b({ type: 'code', language: 'frontmatter', content: t('title: A'), depth: 1 }),
+  ],
   'front matter below the top': [
     b({ content: t('first') }),
     b({ type: 'code', language: 'frontmatter', content: t('title: Hi') }),
@@ -585,7 +589,17 @@ const CORPUS: Record<string, Block[]> = {
       ],
     }),
   ],
-  'inline TeX holding a bare dollar': [b({ content: [m('a$b')] })],
+  'inline TeX holding a bare dollar': [b({ content: [m('a$b'), ...t('5 and '), m('c')] })],
+  'inline TeX holding a bare dollar, in a table cell': [
+    b({
+      type: 'table',
+      rows: [
+        [[m('\\text{if $|x|$}')], t('h')],
+        [t('x'), t('y')],
+      ],
+    }),
+  ],
+  'inline TeX holding a bare dollar and a \\)': [b({ content: [m('a$b\\)')] })],
   'inline TeX ending in an unpaired backslash': [b({ content: [m('x\\')] })],
   'display TeX holding a $$ line': [b({ type: 'math', content: t('a\n$$\nb') })],
   'inline formula longer than the reader reaches': [b({ content: [m('x'.repeat(2100))] })],
@@ -627,11 +641,11 @@ const KNOWN_MARKDOWN_FAILURES: Record<string, string> = {
   // Markdown has no way to express an empty paragraph: the writer emits a blank
   // line and the reader skips blank lines. The HTML path preserves them.
   'empty paragraph between': 'documented gap: Markdown cannot express an empty paragraph',
-  // Each of the next three is invalid TeX, which no `$` spelling can carry:
-  // a bare `$` ends math mode in TeX as it ends the span here, a trailing
+  // Each of the next three is invalid TeX, which no spelling can carry: a
+  // `\)` ends math mode in TeX as it ends the span here, a trailing
   // backslash escapes the closing `$`, and a `$$` line ends display math.
   // The HTML path carries the TeX in an attribute and keeps all three.
-  'inline TeX holding a bare dollar': 'invalid TeX: a bare $ ends the formula early',
+  'inline TeX holding a bare dollar and a \\)': 'invalid TeX: the \\) ends the formula early',
   'inline TeX ending in an unpaired backslash': 'invalid TeX: the backslash escapes the closing $',
   'display TeX holding a $$ line': 'invalid TeX: a $$ line closes the equation early',
   // GFM pairs backticks across a cell before any inline parsing, so a lone

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 
-import type { Block } from './index.ts';
+import type { Block, Mark, RichText } from './index.ts';
 import {
   blocksFromHtml,
   blocksFromMarkdown,
@@ -16,6 +16,7 @@ import { DEFAULT_LABELS } from './labels.ts';
 import { FormatToolbar } from './ui/format-toolbar.ts';
 import { matchInputRule } from './input/input-rules.ts';
 import { getSelectionEnds, setSelectionRange } from './view/selection.ts';
+import { MARKS } from './model/rich-text.ts';
 import { LINEAR, growth } from './test-timing.ts';
 
 /** What a writer brings in from a blog, GitHub, Obsidian or a chat, and what it lost. */
@@ -72,6 +73,249 @@ describe('front matter', () => {
   ])('is not read where there is none: %s', (_name, markdown) => {
     expect(read(markdown).some((block) => block.type === 'code')).toBe(false);
   });
+});
+
+describe('what the first audit found', () => {
+  test('a titled link between two dollars is read, each title in its place', () => {
+    expect(read('Paid $20 for [this](https://x.test "Shop"), got 15 US$ back')).toEqual([
+      p([
+        { text: 'Paid ' },
+        { text: '\uFFFC', math: '20 for [this](https://x.test "Shop"), got 15 US' },
+        { text: ' back' },
+      ]),
+    ]);
+    expect(read('[q](javascript:1 "T1") costs $5 at [a](b "T2"), 4 US$ z')).toEqual([
+      p([
+        { text: '[q](javascript:1 "T1") costs ' },
+        { text: '\uFFFC', math: '5 at [a](b "T2"), 4 US' },
+        { text: ' z' },
+      ]),
+    ]);
+  });
+
+  test.each([
+    ['Price range $$-$$$', 'Price range $$-$$$'],
+    ['Rated $$/$$$ on Yelp', 'Rated $$/$$$ on Yelp'],
+    ['Mostly $$-$$ places', 'Mostly $$-$$ places'],
+    ['cost ($$), quality ($$$)', 'cost ($$), quality ($$$)'],
+    ['PID $$ and a=$$', 'PID $$ and a=$$'],
+    ['\\[1\\] Smith https://a.test/?id=5 \\[PDF\\]', '[1] Smith https://a.test/?id=5 [PDF]'],
+    ['\\[1\\] a=5 \\[2\\]', '[1] a=5 [2]'],
+    ['\\[^1\\]', '[^1]'],
+    ['\\[level=info\\]', '[level=info]'],
+    ['\\[C:\\\\Users\\\\me\\]', '[C:\\Users\\me]'],
+    ['\\[see a=b\\\nmore\\]', '[see a=b\nmore]'],
+  ])('%j stays text', (markdown, text) => {
+    const blocks = read(markdown);
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]!.type).toBe('paragraph');
+    expect(blocks[0]!.content.map((run) => run.text).join('')).toBe(text);
+  });
+
+  test('dollars around LaTeX brackets are one formula, as they are written', () => {
+    expect(read('5$\\(x\\)$')).toEqual([p([{ text: '5' }, { text: '\uFFFC', math: '\\(x\\)' }])]);
+  });
+
+  test.each([
+    ['$$x$$$$y$$ z', 2],
+    ['cost \\$$$x$$', 1],
+    ['see $$\u221E$$', 1],
+    ['see $$ \\| x \\| $$', 1],
+    ['the law $$ PV = nRT $$ holds', 1],
+    ['$$ = cheap, $$ = dear', 0],
+  ])('%j holds its formulas (%d)', (markdown, count) => {
+    expect(read(markdown)[0]!.content.filter((run) => run.math !== undefined)).toHaveLength(count);
+  });
+
+  test('two bracketed lines are two paragraphs', () => {
+    expect(read('\\[1\\] Smith a=5\n\\[2\\] Jones \\[PDF\\]').map((block) => block.type)).toEqual([
+      'paragraph',
+      'paragraph',
+    ]);
+  });
+
+  test.each([
+    '\\[ PV = nRT \\]',
+    '\\[ ^{14}C = 3 \\]',
+    '\\[^{14}C = 3\\]',
+    '\\[\n\\text{see \\[1\\]}\n\\]',
+    '\\[E = mc^2\\]',
+    '\\[\\text{speed} = d\\]',
+    '\\[a \\\\ b_{1}\\]',
+    '\\[\nabc\\\n d\n\\]',
+  ])('%j is an equation', (markdown) => {
+    expect(read(markdown).map((block) => block.type)).toEqual(['math']);
+  });
+
+  test.each([
+    'title: A\ndate created: Monday, 2 Jan\ntags: [a]',
+    'date created: Monday',
+    't\u00EDtulo: A\n\u6807\u7B7E: b',
+  ])('front matter with the keys of %j is one block', (matter) => {
+    for (const start of ['', '\uFEFF']) {
+      expect(read(`${start}---\n${matter}\n---\n# Hi`).map((block) => block.type)).toEqual([
+        'code',
+        'heading1',
+      ]);
+    }
+  });
+
+  test('prose between two dividers is no front matter', () => {
+    for (const prose of [
+      'Here is what I think: no',
+      'note: a\nWe talked and decided this: go',
+      'Meeting notes: **Monday**\n\n- a',
+      'Notes: **Monday**\n\nNext steps: go',
+    ]) {
+      expect(read(`---\n${prose}\n---`)[0]!.type).toBe('divider');
+    }
+
+    expect(read('---\n1. Name: a\n---')[0]!.type).toBe('divider');
+
+    // Metadata may be spaced out, where each key is one word.
+    for (const matter of [
+      'title: a\n\ntags: b',
+      'title : a\nx:\n- https://a.test\n- y: 1\n\n<<: *b',
+    ]) {
+      expect(read(`---\n${matter}\n---`)).toHaveLength(1);
+    }
+  });
+
+  test("a callout's type is what stands before Obsidian's metadata", () => {
+    expect(read('> [!TIP|right] a')[0]!.icon).toBe('\u{1F4A1}');
+  });
+
+  test('a named callout whose text would underline its marker is escaped', () => {
+    const callout = (text: string): Block =>
+      ({ id: 'c', type: 'callout', icon: '\u{1F4A1}', depth: 0, content: [{ text }] }) as Block;
+    expect(toMarkdown({ blocks: [callout('===')] })).toBe('> [!TIP]\n> \\===');
+    expect(toMarkdown({ blocks: [callout(':-')] })).toBe('> [!TIP]\n> :\\-');
+  });
+
+  test('callouts as deep as a document goes come back as callouts', () => {
+    const blocks = Array.from({ length: 33 }, (_, depth) => ({
+      id: `c${depth}`,
+      type: 'callout',
+      icon: '\u{1F4A1}',
+      depth,
+      content: [{ text: 'x' }],
+    })) as Block[];
+    expect(new Set(read(toMarkdown({ blocks })).map((block) => block.type))).toEqual(
+      new Set(['callout']),
+    );
+  });
+});
+
+/** Characters with what each carries, so equal text cut otherwise is equal. */
+const characters = (blocks: readonly Omit<Block, 'id'>[]): unknown =>
+  blocks.map(({ content, ...block }) => [
+    block,
+    content.flatMap((run) =>
+      Array.from(run.text).map((char) =>
+        [
+          char,
+          /\s/.test(char) ? '' : [...(run.marks ?? [])].sort(),
+          run.link,
+          run.math?.replace('](', '] ('),
+        ].join('|'),
+      ),
+    ),
+  ]);
+
+test('random documents of the new shapes come back from Markdown', () => {
+  let seed = 20261225;
+  const next = (below: number): number => {
+    seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+
+    return (seed >>> 8) % below;
+  };
+  const pick = <T>(from: readonly T[]): T => from[next(from.length)]!;
+  const WORDS = [
+    '$$',
+    '$$$',
+    '$5',
+    '\\(',
+    '\\)',
+    '\\[',
+    '\\]',
+    '[',
+    ']',
+    '[!TIP]',
+    '[^1]',
+    '===',
+    ':-',
+    '---',
+    'key: v',
+    'a=b',
+    'x^2',
+    '"T"',
+    '](',
+    'word',
+    'n1',
+    '\\',
+    '`',
+    '<sub>',
+    '*',
+    '1.',
+    '#',
+    '>',
+  ];
+  const TEX = ['x', '\\text{if $x$}', '[a](b "T")', 'a_{1}', '1+2', 'x "T"'];
+  const LINKS = [undefined, undefined, 'https://a.test/x', 'docs/a.md', '#x', './b c.md'];
+  const content = (): RichText =>
+    Array.from({ length: 1 + next(4) }, () => {
+      if (next(5) === 0) {
+        return { text: '\uFFFC', math: pick(TEX) };
+      }
+
+      const link = pick(LINKS);
+      const marks = MARKS.filter((mark: Mark) => mark !== 'code' && next(8) === 0);
+
+      return {
+        text: Array.from({ length: 1 + next(3) }, () => pick(WORDS)).join(pick([' ', ''])),
+        ...(marks.length > 0 ? { marks } : {}),
+        ...(link ? { link } : {}),
+      };
+    });
+
+  for (let round = 0; round < 3000; round += 1) {
+    const blocks = Array.from({ length: 1 + next(5) }, (_, index) => {
+      const block = { id: `b${index}`, depth: next(4), content: content() };
+
+      if (index === 0 && next(3) === 0) {
+        const matter = [
+          { text: pick(['title: x', 'date created: x\n- a', 'no key', 'a: b\n---']) },
+        ];
+
+        return { ...block, type: 'code', language: 'frontmatter', content: matter };
+      }
+
+      switch (next(5)) {
+        case 0:
+          return { ...block, type: 'callout', icon: pick(['\u{1F4A1}', '\u{1F41B}', '\u{1F600}']) };
+        case 1:
+          return {
+            ...block,
+            type: 'image',
+            src: pick(['a.png', '/b.png']),
+            alt: 'alt',
+            href: 'c.md',
+          };
+        case 2:
+          return { ...block, type: 'bulleted_list' };
+        default:
+          return { ...block, type: 'paragraph' };
+      }
+    });
+    const given = normalizeDocument({ blocks: blocks as Block[] }).blocks;
+    const markdown = toMarkdown({ blocks: given });
+
+    // The Markdown on both sides only names the document that failed.
+    expect([markdown, characters(read(markdown))]).toEqual([
+      markdown,
+      characters(given.map(({ id: _id, ...block }) => block)),
+    ]);
+  }
 });
 
 describe('relative links and titles', () => {
@@ -207,6 +451,39 @@ describe('linked images', () => {
     expect(editor.getDocument().blocks[0]).not.toHaveProperty('href');
   });
 
+  test('a click on it follows it as a text link is, and edits while it can be edited', () => {
+    const opened = vi.spyOn(window, 'open').mockReturnValue(null);
+    const editor = mount([
+      { ...image, id: 'i', alt: '' } as Block,
+      { ...image, id: 's', href: '#intro' } as Block,
+      { id: 'h', type: 'heading2', content: [{ text: 'Intro' }] },
+    ]);
+    const click = (id: string): boolean => {
+      const event = new MouseEvent('click', { bubbles: true, cancelable: true });
+      editor.element
+        .querySelector(`[data-block-id="${id}"] .neditor-image__link img`)!
+        .dispatchEvent(event);
+
+      return event.defaultPrevented;
+    };
+
+    // With no alt text it is named by where it goes.
+    expect(editor.element.querySelector('.neditor-image__link')!.getAttribute('aria-label')).toBe(
+      'https://b.test/x',
+    );
+    expect(click('i')).toBe(true);
+    expect(opened).not.toHaveBeenCalled();
+    expect(document.querySelector('.neditor-image-editor:not([hidden])')).not.toBeNull();
+
+    editor.setEditable(false);
+    expect(click('i')).toBe(true);
+    expect(opened).toHaveBeenCalledWith('https://b.test/x', '_blank', 'noopener,noreferrer');
+    // To a heading of this document it goes there, in no new tab.
+    expect(click('s')).toBe(true);
+    expect(opened).toHaveBeenCalledTimes(1);
+    opened.mockRestore();
+  });
+
   test('its link is a tab stop only where the picture cannot be edited', () => {
     const editor = mount([{ ...image, id: 'i' } as Block]);
     const link = editor.element.querySelector<HTMLElement>('.neditor-image__link')!;
@@ -259,8 +536,8 @@ describe('callouts from GitHub and Obsidian', () => {
   test('nesting is bounded', () => {
     const deep = Array.from({ length: 40 }, (_, at) => `${'> '.repeat(at + 1)}[!N] x`).join('\n');
     const types = read(deep).map((block) => block.type);
-    expect(types.slice(0, 32)).toEqual(Array.from({ length: 32 }, () => 'callout'));
-    expect(types.slice(32)).not.toContain('callout');
+    expect(types.slice(0, 33)).toEqual(Array.from({ length: 33 }, () => 'callout'));
+    expect(types.slice(33)).not.toContain('callout');
   });
 });
 
@@ -336,6 +613,79 @@ describe('subscript, superscript and highlight', () => {
   });
 });
 
+describe('Mod+\\ takes every mark off', () => {
+  const press = (editor: NEditor, init: KeyboardEventInit): boolean => {
+    const event = new KeyboardEvent('keydown', {
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+      ...init,
+    });
+    editor.element.querySelector('.neditor-block__content')!.dispatchEvent(event);
+
+    return event.defaultPrevented;
+  };
+  const content: RichText = [
+    { text: 'E = mc' },
+    { text: '2', marks: ['superscript', 'bold'] },
+    { text: ' and ' },
+    { text: 'lit', marks: ['highlight'], link: 'https://a.test/' },
+  ];
+
+  test('over a range, in one undo step, and links stay', () => {
+    const editor = mount([{ id: 'p', content }]);
+    editor.focusRange('p', 0, 15);
+    expect(press(editor, { key: '\\' })).toBe(true);
+    expect(editor.getDocument().blocks[0]!.content).toEqual([
+      { text: 'E = mc2 and ' },
+      { text: 'lit', link: 'https://a.test/' },
+    ]);
+    editor.undo();
+    expect(editor.getDocument().blocks[0]!.content).toEqual(
+      normalizeDocument({ blocks: [{ id: 'p', type: 'paragraph', depth: 0, content }] } as never)
+        .blocks[0]!.content,
+    );
+  });
+
+  test('at a caret, what is typed next is plain', () => {
+    const editor = mount([{ id: 'p', content: content.slice(0, 2) }]);
+    editor.focus('p', 7);
+    expect(editor.getSelectionState()!.marks).toEqual(['bold', 'superscript']);
+    // By the key's place, on a layout that has `#` there.
+    expect(press(editor, { key: '#', code: 'Backslash' })).toBe(true);
+    expect(editor.getSelectionState()!.marks).toEqual([]);
+    editor.focus('p', 7);
+    // Turkish F types `x` with that key, and a Japanese keyboard `]`.
+    expect(press(editor, { key: 'x', code: 'Backslash' })).toBe(false);
+    expect(press(editor, { key: ']', code: 'Backslash' })).toBe(false);
+    expect(press(editor, { key: '\u00E7', code: 'Backslash' })).toBe(true);
+    // Nothing left to take off: the key is the browser's.
+    expect(press(editor, { key: '\\' })).toBe(false);
+  });
+});
+
+describe('an address given where one stands', () => {
+  test('setImage and setLink keep the same path a path', () => {
+    const editor = mount([
+      { id: 'i', type: 'image', content: [], src: 'logo.png', alt: '', href: 'post.md' },
+      { id: 'p', content: [{ text: 'see', link: 'b.md' }] },
+    ]);
+    const image = () => editor.getDocument().blocks[0]!;
+
+    expect(editor.setImage('i', { src: 'logo.png', href: 'post.md#a', alt: 'new' })).toBe(true);
+    expect(image()).toMatchObject({ src: 'logo.png', href: 'post.md#a', alt: 'new' });
+    // Any other bare name is still typed.
+    expect(editor.setImage('i', { src: 'example.com/a.png' })).toBe(true);
+    expect(image().src).toBe('https://example.com/a.png');
+
+    editor.focusRange('p', 0, 3);
+    expect(editor.setLink('b.md?x=1')).toBe(true);
+    expect(editor.getDocument().blocks[1]!.content[0]!.link).toBe('b.md?x=1');
+    expect(editor.setLink('example.com')).toBe(true);
+    expect(editor.getDocument().blocks[1]!.content[0]!.link).toBe('https://example.com/');
+  });
+});
+
 describe('Tab in a code block', () => {
   const code = (text: string): NEditor =>
     mount([
@@ -385,6 +735,14 @@ describe('Tab in a code block', () => {
     expect(getSelectionEnds(host(editor))).toEqual({ anchor: 8, focus: 0 });
     press(editor, true);
     expect(textOf(editor)).toBe('a\n\nb\nc');
+  });
+
+  test('over empty lines alone it indents them, rather than go on past the block', () => {
+    const editor = code('a\n\n\nb');
+    editor.focus('c', 2);
+    setSelectionRange(host(editor), 2, 3);
+    expect(press(editor)).toBe(true);
+    expect(textOf(editor)).toBe('a\n  \n\nb');
   });
 
   test('Shift+Tab with nothing to take off leaves, so it is no trap', () => {

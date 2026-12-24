@@ -569,7 +569,8 @@ Files from `packages/neditor/dist` served through `page.route`, so headers are c
 - W2 `Tab` over two selected lines indents both; one undo takes it back.
 - W3 A picture that does not load and has no alt text says so, and a click on it opens its popover.
 - W4 The toolbar offers Superscript only while the selection has it, and takes it off.
-- W5 A linked picture opens its popover while editing; read-only, the link is what a click lands on.
+- W5 A linked picture opens its popover while editing; read-only, the link is what a click lands on, and it opens in a tab of its own.
+- W6 `Mod+\` takes a superscript off what is typed next, and off a selection, in one undo step.
 
 **Size:** planned as ~28 spec files and ~230 cases; the suite is 36 spec files and about 630 `test(` call sites.
 

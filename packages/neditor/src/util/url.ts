@@ -59,7 +59,11 @@ function relativePath(path: string): string | null {
     return null;
   }
 
-  return path.replace(/[<>\s]/g, (char) => encodeURIComponent(char));
+  const encoded = path.replace(/[<>\s]/g, (char) => encodeURIComponent(char));
+
+  // An address is asked again wherever it is written, and the encoding can make
+  // one that reads as an email (`<u@x.test`): a second answer, so no path at all.
+  return SCHEMELESS_EMAIL.test(encoded) ? null : encoded;
 }
 
 function sanitize(input: string, bareHost: boolean): string | null {
@@ -165,6 +169,30 @@ function sanitize(input: string, bareHost: boolean): string | null {
   }
 
   return parsed.href;
+}
+
+/**
+ * The rule for an address given where one, `held`, already stands: typed
+ * ({@link sanitizeUrl}), unless it is the path held, whatever its query and
+ * fragment. `post.md` handed back, or made `post.md#intro`, is still a path;
+ * typed from nothing it is a host.
+ */
+export function sanitizeRetyped(input: string, held: string | null | undefined): string | null {
+  return samePath(input, held) ? sanitizeReadUrl(input) : sanitizeUrl(input);
+}
+
+/** {@link sanitizeRetyped} for an image's source. */
+export function sanitizeRetypedImage(
+  input: string,
+  held: string | null | undefined,
+): string | null {
+  return samePath(input, held) ? sanitizeReadImageUrl(input) : sanitizeImageUrl(input);
+}
+
+function samePath(input: string, held: string | null | undefined): boolean {
+  const path = (url: string): string => url.trim().split(/[?#]/, 1)[0]!;
+
+  return typeof held === 'string' && path(input) === path(held);
 }
 
 /** Image sources may also be inline data, which cannot execute in an `<img>`. */

@@ -1711,9 +1711,8 @@ function walk(
     let nextLink = link;
 
     if (tag === 'A') {
-      // An unsafe href is dropped, but its text is kept -- and so is a
-      // relative one (`CHANGELOG.md`), which names no host: there is no page
-      // here to resolve it against (`sanitizeReadUrl`).
+      // An unsafe href is dropped, but its text is kept. A relative one
+      // (`CHANGELOG.md`) stays the path it is (`sanitizeReadUrl`).
       nextLink = sanitizeReadUrl(element.getAttribute('href') ?? '') ?? undefined;
     }
 

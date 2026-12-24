@@ -1167,8 +1167,8 @@ describe('a stored relative destination is no host (CB1)', () => {
       ],
     } as unknown as Parameters<typeof normalizeDocument>[0]);
     const [p, i, q] = doc.blocks;
-    expect(p!.content).toEqual([{ text: 'see the guide' }]);
-    expect((i as { src?: string }).src).toBe('');
+    expect(p!.content).toEqual([{ text: 'see the guide', link: 'README.md' }]);
+    expect((i as { src?: string }).src).toBe('logo.png');
     expect(q!.content[0]!.link).toBe('https://example.com/');
   });
 });
