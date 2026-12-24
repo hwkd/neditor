@@ -31,8 +31,8 @@
   to a button and lost what was typed next.
 - A picture that cannot be loaded says so, where one with no alt text was blank.
 - A mark turned off at the caret stays off for text composed with an input
-  method or an accent key, and one turned on inside a link no longer cuts the
-  link in two.
+  method or an accent key. One turned on inside a link, or a line break typed
+  there, no longer cuts the link in two.
 
 ### Changed
 

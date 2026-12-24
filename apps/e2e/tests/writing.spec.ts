@@ -165,4 +165,34 @@ test.describe('34 · writing', () => {
     await page.keyboard.press('ControlOrMeta+z');
     await expect(editor.content('p').locator('sup')).toHaveText('2');
   });
+
+  // A letter written with armed marks ends an anchor of its own, and every
+  // engine types outside one: only the first letter was the link's.
+  test('W7 a word typed in bold inside a link, and a line break there, stay the link’s', async ({
+    editor,
+    page,
+  }) => {
+    const link = 'https://a.test/';
+    await editor.setDocument(
+      doc([{ id: 'p', type: 'paragraph', depth: 0, content: [{ text: 'a link here', link }] }]),
+    );
+    await editor.placeCaret('p', 2);
+    await page.keyboard.press('ControlOrMeta+b');
+    await page.keyboard.type('very');
+    await page.keyboard.press('ControlOrMeta+b');
+    await page.keyboard.type(' big ');
+    await page.keyboard.press('Shift+Enter');
+    await page.keyboard.type('new ');
+    expect((await editor.blockData('p'))!.content).toEqual([
+      { text: 'a ', link },
+      { text: 'very', marks: ['bold'], link },
+      { text: ' big \nnew link here', link },
+    ]);
+
+    // Past its end the text is the paragraph's, as always.
+    await editor.caretAtEnd('p');
+    await page.keyboard.press('ControlOrMeta+b');
+    await page.keyboard.type('xy');
+    expect((await editor.blockData('p'))!.content!.at(-1)).toEqual({ text: 'xy', marks: ['bold'] });
+  });
 });

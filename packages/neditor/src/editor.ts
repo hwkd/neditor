@@ -638,6 +638,13 @@ interface FollowState {
   readonly pressY: number | null;
 }
 
+/** The link whose text `offset` stands inside: the same one on both its sides. */
+function linkAround(content: RichText, offset: number): string | undefined {
+  const link = offset > 0 ? richLinkAt(content, offset - 1) : null;
+
+  return link !== null && link === richLinkAt(content, offset) ? link : undefined;
+}
+
 /** True when two hosts are the same cell — or both are a block's own content. */
 function sameCell(a: CellCoords | undefined, b: CellCoords | undefined): boolean {
   return a?.row === b?.row && a?.column === b?.column;
@@ -7922,7 +7929,11 @@ export class NEditor {
 
         this.#commitResolved(
           target,
-          richInsert(trimmed, range.start, richFromPlainText('\n', marks.own)),
+          richInsert(
+            trimmed,
+            range.start,
+            richFromPlainText('\n', marks.own, linkAround(trimmed, range.start)),
+          ),
         );
         this.#placeAfterBreak(target.block.id, range.start + 1, target.cell);
         this.#armAfterBreak(target, marks.after, range.start + 1);
@@ -11344,6 +11355,8 @@ export class NEditor {
     const { pending, formatting, offset } = composition;
     const armed =
       pending !== null &&
+      // Armed for one caret only, as in `#handleBeforeInput`.
+      pending.offset === offset &&
       pending.blockId === resolved.block.id &&
       sameCell(resolved.cell, pending.cell);
     const replaced = !armed && formatting !== null && composition.host === resolved.content;
@@ -11359,10 +11372,9 @@ export class NEditor {
     }
 
     let next = parsed;
+    const on = armed ? this.#armedMarks(resolved.block, pending.marks) : [];
 
     if (armed) {
-      const on = this.#armedMarks(resolved.block, pending.marks);
-
       // Off as well as on: the browser composed it with the marks of the text
       // it stands in, which `Mod+\` or a second `Mod+B` had turned off.
       for (const mark of MARKS) {
@@ -11408,12 +11420,13 @@ export class NEditor {
     }
 
     // The candidate's end is a link's end now, where the next typed character
-    // would land outside it: the continuation moves on to here.
-    const link = replaced ? formatting?.link : undefined;
+    // would land outside it: the continuation moves on to here. So it is in
+    // the middle of a link, where the armed marks end an anchor of their own.
+    const link = replaced ? formatting?.link : linkAround(next, end);
     const target = link ? this.#targetFor(resolved.block.id, resolved.cell) : null;
 
     if (link && target) {
-      this.#continueTypingOver(target, end, formatting?.marks, link);
+      this.#continueTypingOver(target, end, replaced ? formatting?.marks : on, link);
     }
   }
 
@@ -11503,18 +11516,11 @@ export class NEditor {
 
     const inserted = event.data;
     const content = this.#contentOf(resolved);
+    const marks = this.#armedMarks(resolved.block, pending.marks);
     // Inside a link it is the link's text, as a letter the browser types there
     // is: plain, it cut the link in two.
-    const link = range.start > 0 ? richLinkAt(content, range.start - 1) : null;
-    const next = richInsert(
-      content,
-      range.start,
-      richFromPlainText(
-        inserted,
-        this.#armedMarks(resolved.block, pending.marks),
-        link !== null && link === richLinkAt(content, range.start) ? link : undefined,
-      ),
-    );
+    const link = linkAround(content, range.start);
+    const next = richInsert(content, range.start, richFromPlainText(inserted, marks, link));
     const caret = range.start + inserted.length;
 
     // Keyed and snapshotted through the commit, not before it: recording here
@@ -11536,6 +11542,12 @@ export class NEditor {
     const target = this.#targetFor(resolved.block.id, resolved.cell);
 
     if (target) {
+      // Its marks end an anchor of their own, so the next letter would be
+      // typed outside the link, as after `#typeOver`.
+      if (link) {
+        this.#continueTypingOver(target, caret, marks, link);
+      }
+
       this.#applyInputRules(target);
     }
   };
@@ -14783,7 +14795,11 @@ export class NEditor {
     const range = getSelectionRange(content) ?? { start: 0, end: 0 };
     const trimmed = richDelete(block.content, range.start, range.end);
     const marks = this.#marksAtBreak({ block }, trimmed, range);
-    const next = richInsert(trimmed, range.start, richFromPlainText('\n', marks.own));
+    const next = richInsert(
+      trimmed,
+      range.start,
+      richFromPlainText('\n', marks.own, linkAround(trimmed, range.start)),
+    );
 
     this.#commitContent(block.id, next);
     this.#placeAfterBreak(block.id, range.start + 1);
