@@ -39,6 +39,7 @@ export const NEDITOR_STYLES: string = `
   --neditor-accent: rgb(22 108 198);
   --neditor-on-accent: #ffffff;
   --neditor-code-bg: rgb(135 131 120 / 0.15);
+  --neditor-highlight-bg: rgb(255 240 168);
   /* Measured where they are drawn, not on white: inline code sits on the code
      tint, and inside a callout on the tint stacked over the callout's own
      (rgb(185 50 45) was 4.49:1 there). In a selected block the selection tint
@@ -111,6 +112,7 @@ export const NEDITOR_STYLES: string = `
     --neditor-border: rgb(255 255 255 / 0.11);
     --neditor-hover: rgb(255 255 255 / 0.06);
     --neditor-code-bg: rgb(255 255 255 / 0.1);
+    --neditor-highlight-bg: rgb(74 60 14);
     /* The placeholder and inline code are tuned for a *selected* block, where
        the selection's blue tint lies under the code and callout tints and
        lightens the ground: at 0.55 and rgb(255 163 158) a selected empty code
@@ -154,6 +156,7 @@ export const NEDITOR_STYLES: string = `
   --neditor-border: rgb(255 255 255 / 0.11);
   --neditor-hover: rgb(255 255 255 / 0.06);
   --neditor-code-bg: rgb(255 255 255 / 0.1);
+  --neditor-highlight-bg: rgb(74 60 14);
   --neditor-code-text: rgb(255 185 181);
   --neditor-code-comment: rgb(192 192 188);
   --neditor-code-keyword: rgb(222 178 250);
@@ -800,11 +803,38 @@ export const NEDITOR_STYLES: string = `
   cursor: default;
 }
 
+/* Disabled, the trigger still lies over the picture, and took the click on
+   the picture's own link. */
+.neditor-image__link + .neditor-image__broken + .neditor-image__trigger:disabled {
+  pointer-events: none;
+}
+
+.neditor-image__link {
+  display: block;
+  color: inherit;
+}
+
 .neditor-image__img {
   display: block;
   max-width: 100%;
   height: auto;
   border-radius: 4px;
+}
+
+.neditor-image__broken {
+  margin: 0;
+  padding: 1.25rem 1rem;
+  border-radius: 4px;
+  background: var(--neditor-callout-bg);
+  color: var(--neditor-text-muted);
+  font-size: 0.875em;
+  /* The editor's words, not the document's: a copy leaves them out. */
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.neditor-image__broken[hidden] {
+  display: none;
 }
 
 .neditor-image__placeholder {
@@ -1081,7 +1111,12 @@ export const NEDITOR_STYLES: string = `
      A unitless 0 gutter width makes this calc invalid, which falls back to a
      0 margin -- the right answer for a gutter with no width. */
   margin-inline-start: calc(-1 * var(--neditor-gutter-width));
-  opacity: 0;
+  /* Out of sight, but never exactly 0. iOS Safari watches what a tap changes,
+     and takes a control that goes from an opacity of 0 to visible under it for
+     a hover menu being opened: it then sent no mousedown, no focus and no
+     click, so the first tap on a block showed these controls and placed no
+     caret. A thousandth is drawn as nothing and is not "hidden" to it. */
+  opacity: 0.001;
   transition: opacity 100ms ease;
   pointer-events: none;
 }
@@ -1156,6 +1191,31 @@ export const NEDITOR_STYLES: string = `
   font-size: 0.85em;
 }
 
+/* The two that move their line's text off its baseline, without the taller
+   line a browser's own rule gives. */
+.neditor-block__content :is(sub, sup) {
+  position: relative;
+  font-size: 0.75em;
+  line-height: 0;
+  vertical-align: baseline;
+}
+
+.neditor-block__content sub {
+  bottom: -0.25em;
+}
+
+.neditor-block__content sup {
+  top: -0.5em;
+}
+
+/* The browser's own rule turns the ink black, which on the dark theme leaves
+   a link's or code's colour on yellow. The ground is the theme's instead. */
+.neditor-block__content mark {
+  border-radius: 2px;
+  background: var(--neditor-highlight-bg);
+  color: inherit;
+}
+
 .neditor-block__pre code {
   padding: 0;
   background: none;
@@ -1228,6 +1288,17 @@ export const NEDITOR_STYLES: string = `
 
 .neditor-toolbar__button[data-mark='strikethrough'] {
   text-decoration: line-through;
+}
+
+.neditor-toolbar__button[data-mark='highlight'] {
+  text-decoration: underline;
+  text-decoration-thickness: 0.35em;
+  text-decoration-color: var(--neditor-highlight-bg);
+  text-underline-offset: 0;
+}
+
+.neditor-toolbar__button[hidden] {
+  display: none;
 }
 
 .neditor-toolbar__button[data-mark='code'] {
@@ -1642,7 +1713,8 @@ export const NEDITOR_STYLES: string = `
   .neditor-callout,
   .neditor-block__pre,
   .neditor-block__content code,
-  .neditor-image__placeholder {
+  .neditor-image__placeholder,
+  .neditor-image__broken {
     border: 1px solid CanvasText;
   }
 

@@ -876,8 +876,12 @@ describe('a paste keeps the characters it was given (CB1, CB3)', () => {
 
     pastePlain(editor, 'See [Contributing](CONTRIBUTING.md)', 0);
 
+    // The path it was written as, which the page it is on resolves.
     const [only] = editor.getDocument().blocks;
-    expect(only!.content.some((run) => run.link !== undefined)).toBe(false);
-    expect(blockText(only!)).toBe('See [Contributing](CONTRIBUTING.md)');
+    expect(only!.content).toEqual([
+      { text: 'See ' },
+      { text: 'Contributing', link: 'CONTRIBUTING.md' },
+    ]);
+    expect(editor.element.querySelector('a')!.getAttribute('href')).toBe('CONTRIBUTING.md');
   });
 });

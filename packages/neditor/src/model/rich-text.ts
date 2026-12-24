@@ -16,7 +16,16 @@ import { sanitizeReadUrl } from '../util/url.ts';
  */
 
 /** Canonical mark order, so two equal mark sets always compare equal. */
-export const MARKS = ['bold', 'italic', 'underline', 'strikethrough', 'code'] as const;
+export const MARKS = [
+  'bold',
+  'italic',
+  'underline',
+  'strikethrough',
+  'code',
+  'subscript',
+  'superscript',
+  'highlight',
+] as const;
 
 export type Mark = (typeof MARKS)[number];
 
@@ -424,12 +433,9 @@ export function richToggleMark(
  * Sets a link across `[start, end)`, or with `null` clears it.
  *
  * The href is held to the rule every run's link is (`makeRun`):
- * `sanitizeReadUrl`, a destination as content holds one, so it has a scheme or
- * is `#…`, `/…`, `//host` or an email address. One it refuses changes nothing.
- * It used to clear the link already on the range, as `null` does: a bare
- * `example.com`, which `sanitizeUrl` completes for a reader typing one, took
- * the old link away and put none in its place. Pass `sanitizeUrl`'s answer for
- * typed input, as the editor's `setLink` does.
+ * `sanitizeReadUrl`, a destination as content holds one. One it refuses changes
+ * nothing. To it a bare `example.com` is a relative path: pass `sanitizeUrl`'s
+ * answer for typed input, as the editor's `setLink` does.
  */
 export function richSetLink(
   content: readonly TextRun[],

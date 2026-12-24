@@ -359,12 +359,12 @@ test.describe('11 · clipboard', () => {
     await expect(root.locator('script, iframe, object, style, [onclick], [onerror]')).toHaveCount(
       0,
     );
-    // Chromium's sanitiser resolves src="x" to an absolute http URL, which is a
-    // legitimate image; anything else would have been refused.
+    // `x` is a relative address, which a picture keeps. Chromium's and WebKit's
+    // sanitisers resolve it to an absolute http URL first; Firefox does not.
     const srcs = await root
       .locator('img')
       .evaluateAll((images) => images.map((image) => image.getAttribute('src')));
-    expect(srcs.every((src) => /^https?:\/\//.test(src ?? ''))).toBe(true);
+    expect(srcs.every((src) => /^(?:https?:\/\/|x$)/.test(src ?? ''))).toBe(true);
     await expect(root.locator('a[href^="javascript"]')).toHaveCount(0);
     await root.locator('.neditor-block__content').first().click();
     expect(await page.evaluate(() => (window as { __pwned?: number }).__pwned)).toBeUndefined();

@@ -290,7 +290,7 @@ editor.toggleTodo(id): void
 editor.toggleCollapsed(id): void        // see Callouts and toggles
 editor.setCalloutIcon(id, icon): void
 editor.setCodeLanguage(id, language | null): boolean // see Code blocks; false if refused
-editor.setImage(id, { src, alt, width }): boolean // any of the three; see Images; false if refused
+editor.setImage(id, { src, alt, width, href }): boolean // any of the four; see Images; false if refused
 editor.setTableAlign(id, column, align): boolean  // see Tables
 editor.focus(id?, offset?): boolean      // false when nothing there took the caret
 editor.focusRange(id, start, end, cell?): boolean
@@ -666,7 +666,8 @@ whatever offset they report.
 
 ## Rich text
 
-Marks: `bold`, `italic`, `underline`, `strikethrough`, `code`, plus links.
+Marks: `bold`, `italic`, `underline`, `strikethrough`, `code`, `subscript`,
+`superscript`, `highlight`, plus links.
 They compose freely — text can be bold, italic and linked at once.
 
 Select text and the format toolbar appears, or use the keyboard:
@@ -678,6 +679,7 @@ Select text and the format toolbar appears, or use the keyboard:
 | `⌘`/`Ctrl` + `U`           | Underline                                                    |
 | `⌘`/`Ctrl` + `E`           | Inline code                                                  |
 | `⌘`/`Ctrl` + `Shift` + `X` | Strikethrough                                                |
+| `⌘`/`Ctrl` + `\`           | Take every mark off (links stay)                             |
 | `⌘`/`Ctrl` + `K`           | Add or edit a link (with a caret in a link, that whole link) |
 
 With nothing selected, a mark shortcut _arms_ the formatting and the next text
@@ -693,8 +695,13 @@ than clearing what is already bold.
   caret in plain text, where there is no link to edit, is left to the browser.
 - **The format toolbar** holds Bold, Italic, Underline, Strikethrough, Code,
   Link and Inline equation. Each is named from `labels` and titled with its
-  shortcut, and the marks and Link carry `aria-pressed`. Its buttons are not
-  tab stops: it is a pointer's toolbar, and the shortcuts are the keyboard's.
+  shortcut, and the marks and Link carry `aria-pressed`. Subscript,
+  Superscript and Highlight have no shortcut of their own, and a button only
+  while the whole selection has the mark, to take it off; they come in by
+  paste, by their HTML tag typed around the text, or through `toggleMark`.
+  `⌘`/`Ctrl`+`\` takes them off, and with nothing selected goes on without them
+  (so does the key in its place on another layout, where that types `#`, `'`,
+  `*`, `$` or a letter outside a to z). Its buttons are not tab stops: it is a pointer's toolbar, and the shortcuts are the keyboard's.
   It is not drawn in a code block or a display equation, over a selection of
   formulas alone, while blocks are selected, in a read-only view, or while the
   link or equation popover is open.
@@ -805,8 +812,8 @@ more backticks drops one space from each end when both ends have one, as
 CommonMark does; a single-backtick span keeps its spaces.
 
 The HTML spellings the Markdown writer uses for formatting that starts or ends
-with a space convert too: `<u>underline</u>`, `<strong>`, `<em>`, `<s>` and
-`<code>`. Inside a link destination only the link itself and a code span that opened before it close
+with a space convert too: `<u>underline</u>`, `<strong>`, `<em>`, `<s>`,
+`<code>`, `<sub>`, `<sup>` and `<mark>`. Inside a link destination only the link itself and a code span that opened before it close
 (a backtick that begins inside one is part of the URL, as in CommonMark), so `_x_`
 in a URL is not italicised -- a plain destination ends at the first space, a `<…>`
 one only at its `>`, a `<` or a line break -- and neither is a `_x_` that opens inside a bare URL, up to the next
@@ -825,8 +832,8 @@ before it. A
 plain link destination may hold balanced parentheses, as CommonMark allows
 (`[wiki](https://en.wikipedia.org/wiki/Foo_(bar))`).
 
-Some link syntax is not read, typed or pasted, and stays text: a title
-(`[a](url "title")`, on an image too), an empty label (`[](url)`), an empty
+A title (`[a](url "title")`) is read when pasted and stays text when typed.
+Some link syntax is not read, typed or pasted, and stays text: an empty label (`[](url)`), an empty
 destination, and an autolink of any scheme but `http` or `https`
 (`<mailto:a@b.test>`).
 
@@ -876,7 +883,8 @@ Typing these at the start of a paragraph converts the block:
 
 `[x] ` (or `[X] `) makes a to-do that starts checked. `---` becomes a divider
 the moment the third dash is typed; `***` waits for the space after it, because
-`***` is also how `***bold italic***` begins.
+`***` is also how `***bold italic***` begins. A phone's smart punctuation makes
+a dash of the first two hyphens, so a dash and a hyphen are a divider too.
 
 - **A block rule fires only in a paragraph**, never in a heading, a list item,
   a quote or a table cell. So a to-do is typed `[] `, `[ ] ` or `[x] `, not
@@ -1373,7 +1381,7 @@ that would change nothing moves focus onward instead, so the editor is never a
 keyboard trap. In a table, `Tab` past the last cell adds a row only when the last
 row has something in it; from an empty last row it moves focus onward too.
 `Shift`+`Tab` at the outermost level always leaves (from a table, once it is
-at the first cell). `Escape` twice — once to
+at the first cell; from a code block, once the line has no indentation left). `Escape` twice — once to
 select the block, once more — also releases focus, and the `Tab` (or
 `Shift`+`Tab`) that follows goes to the next (or previous) focusable element on
 the page outside the editor, rather than back into it — past the frame or the
@@ -1432,7 +1440,7 @@ that long a heading is not announced as one.
 it is drawn on — including inside a selected block, where the selection tint
 stacks under the code and callout tints. In light: muted text 6.2:1,
 placeholders 5.6:1 (5.1:1 on the code-block tint), inline code 5.6:1 (5.0:1
-inside a callout), the error text 6.6:1 on its popover, and the primary button
+inside a callout, 4.9:1 on a highlight), the error text 6.6:1 on its popover, and the primary button
 5.3:1 (7.5:1 in dark); the accent as a pressed toolbar glyph holds 4.7:1 on its
 hover tint. The lowest pairing anywhere is 4.6:1, inside a selected block. Component edges
 and states clear 1.4.11: input borders, the pressed toolbar bar and the
@@ -1652,8 +1660,12 @@ selected, and deleting it takes a fresh press.
 ⁴ `Tab` moves the one block: an open parent indents to its children's level and
 they become its siblings. `Shift`+`Tab` takes what is nested under the block
 with it, and the siblings that followed it become its children. A collapsed
-toggle's hidden children always move with it. In a code block or an equation
-`Tab` indents the block too, and types no tab character.
+toggle's hidden children always move with it. In an equation `Tab` indents the
+block too, and types no tab character. In a code block it indents the code: two
+spaces at the caret (or a tab, where the block already indents with tabs), or
+each line of a selection; `Shift`+`Tab` takes one level off each line, and with
+none left does what it does elsewhere. To nest the code block itself, select it
+first (`Escape`, then `Tab`).
 
 More on these keys:
 
@@ -1915,7 +1927,8 @@ invisible characters (a direction mark, a word joiner, a byte-order mark) and
 without control characters, so `⚠️` survives
 intact rather than losing its variation selector. That holds for every way an
 icon comes in: `setCalloutIcon`, a stored document, pasted HTML, and pasted
-Markdown, where the label of `> [!NOTE] x` is read as the icon `N`. When
+Markdown, where a label that is a word names a type instead (see
+[How blocks are written](#how-blocks-are-written)). When
 nothing is left (a control character, whitespace, a combining mark with no
 letter under it, half a surrogate pair), a stored or pasted callout
 takes `DEFAULT_CALLOUT_ICON`, and `setCalloutIcon` leaves the current icon and
@@ -1938,7 +1951,7 @@ the end of the toggle's own text.
 
 ### Images
 
-An **image** carries `src`, `alt` and, if set, `width`, and its `content` is the
+An **image** carries `src`, `alt` and, if set, `width` and `href`, and its `content` is the
 caption — ordinary rich text, so it can hold links and formatting. Clicking the image (or the
 placeholder on an empty one) opens a popover for the URL, the alt text and the
 width, with Apply and, for an image that has a source, Remove. `Enter` in either
@@ -1951,16 +1964,25 @@ presentational and its own label beats name-from-content, so an `<img>` inside
 one is announced as neither an image nor its alt text.
 
 Sources are sanitized: `http`, `https`, protocol-relative (`//host/…`, stored as
-`https://`) and site-relative paths, and base64 `data:image/` in PNG, JPEG, GIF,
-WebP, AVIF, BMP or ICO are accepted. A relative path read from content
-(`logo.png`) names no host and is refused, as for a link (see
-[Copying and pasting](#copying-and-pasting)). A site-relative path, stored or
-pasted, is fetched from your own origin when the picture is drawn, with the
+`https://`), site-relative and relative paths, and base64 `data:image/` in PNG,
+JPEG, GIF, WebP, AVIF, BMP or ICO are accepted. A path read from content
+(`logo.png`, `../img/a.png`) is kept as it was written, as a link's is (see
+[Copying and pasting](#copying-and-pasting)), and your page resolves it. A picture at
+such a path is fetched from your own origin when the picture is drawn, with the
 reader's cookies and no click, like any `<img>` on your page.
 `data:image/svg+xml` is
 deliberately refused — an
 SVG can carry script, and although it stays inert inside an `<img>`, the same
 string handed to an `<object>` or a new tab would not be.
+
+A picture that cannot be loaded says so in its place (`labels.imageBroken`),
+under its alt text where it has one.
+
+**Link.** `href` is where the picture links to, sanitized as a text link's
+address is. It is read from a linked image (`[![alt](src)](href)`, an `<img>`
+inside an `<a href>`) and written back as one. While the block can be edited a
+click opens the image popover, which does not show the link; in a read-only view
+it follows the link, as [a text's](#links) is followed. `setImage(id, { href })` sets it, and `null` clears it.
 
 **Width.** `width` is a whole percentage of the column, from 1 to 100
 (`isImageWidth`); without one the picture is drawn at its own size, or the
@@ -1973,8 +1995,9 @@ editor.setImage(id, { src: '/cat.png', alt: 'A cat', width: null }); // its own 
 ```
 
 `setImage` returns `false` and changes nothing for a block that is no image, a
-source or a width it refuses, a width for an image with no source (unless an
-[upload](#uploading) on its way to it holds it), or a read-only view.
+source, a link or a width it refuses, a link for an image with no source, a width
+for one (unless an [upload](#uploading) on its way to it holds it), or a
+read-only view. An address given to it is read as [typed](#copying-and-pasting).
 
 Markdown's image has no width, so one that is set is written as
 `<img src="…" alt="…" width="50%" />`, which GitHub, MDX and most site generators
@@ -2014,8 +2037,9 @@ createEditor({
 - A paste that holds text or markup as well is read as that: Word and Excel put a
   picture of the text on the clipboard beside it. An image copied from a web page
   is uploaded, rather than linked to someone else's server.
-- A rejection, or an answer an image cannot have as its source, is reported to
-  `onError`, and said to the reader in the popover or the live region.
+- A rejection, or an answer that is no `http(s)`, `/…` or `data:image/` address
+  (a relative path such as `img/x.png` included), is reported to `onError`, and
+  said to the reader in the popover or the live region.
 - The type is whatever the reader's system says. Only files called `image/…` are
   taken from a paste or a drop, and the popover's button passes on any file the
   reader chooses: check what arrives on the server, SVG above all.
@@ -2284,9 +2308,10 @@ draw, and the formula is shown as its source.
 **Limits.**
 
 - Some TeX has no Markdown spelling, and does not round-trip through
-  `toMarkdown` (HTML keeps it). Three shapes are invalid TeX anyway: a bare `$`
-  inside a formula, a formula ending in an unpaired backslash, and an equation
-  with a line that is exactly `$$`. One is not: in a table cell, a backtick in
+  `toMarkdown` (HTML keeps it). Two shapes are invalid TeX anyway: a formula
+  ending in an unpaired backslash, and an equation with a line that is exactly
+  `$$`. A formula holding a bare `$` is written `\(…\)`, unless it holds a `\)`
+  too. One is not: in a table cell, a backtick in
   TeX beside a code span, which GFM pairs before anything else is read. Nor
   does an inline formula of about 2,000 characters or more, the furthest the
   inline reader looks back for an opening `$`. (A `](` or an autolink opener
@@ -2430,7 +2455,7 @@ the document and a `message` in English. It refuses:
 | `language`      | a code block's `language` that `isCodeLanguage` refuses                                                   |
 | `width`         | an image's `width` that is not a whole percentage from 1 to 100                                           |
 | `align`         | a table's `align` that is not a list of `'left'`, `'center'`, `'right'` and `null`                        |
-| `url`           | a link or an image source the editor would drop as unsafe (`javascript:`, a bare host)                    |
+| `url`           | a link or an image source the editor would drop as unsafe (`javascript:`, `ftp:`)                         |
 | `table_size`    | more than `MAX_TABLE_ROWS` (1,000) rows, or more than `MAX_TABLE_COLUMNS` (64) cells in a row             |
 
 Everything else `normalizeDocument` would tidy is accepted, and comes back
@@ -2457,9 +2482,9 @@ have `\r` and control characters read as the model holds them.
 
 `richSetLink(content, start, end, href)` reads `href` as a destination found
 in content, not as typed input, and stores it sanitised (`//a.b` as
-`https://a.b/`). A refused `href` (`example.com`, `javascript:…`, `''`)
-changes nothing; only `null` clears a link. For typed input pass
-`sanitizeUrl(href)`'s answer, as `editor.setLink` does.
+`https://a.b/`). A refused `href` (`javascript:…`, `''`) changes nothing; only
+`null` clears a link. A bare `example.com` is a relative path to it: for typed
+input pass `sanitizeUrl(href)`'s answer, as `editor.setLink` does.
 
 `createBlock(type = 'paragraph', content = [], depth = 0)` builds the block as
 its type holds it: no content for a divider or a table, plain text for `code`
@@ -2482,20 +2507,22 @@ Content arriving from outside the editor is **parsed, never inserted as
 markup**. `<script>`, `<style>`, `<noscript>`, `<template>`, `<object>`,
 `<iframe>`, `<svg>` and the document-head elements are dropped with everything
 in them; any other element is read for its text. Only `http`, `https`, `mailto`
-and `tel` links survive, with site-relative (`/path`) and in-page (`#id`)
-destinations: `javascript:` and `data:` hrefs are stripped while their text is
+and `tel` links survive, with relative (`./page.md`), site-relative (`/path`)
+and in-page (`#id`) destinations: `javascript:` and `data:` hrefs are stripped while their text is
 kept.
 
 **Destinations.**
 
 - A destination with no scheme that looks like a host (`example.com/docs`)
   becomes `https://…` where it is typed: in the link editor, the image popover,
-  `setLink`, or a Markdown link typed into a block.
+  `setLink`, `setImage`, or a Markdown link typed into a block. Not where that
+  very path stands already: `post.md` given again, or made `post.md#intro`, is
+  still the path. Write any other relative path with its `./`.
 - Read out of content (a pasted or dropped Markdown destination, an HTML `href`
   or `src`, a stored document) the same destination is a relative path
-  (`README.md`, `logo.png`), which names no host and has no page to resolve
-  against: an HTML link keeps its text and no link, and a Markdown link or
-  image stays the text it was written.
+  (`README.md`, `logo.png`), kept as it was written: never a host, and
+  resolved by the page that shows it.
+  Any other scheme, or a `:` that could be read as one, is refused.
 - A destination that is only an email address (`me@example.com`), or an address
   and a query or fragment (`me@example.com?subject=Hello there`), becomes
   `mailto:…` with the query percent-encoded, typed or read alike.
@@ -2546,8 +2573,9 @@ is a known limit, and the editor's own reading is bounded and linear.
 
 `<h1>`–`<h6>`, `<p>`, `<ul>`/`<ol>` (including nested lists), `<li>` with a
 checkbox, `<blockquote>`, `<pre>` and `<hr>` map onto block types. `<b>`,
-`<i>`, `<u>`, `<s>`, `<code>` and inline `font-weight` / `font-style` /
-`text-decoration` map onto marks. So content from Word, Google Docs and other
+`<i>`, `<u>`, `<s>`, `<code>`, `<sub>`, `<sup>`, `<mark>` and inline
+`font-weight` / `font-style` / `text-decoration` / `vertical-align` (`sub` and
+`super`) map onto marks. So content from Word, Google Docs and other
 editors keeps both its structure and its formatting.
 
 - `<strong>`, `<em>`, `<ins>`, `<del>`, `<strike>`, `<kbd>`, `<samp>` and `<tt>`
@@ -2563,8 +2591,8 @@ editors keeps both its structure and its formatting.
   becomes a block nested under it. A quoted list is nested under its quote, and
   a quote of nothing but a list or a picture is that list or picture.
 - A pasted `<img>` with no usable `src` takes the largest absolute candidate of
-  its `srcset`, then of its `<picture>`'s sources; one with none (a relative
-  path, `cid:`) is skipped.
+  its `srcset`, then of its `<picture>`'s sources; one with none (`cid:`,
+  `file:`) is skipped.
 - HTML that holds nothing (a lone `<meta>`) falls back to the plain text.
 
 **A link's own underline is how links look, not a mark.** A
@@ -2827,7 +2855,7 @@ a paragraph.
 So do setext headings (a line of one or more `=`, or two or more `-`, directly
 under a paragraph's line), `~~~` fences, and an image inside a line, which cuts a paragraph into
 text, picture and text as an inline `<img>` does (a linked badge is its
-picture; inside another link's label it is the inner link, so the outer
+picture, with its link; inside another link's label it is the inner link, so the outer
 brackets stay text), and goes inside any other block, after its text -- on
 paste only: typing makes no picture, so a typed
 `![a](https://a.test/b.png)` is a `!` and a link to that address (with a
@@ -2858,8 +2886,23 @@ trailing double spaces do not.
   closes takes the rest of the paste, and so does a `$$` line.
 - An `<img>` tag alone on a line, its attributes in double quotes, is an image
   (see [Images](#images)). Any other tag stays text.
-- A relative image path (`logo.png`, `./a.png`) names no host, so the image
-  stays the text it was written; `/a.png` and absolute URLs are read.
+- YAML front matter at the very top of the text (`---`, a `key:` line, and a
+  later `---` or `...`, with no key of more than three words, and no blank line
+  where one is of several) is one code block whose `language` is `frontmatter`,
+  as it was written, and is written back between its `---` lines while it opens
+  the document. TOML's `+++` is read as text.
+- A title is read with its link or image (`[a](url "title")`). A link's is
+  dropped; an image's becomes its caption, unless it has one.
+- LaTeX's own delimiters are read, as chat assistants write them: `\(…\)` in a
+  line is an inline formula, and so is `$$…$$` there, but not with a third
+  dollar beside it (`$$-$$$` is a price range); `\[ … \]` is a display
+  equation where each bracket has a line to itself, or where the pair fills its
+  lines. That last, and `$$…$$` with a space next to either `$$`, ask for what looks like
+  TeX: a command, `_{`, or a `^` or `=` with spaces inside both delimiters
+  (`\[ PV = nRT \]`) or with no word of three letters. `\[note\]`,
+  `\[level=info\]` and the footnote `\[^1\]` are still text.
+- `> [!WARNING]` and its like are callouts, with what is quoted under them (see
+  [How blocks are written](#how-blocks-are-written)).
 
 Inline parsing replays the same rules used while typing, so pasting `**a**` and
 typing it give the same result. These things differ, because a paste sees the
@@ -3052,14 +3095,16 @@ and a numbered list copied from its middle renumbers from 1.
 
 ### How blocks are written
 
-Callouts and toggles have no Markdown of their own, so both degrade to something
-readable that still parses back:
+Callouts are written as GitHub's alerts are, and toggles, which have no Markdown
+of their own, degrade to something readable. Both still parse back:
 
 | Block                    | Markdown                                         | HTML                                                         |
 | ------------------------ | ------------------------------------------------ | ------------------------------------------------------------ |
-| Callout                  | `> [!💡] text` — the icon is bracketed           | `<blockquote data-neditor-callout="💡">`                     |
+| Callout                  | `> [!TIP]`, then `> text`                        | `<blockquote data-neditor-callout="💡">`                     |
+| Callout, any other icon  | `> [!🎉] text` — the icon is bracketed           | the same                                                     |
 | Toggle                   | `- ▸ text` collapsed, `- ▾ text` open            | `<details>` / `<details open>` with a `<summary>`            |
 | Image                    | `![alt](src)`, then a hard break and the caption | `<figure><img><figcaption>`                                  |
+| Image with a link        | `[![alt](src)](href)`                            | the same, the `<img>` in an `<a href>`                       |
 | Image with a width       | `<img src alt width="50%" />`, then the same     | the same, with `style="width: 50%"` and `data-neditor-width` |
 | Image with no source yet | `![alt]()`                                       | `<figure data-neditor-image>` (no broken `<img>`)            |
 | Table                    | a GFM table                                      | `<table>` with `<thead>` / `<tbody>`                         |
@@ -3078,6 +3123,16 @@ Elsewhere a callout still reads as a quote and a toggle as a list item; a
 `open`, with its body nested one level under it. The callout's icon is bracketed rather than merely leading so
 that the two directions agree: an emoji-led quote you wrote by hand stays a
 quote, and an icon that is not an emoji still names a callout.
+
+**Callout types.** A word in the brackets is a type GitHub or Obsidian names, in
+any case, and each has an icon: `NOTE` ℹ️, `TIP` 💡, `IMPORTANT` ❗, `WARNING` ⚠️,
+`CAUTION` 🛑, and Obsidian's `abstract` 📋, `todo` ☑️, `success` ✅, `question` ❓,
+`failure` ❌, `danger` ⛔, `bug` 🐛, `example` 📝 and `quote` 💬, with their
+aliases. Any other word is a note. A callout with one of those icons is written
+as the type; one character is an icon itself. The callout's text is what follows
+the brackets (Obsidian's title; its fold sign is dropped), or the first
+paragraph line under them; every other quoted line is a block inside the
+callout, and blocks inside a callout are written in its quote.
 
 Tables are faithful in both formats — a GFM table pasted as plain text becomes a
 real table, cell formatting included, and a ragged one is squared off rather
@@ -3119,7 +3174,7 @@ writes is what `blocksFromMarkdown` reads back:
 - A nested block is indented to its parent's content column: two spaces under
   a bullet, three under `1. `, four under `10. `. A nested code block's body is
   indented as far as its fence, which the reader strips again. (Nesting under a
-  quote, a callout or a paragraph has no CommonMark spelling: other readers
+  quote or a paragraph has no CommonMark spelling: other readers
   read those children as top-level blocks, or past two levels as indented
   code; this reader reads them at their depth.)
 - A line break inside a heading or a table cell is written `<br>`, which every
@@ -3157,7 +3212,8 @@ writes is what `blocksFromMarkdown` reads back:
 - Whitespace at the edge of a formatted run keeps its formatting. `**`, `*`
   and `~~` cannot open or close against whitespace, and CommonMark trims a
   code span's edge spaces, so such a run is written as HTML --
-  `a<strong>bold </strong>b`, `<em>`, `<s>`, `<code>`, `<u>` -- which this
+  `a<strong>bold </strong>b`, `<em>`, `<s>`, `<code>`, `<u>` (and always for
+  `<sub>`, `<sup>` and `<mark>`, which have no other spelling) -- which this
   reader reads back and any reader that allows inline HTML renders as written
   (one that escapes raw HTML, as markdown-it does by default, shows the tags). Link text holds the
   whitespace as it is. The same HTML spelling is used where `**`, `*` or `~~`
@@ -3302,6 +3358,7 @@ The tokens, all on `.neditor` and `.neditor-portal`:
 | `--neditor-selection`                                                            | The tint of a selected block.                                             |
 | `--neditor-code-bg`, `--neditor-code-text`                                       | Code and equation grounds, and inline code.                               |
 | `--neditor-code-comment`, `-keyword`, `-string`, `-number`, `-function`, `-type` | What a highlighter's tokens are drawn in.                                 |
+| `--neditor-highlight-bg`                                                         | The ground of highlighted text.                                           |
 | `--neditor-danger`                                                               | Error text: an invalid URL or TeX.                                        |
 | `--neditor-callout-bg`                                                           | A callout's ground.                                                       |
 | `--neditor-table-border`, `--neditor-table-header-bg`                            | Table rules, and the header row's ground.                                 |
@@ -3453,8 +3510,8 @@ avoids it.
 ## Roadmap
 
 Implemented: the block model, every block type above, rich text (bold,
-italic, underline, strikethrough, code, links), the selection toolbar, the slash
-menu, inline and block Markdown input rules, undo/redo with run coalescing,
+italic, underline, strikethrough, code, subscript, superscript, highlight,
+links), the selection toolbar, the slash menu, inline and block Markdown input rules, undo/redo with run coalescing,
 block selection with drag handles, callouts, collapsible toggles, images (with
 upload and width), code blocks (with a highlighter the host passes in), heading
 ids and an outline, tables, math (inline formulas and display equations, drawn by a renderer the

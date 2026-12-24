@@ -26,12 +26,22 @@ import {
   richSplit,
   richToPlainText,
 } from '../model/rich-text.ts';
+import {
+  FRONT_MATTER_LANGUAGE,
+  calloutIconOf,
+  displayMathAt,
+  frontMatterEnd,
+  looksLikeTex,
+} from './block-syntax.ts';
 import type { DestinationAhead } from './inline-rules.ts';
 import {
   CODE_DOLLAR,
   INLINE_SPAN_LIMIT,
+  LINK_TITLE,
   MARKDOWN_IMAGE,
   NO_BANG,
+  inOpenAutolink,
+  inOpenDestination,
   matchInlineRule,
   projectCode,
 } from './inline-rules.ts';
@@ -88,27 +98,223 @@ const SETEXT_UNDERLINE = /^(?:=+|-{2,})$/;
  * outside the pictographic classes came back as a quote with the icon stuck to
  * the front of its text. The brackets say which one it is, and `toMarkdown`
  * escapes `[` in text, so no quote can imitate the marker.
+ *
+ * What the brackets hold is an icon, or the name of a type GitHub or Obsidian
+ * draws (`[!WARNING]`, `calloutIconOf`), with Obsidian's fold sign after it.
  */
-const CALLOUT_MARKER = /^\[!((?:\\.|[^\]\n\\])+)\](?:\s+|$)/;
+const CALLOUT_MARKER = /^\[!((?:\\.|[^\]\n\\])+)\][+-]?(?:\s+|$)/;
+/** A quote's own marker, with the one space after it that belongs to it. */
+const QUOTE_MARKER = /^>[ \t]?/;
 
 /** The markers `toMarkdown` uses for a toggle, collapsed and expanded. */
 const TOGGLE_MARKER = /^([\u25B8\u25BE])(?:\s+|$)/;
 
+/** A destination, `(…)`, read from the source. */
+interface Destination {
+  /** The address as it is written, its escapes in it. */
+  readonly raw: string;
+  /** The title after it, without its escapes. */
+  readonly title: string | null;
+  /** Just past the address (and its `>`), where the title's space starts. */
+  readonly to: number;
+  /** Just past the closing `)`. */
+  readonly end: number;
+}
+
+function isBlank(char: string | undefined): boolean {
+  return char === ' ' || char === '\t' || char === '\n';
+}
+
+/** The title whose opening quote stands at `at`: `"…"`, `'…'` or `(…)`. */
+function readTitle(text: string, at: number): { title: string; end: number } | null {
+  const open = text[at];
+  const close = open === '(' ? ')' : open;
+
+  if (open !== '"' && open !== "'" && open !== '(') {
+    return null;
+  }
+
+  for (let index = at + 1; index < text.length; index += 1) {
+    const char = text[index];
+
+    if (char === '\\') {
+      index += 1;
+    } else if (char === close) {
+      return { title: stripDestinationEscapes(text.slice(at + 1, index)), end: index + 1 };
+    } else if (char === '(' && open === '(') {
+      return null;
+    }
+  }
+
+  return null;
+}
+
 /**
- * A line that is nothing but an image.
+ * The destination whose `(` stands just before `at`, or null where what is
+ * there is none.
  *
- * The destination comes in either form CommonMark allows, because a `)` in a
- * URL has to go inside angle brackets to survive; the alt text may carry
- * escapes, since a bare `]` would close the label early.
+ * The address comes in either form CommonMark allows, because a `)` in a URL
+ * has to go inside angle brackets to survive, and a plain one's parentheses
+ * have to balance: `![a](b)(c)` is no image line.
  */
-const IMAGE_LINE = /^!\[((?:\\.|[^\]\n\\])*)\]\((?:<([^<>\n]*)>|((?:[^\s<][^\s]*)?))\)$/;
+function readDestination(text: string, at: number): Destination | null {
+  const angled = text[at] === '<';
+  let to = angled ? at + 1 : at;
+  let raw: string;
+
+  if (angled) {
+    while (to < text.length && text[to] !== '<' && text[to] !== '>' && text[to] !== '\n') {
+      to += 1;
+    }
+
+    if (text[to] !== '>') {
+      return null;
+    }
+
+    raw = text.slice(at + 1, to);
+    to += 1;
+  } else {
+    let depth = 0;
+
+    for (; to < text.length; to += 1) {
+      const char = text[to]!;
+
+      if (char === '\\' && to + 1 < text.length && !/\s/.test(text[to + 1]!)) {
+        to += 1;
+      } else if (/\s/.test(char)) {
+        break;
+      } else if (char === '(') {
+        depth += 1;
+      } else if (char === ')' && depth-- === 0) {
+        break;
+      }
+    }
+
+    if (depth > 0) {
+      return null;
+    }
+
+    raw = text.slice(at, to);
+  }
+
+  let end = to;
+
+  while (isBlank(text[end])) {
+    end += 1;
+  }
+
+  if (end === to) {
+    return text[to] === ')' ? { raw, title: null, to, end: to + 1 } : null;
+  }
+
+  const titled = raw === '' ? null : readTitle(text, end);
+
+  if (!titled) {
+    return null;
+  }
+
+  end = titled.end;
+
+  while (isBlank(text[end])) {
+    end += 1;
+  }
+
+  return text[end] === ')' ? { raw, title: titled.title, to, end: end + 1 } : null;
+}
+
+/** An image as a line spells it; an empty `src` is one with no picture yet. */
+interface LineImage {
+  readonly src: string;
+  readonly alt: string;
+  readonly href?: string;
+  readonly title?: string;
+  readonly width?: number;
+}
+
+/**
+ * The image a line that is nothing else spells, `![alt](src "title")`, on its
+ * own or as a link's whole label (`[![alt](src)](href)`); null where the line
+ * is none, or its source is one the reader refuses. The alt text may carry
+ * escapes, since a bare `]` would close the label early. Read by hand, once
+ * from the start: a pattern for the linked form is retried from every `)](`.
+ */
+function imageFromLine(line: string): LineImage | null {
+  const linked = line.startsWith('[![');
+  const start = linked ? 1 : 0;
+
+  if (!line.startsWith('![', start)) {
+    return null;
+  }
+
+  let close = start + 2;
+
+  while (close < line.length && line[close] !== ']') {
+    close += line[close] === '\\' ? 2 : 1;
+  }
+
+  const image = line[close + 1] === '(' ? readDestination(line, close + 2) : null;
+
+  if (!image) {
+    return null;
+  }
+
+  let end = image.end;
+  let href: string | null = null;
+
+  if (linked) {
+    const link = line.startsWith('](', end) ? readDestination(line, end + 2) : null;
+
+    if (!link) {
+      return null;
+    }
+
+    href = sanitizeReadUrl(stripDestinationEscapes(link.raw));
+    end = link.end;
+  }
+
+  const src = image.raw === '' ? '' : sanitizeReadImageUrl(stripDestinationEscapes(image.raw));
+
+  if (end !== line.length || src === null) {
+    return null;
+  }
+
+  return {
+    src,
+    alt: stripEscapes(line.slice(start + 2, close)),
+    ...(href && src ? { href } : {}),
+    ...(image.title ? { title: image.title } : {}),
+  };
+}
+
+/**
+ * An image block. A title becomes its caption where it has no other: it is
+ * the text the page showed with the picture, and this model has one place for
+ * that. Under a caption of its own it is left out.
+ */
+function imageBlock(image: LineImage, depth: number, caption: RichText = []): Block {
+  const content = caption.length > 0 ? caption : richFromPlainText(image.title ?? '');
+  const block = createBlock('image', content, depth);
+  block.src = image.src;
+  block.alt = image.alt;
+
+  if (image.href) {
+    block.href = image.href;
+  }
+
+  if (image.width !== undefined) {
+    block.width = image.width;
+  }
+
+  return block;
+}
 
 /**
  * A line that is nothing but one `<img>` tag, its attributes double-quoted:
  * how the writer spells an image with a width, and how documents written for
- * GitHub or MDX size theirs.
+ * GitHub or MDX size theirs. A linked one stands in an `<a href="…">`.
  */
 const IMAGE_TAG_LINE = /^<img((?:\s+[a-z][a-z-]*="[^"<>]*")+)\s*\/?>$/i;
+const LINKED_TAG_LINE = /^<a((?:\s+[a-z][a-z-]*="[^"<>]*")+)\s*>\s*(<img [^<>]*>)\s*<\/a>$/i;
 const TAG_ATTRIBUTE = /([a-z][a-z-]*)="([^"<>]*)"/gi;
 
 /** The four characters a tag's attribute has to spell as a reference, and the one others do. */
@@ -129,16 +335,38 @@ const ATTRIBUTE_REFERENCES: Readonly<Record<string, string>> = {
  * somewhere else and is left out, as the HTML reader leaves it. Every other
  * attribute is passed over: nothing of the tag but these three is kept.
  */
-function imageFromTag(line: string): { src: string; alt: string; width?: number } | null {
-  const tag = IMAGE_TAG_LINE.exec(line);
+function imageFromTag(line: string): LineImage | null {
+  const linked = LINKED_TAG_LINE.exec(line);
+  const tag = IMAGE_TAG_LINE.exec(linked ? linked[2]! : line);
 
   if (!tag) {
     return null;
   }
 
+  const attributes = tagAttributes(tag[1]!);
+  const src = sanitizeReadImageUrl(attributes.get('src') ?? '');
+
+  if (!src) {
+    return null;
+  }
+
+  const href = linked ? sanitizeReadUrl(tagAttributes(linked[1]!).get('href') ?? '') : null;
+  const percent = /^(\d{1,3})%$/.exec(attributes.get('width') ?? '');
+  const width = percent ? Number(percent[1]) : undefined;
+
+  return {
+    src,
+    alt: attributes.get('alt') ?? '',
+    ...(href ? { href } : {}),
+    ...(isImageWidth(width) ? { width } : {}),
+  };
+}
+
+/** A tag's attributes, by lower-case name, as {@link IMAGE_TAG_LINE} found them. */
+function tagAttributes(source: string): Map<string, string> {
   const attributes = new Map<string, string>();
 
-  for (const [, name, value] of tag[1]!.matchAll(TAG_ATTRIBUTE)) {
+  for (const [, name, value] of source.matchAll(TAG_ATTRIBUTE)) {
     const key = name!.toLowerCase();
 
     // The first of a repeated attribute is the one a browser keeps.
@@ -153,20 +381,7 @@ function imageFromTag(line: string): { src: string; alt: string; width?: number 
     }
   }
 
-  const src = sanitizeReadImageUrl(attributes.get('src') ?? '');
-
-  if (!src) {
-    return null;
-  }
-
-  const percent = /^(\d{1,3})%$/.exec(attributes.get('width') ?? '');
-  const width = percent ? Number(percent[1]) : undefined;
-
-  return {
-    src,
-    alt: attributes.get('alt') ?? '',
-    ...(isImageWidth(width) ? { width } : {}),
-  };
+  return attributes;
 }
 
 /** A GFM table row; the leading pipe is what identifies one. */
@@ -181,25 +396,6 @@ const TABLE_ROW = /^\|/;
  * generators emit -- into a paragraph of pipes.
  */
 const TABLE_DIVIDER_CELL = /^:?-+:?$/;
-
-/** Whether a destination's unescaped parentheses balance, never closing more than opened. */
-function balancedParens(destination: string): boolean {
-  let depth = 0;
-
-  for (let at = 0; at < destination.length; at += 1) {
-    const char = destination[at];
-
-    if (char === '\\') {
-      at += 1;
-    } else if (char === '(') {
-      depth += 1;
-    } else if (char === ')' && --depth < 0) {
-      return false;
-    }
-  }
-
-  return depth === 0;
-}
 
 /**
  * The `<br>`s of a table cell or a heading as the line breaks they are.
@@ -540,7 +736,16 @@ function trailingReferences(text: string, end: number): number {
 }
 
 /** The closing tags the writer's HTML spelling of a mark ends in. */
-const CLOSING_TAGS = ['</strong>', '</em>', '</s>', '</u>', '</code>'];
+const CLOSING_TAGS = [
+  '</strong>',
+  '</em>',
+  '</s>',
+  '</u>',
+  '</code>',
+  '</sub>',
+  '</sup>',
+  '</mark>',
+];
 
 /** Where the closing tags that end `text` start: its length if there are none. */
 function beforeClosingTags(text: string): number {
@@ -636,9 +841,100 @@ function unmarked(text: string, picture: () => string = () => INLINE_IMAGE): str
     : text;
 }
 
+/** A picture read inside a line. Its link closes after it, and is set then. */
 interface InlineImage {
   readonly src: string;
   readonly alt: string;
+  readonly title?: string;
+  href?: string;
+}
+
+/** A link's or an image's title, lifted out of its line by {@link liftTitles}. */
+interface LiftedTitle {
+  readonly title: string;
+  /** The title as it was written, with the space before it. */
+  readonly source: string;
+  /** Whether its address is in angle brackets, whose `>` comes before it. */
+  readonly angled: boolean;
+}
+
+/**
+ * The line with each title, `[a](b.md "Title")`, replaced by one
+ * {@link LINK_TITLE} at the end of its address.
+ *
+ * The inline rules, which typing shares, know a destination by holding no
+ * space, so a link with a title was none and stayed as its source, and the
+ * emphasis rules read through its address. Whether the brackets before it are
+ * a label is still the rules' to say: the character stands for the title until
+ * the link closes over it, and is written back as it was where none does. A
+ * line that holds the character itself is left alone.
+ *
+ * Each address is read once: of the `](`s that share one run without a space
+ * only the last can be the one the title belongs to.
+ */
+function liftTitles(line: string): { readonly text: string; readonly titles: LiftedTitle[] } {
+  const titles: LiftedTitle[] = [];
+
+  const hinge = line.indexOf('](');
+
+  // Asked of the text after the first hinge, once: as one pattern it was
+  // tried again from every `](` of a line of them.
+  if (hinge === -1 || !/[ \t\n]["'(]/.test(line.slice(hinge)) || line.includes(LINK_TITLE)) {
+    return { text: line, titles };
+  }
+
+  const code = codeSpans(line);
+  let span = 0;
+  let text = '';
+  let from = 0;
+  let space = -1;
+
+  for (let at = hinge; at !== -1;) {
+    const next = line.indexOf('](', at + 2);
+    const start = at + 2;
+
+    while (span < code.length && code[span]![1] <= at) {
+      span += 1;
+    }
+
+    const literal =
+      at < from ||
+      (span < code.length && code[span]![0] <= at) ||
+      endsWithSoftBreak(line.slice(Math.max(0, at - 64), at));
+    let shared = false;
+
+    if (line[start] !== '<') {
+      while (space < start || (space < line.length && !isBlank(line[space]))) {
+        space = Math.max(space + 1, start);
+      }
+
+      shared = space >= line.length || (next !== -1 && next < space);
+    }
+
+    const destination = literal || shared ? null : readDestination(line, start);
+
+    if (destination?.title != null) {
+      const angled = line[start] === '<';
+      const to = angled ? destination.to - 1 : destination.to;
+
+      text += line.slice(from, to) + LINK_TITLE;
+      from = angled ? to : destination.end - 1;
+      titles.push({
+        title: destination.title,
+        source: line.slice(destination.to, destination.end - 1),
+        angled,
+      });
+
+      if (angled) {
+        text += '>';
+        from = destination.end - 1;
+      }
+    }
+
+    at = next;
+  }
+
+  return { text: text + line.slice(from), titles };
 }
 
 /**
@@ -679,13 +975,84 @@ function endsWithSoftBreak(line: string): boolean {
   return count % 2 === 1;
 }
 
+/** A callout as its lines hold it: the quote it is written as, taken apart. */
+interface CalloutLines {
+  /** Its first line, for the indentation. */
+  readonly raw: string;
+  /** What its brackets hold. */
+  readonly label: string;
+  /** The rest of that line, with the lines a soft break joins to it. */
+  readonly title: string;
+  /** The quoted lines directly under it, without their `>`. */
+  readonly body: string[];
+}
+
+/** The callout that starts on line `at`, and the line it ends on; null for none. */
+function calloutAt(
+  lines: readonly string[],
+  at: number,
+): { readonly callout: CalloutLines; readonly end: number } | null {
+  const raw = lines[at]!;
+  const quoted = raw.trimStart();
+  const marker = quoted.startsWith('>')
+    ? CALLOUT_MARKER.exec(quoted.replace(QUOTE_MARKER, '').trimStart())
+    : null;
+
+  if (!marker) {
+    return null;
+  }
+
+  const inner = (line: string): string | null => {
+    const start = line.trimStart();
+
+    return start.startsWith('>') ? start.replace(QUOTE_MARKER, '') : null;
+  };
+  const title = [quoted.replace(QUOTE_MARKER, '').trimStart().slice(marker[0].length)];
+  let end = at;
+
+  // The writer quotes a continuation line, and used to leave it bare.
+  while (endsWithSoftBreak(title.at(-1)!) && end + 1 < lines.length) {
+    end += 1;
+    title[title.length - 1] = title.at(-1)!.slice(0, -1);
+    title.push(inner(lines[end]!) ?? lines[end]!);
+  }
+
+  const body: string[] = [];
+  let fence = '';
+
+  for (; end + 1 < lines.length; end += 1) {
+    const line = inner(lines[end + 1]!);
+
+    // Another marker at the same level is the next callout, but not in a code
+    // block, where it is code.
+    if (line === null || (fence === '' && CALLOUT_MARKER.test(line))) {
+      break;
+    }
+
+    const start = line.trimStart();
+
+    if (fence === '') {
+      fence = fenceOpening(start) ?? '';
+    } else if (closingFenceLength(start, fence) >= fence.length) {
+      fence = '';
+    }
+
+    body.push(line);
+  }
+
+  return { callout: { raw, label: marker[1]!, title: title.join('\n'), body }, end };
+}
+
 /**
- * Rejoins lines the serializer split at a soft break.
+ * Rejoins lines the serializer split at a soft break, and takes apart what is
+ * written over several lines: a callout, whose quoted lines are blocks of
+ * their own ({@link CalloutLines}), and a LaTeX `\[ … \]` equation, handed on
+ * between the `$$` lines it means.
  *
  * Skipped inside fenced code, where a trailing backslash is just source.
  */
-function joinSoftBreaks(lines: readonly string[]): string[] {
-  const out: string[] = [];
+function joinSoftBreaks(lines: readonly string[], level: number): Array<string | CalloutLines> {
+  const out: Array<string | CalloutLines> = [];
   // The lines of the block being joined, as they arrived. Collected and joined
   // once: appending each line to the block so far, and then asking that ever
   // longer string whether it ends in a break, was quadratic in a long
@@ -706,7 +1073,8 @@ function joinSoftBreaks(lines: readonly string[]): string[] {
     }
   };
 
-  for (const line of lines) {
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]!;
     const trimmed = line.trimStart();
 
     if (math || (fence === '' && isMathFence(trimmed))) {
@@ -739,6 +1107,31 @@ function joinSoftBreaks(lines: readonly string[]): string[] {
 
     if (previous === undefined || !endsWithSoftBreak(previous)) {
       flush();
+
+      // Past the deepest level a document has, a callout is a quote: each
+      // level is read by a call of its own.
+      const callout = level <= MAX_DEPTH ? calloutAt(lines, index) : null;
+
+      if (callout) {
+        out.push(callout.callout);
+        index = callout.end;
+        continue;
+      }
+
+      const display = displayMathAt(lines, index);
+
+      if (display) {
+        const indent = line.slice(0, line.length - trimmed.length);
+
+        out.push(`${indent}$$`);
+        // Pushed one at a time: a long equation's lines overflow one call's arguments.
+        for (const line of display.tex) {
+          out.push(line);
+        }
+        out.push(`${indent}$$`);
+        index = display.end;
+        continue;
+      }
     }
 
     pending.push(line);
@@ -888,7 +1281,36 @@ function readInline(source: string, images?: InlineImage[]): RichText {
     return [];
   }
 
-  const text = normalizeControlCharacters(source);
+  const { text, titles } = liftTitles(normalizeControlCharacters(source));
+  /** Which titles stand in the text still, no link having closed over them. */
+  let standing: number[] = [];
+  let lifted = 0;
+  /** `held` with each title that still stands in it written back. */
+  const withTitles = (held: string, own: readonly number[]): string => {
+    let which = 0;
+
+    return titles.length === 0
+      ? held
+      : held.replace(TITLE_MARK, (mark) => {
+          const title = titles[own[which++]!]!;
+
+          return title.angled
+            ? `>${title.source}${mark.slice(LINK_TITLE.length + 1)}`
+            : title.source + mark.slice(LINK_TITLE.length);
+        });
+  };
+  /** Takes back the titles in the last of the text, which `held` is. */
+  const takeTitles = (held: string): number[] => {
+    const count = titles.length === 0 ? 0 : held.split(LINK_TITLE).length - 1;
+
+    return standing.splice(standing.length - count, count);
+  };
+
+  // LaTeX's own delimiters, `\(…\)`, and `$$…$$` within a line.
+  const latex = text.includes('\\(') || text.includes('$$') ? codeSpans(text) : null;
+  let latexSpan = 0;
+  /** Up to where no closer was found, so no later opener looks again. */
+  let unclosed = -1;
 
   // Visited in order as `index` only grows, so the lookup is a moving pointer.
   const decodable = text.includes('&#') ? decodableReferences(text) : [];
@@ -948,6 +1370,15 @@ function readInline(source: string, images?: InlineImage[]): RichText {
    * edges it writes one (see `richToMarkdown`).
    */
   let afterFormula = -1;
+
+  /** The titles in source text passed over whole, which never reach the loop. */
+  const takeLifted = (held: string): number[] => {
+    const count = titles.length === 0 ? 0 : held.split(LINK_TITLE).length - 1;
+
+    lifted += count;
+
+    return Array.from({ length: count }, (_, index) => lifted - count + index);
+  };
 
   const flush = (): void => {
     if (pending.length > 0) {
@@ -1044,6 +1475,15 @@ function readInline(source: string, images?: InlineImage[]): RichText {
    * read, since the span ends at the caret.
    */
   const dropImagesIn = (start: number, end: number): InlineImage[] => {
+    const inside = imagesIn(start, end);
+
+    images?.splice(images.length - inside.length, inside.length);
+
+    return inside;
+  };
+
+  /** The images read in a range of `matchable` that ends the text so far. */
+  const imagesIn = (start: number, end: number): InlineImage[] => {
     if (images === undefined || images.length === 0) {
       return [];
     }
@@ -1055,7 +1495,7 @@ function readInline(source: string, images?: InlineImage[]): RichText {
       at = matchable.indexOf(INLINE_IMAGE, at + 1);
     }
 
-    return images.splice(images.length - count, count);
+    return images.slice(images.length - count);
   };
 
   /**
@@ -1219,11 +1659,123 @@ function readInline(source: string, images?: InlineImage[]): RichText {
     }
   };
 
+  /**
+   * The formula that opens at `at` as LaTeX or display math spells one inside
+   * a line, `\(…\)` or `$$…$$`, and where it ends; null for none.
+   *
+   * Both are formulas in what ChatGPT, Claude and most Markdown editors
+   * write, and this writer emits neither in prose: a `\` there is doubled
+   * and a `$` escaped. Not in a code span, a link's destination or an
+   * autolink, nor where a `$…$` is open around it, whose TeX is its own.
+   */
+  const latexAt = (at: number): { readonly tex: string; readonly end: number } | null => {
+    const parens = text[at] === '\\';
+
+    if (at < unclosed || latex === null) {
+      return null;
+    }
+
+    while (latexSpan < latex.length && latex[latexSpan]![1] <= at) {
+      latexSpan += 1;
+    }
+
+    if (latexSpan < latex.length && latex[latexSpan]![0] <= at) {
+      return null;
+    }
+
+    let end = at + 2;
+
+    for (; end < text.length && text[end] !== '\n'; end += 1) {
+      const here = text[end];
+      const after = text[end + 1];
+
+      if (parens ? here === '\\' && after === ')' : here === '$') {
+        break;
+      }
+
+      if (here === '\\') {
+        end += 1;
+      }
+    }
+
+    if (parens ? text[end] !== '\\' : text[end] !== '$') {
+      // Nothing closes on the rest of this line, for this form or an opener
+      // of it after this one.
+      unclosed = parens ? end : unclosed;
+      return null;
+    }
+
+    const tex = text.slice(at + 2, end);
+
+    if (tex.trim() === '' || (!parens && text[end + 1] !== '$')) {
+      return null;
+    }
+
+    // `$$` stands in prose too, a process id or a price tier (`$$-$$$`, `($$),
+    // quality ($$$)`): three dollars, or nothing to draw, is no formula, and
+    // against a space it has to look like TeX. (Four are two formulas that
+    // touch; and an escaped dollar, or a formula's, is no `$` in `matchable`.)
+    if (
+      !parens &&
+      ((text[end + 2] === '$' && text[end + 3] !== '$') ||
+        matchable.endsWith('$') ||
+        !/[\p{L}\p{N}\\]|[^\P{Sm}\p{ASCII}]/u.test(tex) ||
+        (/\s/.test(tex[0]! + tex.at(-1)!) && !looksLikeTex(tex, /[\\^_={}+]/)))
+    ) {
+      return null;
+    }
+
+    if (inOpenDestination(matchable, ahead?.(at)) || inOpenAutolink(matchable)) {
+      return null;
+    }
+
+    if (parens) {
+      const open = matchable.lastIndexOf('$');
+
+      // Inside a formula a later `$` closes: `$\text{a \(b\)}$`.
+      if (
+        open !== -1 &&
+        !/\s/.test(matchable[open + 1] ?? '') &&
+        !matchable.includes('\n', open) &&
+        closesFormulaAfter(text, end + 2)
+      ) {
+        return null;
+      }
+    } else if (matchInlineRule(`${matchable}$`, { projection: true })?.math !== undefined) {
+      // The first `$` closes a formula already open: `$a$$b$` is two.
+      return null;
+    }
+
+    return { tex, end: end + 2 };
+  };
+
   for (let index = 0; index < text.length; index += 1) {
     const char = text[index] ?? '';
     const next = text[index + 1];
     let literal = char;
     let projected = char;
+
+    if (latex !== null && ((char === '\\' && next === '(') || (char === '$' && next === '$'))) {
+      const formula = latexAt(index);
+
+      if (formula) {
+        const own = takeLifted(formula.tex);
+
+        flush();
+        content = richConcat(content, richMath(withTitles(formula.tex, own)));
+        matchable += MATH_ATOM;
+        afterFormula = formula.end;
+        index = formula.end - 1;
+        park();
+        retire();
+        continue;
+      }
+    }
+
+    if (char === LINK_TITLE && titles.length > 0) {
+      standing.push(lifted);
+      lifted += 1;
+    }
 
     // A backslash makes the next character literal: it goes into the content
     // but never into the string rules are matched against.
@@ -1308,6 +1860,7 @@ function readInline(source: string, images?: InlineImage[]): RichText {
 
     const match = matchInlineRule(matchable, {
       projection: true,
+      reading: true,
       ahead: ahead?.(index + 1),
       images: images !== undefined,
     });
@@ -1336,11 +1889,20 @@ function readInline(source: string, images?: InlineImage[]): RichText {
       }
 
       const open = sourceOf(match.start);
-      const formula = open === -1 ? [] : richMath(text.slice(open + 1, index));
+      const tex = open === -1 ? '' : text.slice(open + 1, index);
 
-      if (formula.length === 0) {
+      if (richMath(tex).length === 0) {
         continue;
       }
+
+      // The source of the TeX ends here, so its titles are the last lifted,
+      // whether or not a link in it has closed over one.
+      const count = titles.length === 0 ? 0 : tex.split(LINK_TITLE).length - 1;
+      const first = lifted - count;
+      const own = Array.from({ length: count }, (_, at) => first + at);
+      const formula = richMath(withTitles(tex, own));
+
+      standing = standing.filter((at) => at < first);
 
       flush();
       recall(match.start);
@@ -1418,7 +1980,9 @@ function readInline(source: string, images?: InlineImage[]): RichText {
         }
       }
 
-      const written = tail.startsWith('](<') ? closing.slice(3, -2) : closing.slice(2, -1);
+      const written = (
+        tail.startsWith('](<') ? closing.slice(3, -2) : closing.slice(2, -1)
+      ).replace(LINK_TITLE, '');
 
       // The image mode's marks are no part of the address.
       return images === undefined ? written : unmarked(written);
@@ -1434,6 +1998,7 @@ function readInline(source: string, images?: InlineImage[]): RichText {
         continue;
       }
 
+      const title = tail.includes(LINK_TITLE) ? titles[standing.pop()!]?.title : undefined;
       const inside = dropImagesIn(innerStart, innerEnd);
       let next = 0;
       // A formula's TeX is the source's, and holds no picture's atom: only
@@ -1446,7 +2011,11 @@ function readInline(source: string, images?: InlineImage[]): RichText {
         )
         .join('');
 
-      images!.push({ src, alt });
+      images!.push({
+        src,
+        alt: withTitles(alt, takeTitles(alt)),
+        ...(title ? { title } : {}),
+      });
       content = richInsert(
         richDelete(content, match.start - base, match.end - base),
         match.start - base,
@@ -1475,6 +2044,23 @@ function readInline(source: string, images?: InlineImage[]): RichText {
       }
 
       link = href;
+    }
+
+    // A link's title has no place in this model, and goes with its brackets.
+    if (tail.startsWith('](') && tail.includes(LINK_TITLE)) {
+      standing.pop();
+    }
+
+    // The pictures in a link's label are linked with it. A badge's address is
+    // not asked by the rule, so one that is no link leaves them with none.
+    if (images !== undefined && tail.startsWith('](')) {
+      const href = link ?? sanitizeReadUrl(destination());
+
+      for (const image of imagesIn(innerStart, innerEnd)) {
+        if (href) {
+          image.href = href;
+        }
+      }
     }
 
     // Strip the closing delimiter first, so the opening offsets stay valid —
@@ -1519,7 +2105,42 @@ function readInline(source: string, images?: InlineImage[]): RichText {
 
   flush();
 
-  return done.length > 0 ? richConcat(done, content) : content;
+  const read = done.length > 0 ? richConcat(done, content) : content;
+
+  if (standing.length === 0) {
+    return read;
+  }
+
+  // The titles no link closed over are text, as they were written.
+  let from = 0;
+
+  return normalizeRuns(
+    read.map((run) => {
+      const count = run.text.split(LINK_TITLE).length - 1;
+
+      from += count;
+
+      return count === 0
+        ? run
+        : { ...run, text: withTitles(run.text, standing.slice(from - count, from)) };
+    }),
+  );
+}
+
+/** A lifted title's stand-in, with the `>` an address in angle brackets puts after it. */
+const TITLE_MARK = new RegExp(`${LINK_TITLE}>?`, 'g');
+
+/** Whether an unescaped `$` that could close a formula follows `from` on its line. */
+function closesFormulaAfter(text: string, from: number): boolean {
+  for (let at = from; at < text.length && text[at] !== '\n'; at += 1) {
+    if (text[at] === '\\') {
+      at += 1;
+    } else if (text[at] === '$') {
+      return !/\s/.test(text[at - 1] ?? ' ') && !/[0-9]/.test(text[at + 1] ?? '');
+    }
+  }
+
+  return false;
 }
 
 /** Leading indentation in columns: a space is one, a tab two. */
@@ -1829,7 +2450,85 @@ function unindentBody(lines: readonly string[], indent: string): string {
 
 /** Parses Markdown text into blocks. Returns an empty list for blank input. */
 export function blocksFromMarkdown(text: string): Block[] {
-  const lines = joinSoftBreaks(normalizeControlCharacters(text).split('\n'));
+  // A file saved on Windows can open with a byte order mark.
+  const lines = normalizeControlCharacters(text.replace(/^\uFEFF/, '')).split('\n');
+  // Metadata, and only at the very top of the text: kept as it is written, as
+  // a code block, where its `---` made a divider and its last key a heading.
+  const end = frontMatterEnd(lines);
+
+  return end === -1
+    ? blocksFromLines(lines)
+    : [
+        codeBlock(lines.slice(1, end).join('\n'), 0, FRONT_MATTER_LANGUAGE),
+        ...blocksFromLines(lines.slice(end + 1)),
+      ];
+}
+
+/**
+ * A block's text less the pictures in it, which follow the block. The space a
+ * picture stood between is one space.
+ */
+function textAroundImages(pieces: readonly RichText[]): RichText {
+  // Joined once, each piece read once for whether it ends in a space:
+  // asked of the content so far, the join was quadratic in the pictures.
+  // Flattened, never spread: a line can hold more pictures than a call
+  // takes arguments.
+  const parts: RichText[] = [];
+  let joined = true;
+
+  for (const piece of pieces) {
+    const part = joined ? trimRich(piece, true, false) : piece;
+    const plain = richToPlainText(part);
+
+    if (plain.length > 0) {
+      parts.push(part);
+      joined = /[ \t\n]$/.test(plain);
+    }
+  }
+
+  return trimRich(normalizeRuns(parts.flat()), false, true);
+}
+
+/**
+ * A callout and what is inside it.
+ *
+ * Its text is the rest of its marker's line. GitHub leaves that line to the
+ * marker, so without one the text is the paragraph directly under it. Every
+ * other quoted line is a block nested in the callout.
+ */
+function calloutBlocks(lines: CalloutLines, depth: number, level: number): Block[] {
+  const label = stripEscapes(lines.label);
+  const title = lines.title.trimEnd();
+  const inline = readInlineImages(title);
+  const inside = blocksFromLines(lines.body, level + 1);
+  let content = inline ? textAroundImages(inline.pieces) : parseInlineMarkdown(title);
+
+  if (title === '' && lines.body[0]?.trim() && inside[0]?.type === 'paragraph') {
+    content = inside.shift()!.content;
+  }
+
+  const block = createBlock('callout', content, depth);
+  // By the model's one rule for an icon, so what a paste makes is what a
+  // reload keeps.
+  block.icon = calloutIconOf(label) ?? normalizeCalloutIcon(label) ?? DEFAULT_CALLOUT_ICON;
+
+  for (const child of inside) {
+    child.depth = Math.min(child.depth + depth + 1, MAX_DEPTH);
+  }
+
+  return [
+    block,
+    ...(inline?.images ?? []).map((image) => imageBlock(image, Math.min(depth + 1, MAX_DEPTH))),
+    ...inside,
+  ];
+}
+
+/**
+ * Lines of Markdown as blocks: a document's, or the inside of a callout,
+ * `level` callouts deep.
+ */
+function blocksFromLines(source: readonly string[], level = 0): Block[] {
+  const lines = joinSoftBreaks(source, level);
   const blocks: Block[] = [];
   let fence: string[] | null = null;
   let fenceDepth = 0;
@@ -1892,7 +2591,21 @@ export function blocksFromMarkdown(text: string): Block[] {
    */
   let itemRun: number | null = null;
 
-  for (const raw of lines) {
+  for (const read of lines) {
+    // Never inside a fence or an equation, whose lines are passed on as text.
+    if (typeof read !== 'string') {
+      flushTable();
+      plainParagraph = null;
+      itemRun = null;
+
+      for (const block of calloutBlocks(read, depthOf(read.raw), level)) {
+        blocks.push(block);
+      }
+
+      continue;
+    }
+
+    const raw = read;
     const trimmedStart = raw.trimStart();
     const above = plainParagraph;
     plainParagraph = null;
@@ -1989,33 +2702,13 @@ export function blocksFromMarkdown(text: string): Block[] {
     // the line below.
     const breakAt = line.indexOf('\n');
     const first = breakAt === -1 ? line : line.slice(0, breakAt);
-    const image = IMAGE_LINE.exec(first);
-    const tag = image ? null : imageFromTag(first);
+    const image = imageFromLine(first) ?? imageFromTag(first);
 
-    if (tag) {
+    if (image) {
       const caption = breakAt === -1 ? '' : line.slice(breakAt + 1);
 
-      blocks.push({ ...createBlock('image', parseInlineMarkdown(caption), depth), ...tag });
+      blocks.push(imageBlock(image, depth, parseInlineMarkdown(caption)));
       continue;
-    }
-
-    // A plain destination's parentheses have to balance, as a link's do;
-    // `![a](b)(c)` is no image line.
-    if (image && (image[3] === undefined || balancedParens(image[3]))) {
-      // An empty destination is an image block with no picture yet -- the
-      // writer's own spelling of one. Anything else has to be a usable source.
-      const destination = image[2] ?? image[3] ?? '';
-      const src =
-        destination === '' ? '' : sanitizeReadImageUrl(stripDestinationEscapes(destination));
-
-      if (src !== null) {
-        const caption = breakAt === -1 ? '' : line.slice(breakAt + 1);
-        const block = createBlock('image', parseInlineMarkdown(caption), depth);
-        block.src = src;
-        block.alt = stripEscapes(image[1] ?? '');
-        blocks.push(block);
-        continue;
-      }
     }
 
     if (DIVIDER.test(line)) {
@@ -2042,20 +2735,9 @@ export function blocksFromMarkdown(text: string): Block[] {
 
     let type = prefix?.type ?? 'paragraph';
     let rest = prefix?.rest ?? line;
-    let icon: string | undefined;
     let collapsed: boolean | undefined;
 
-    if (type === 'quote') {
-      const callout = CALLOUT_MARKER.exec(rest);
-
-      if (callout) {
-        type = 'callout';
-        // By the model's one rule for an icon, so what a paste makes is what a
-        // reload keeps.
-        icon = normalizeCalloutIcon(stripEscapes(callout[1] ?? ''));
-        rest = rest.slice(callout[0].length);
-      }
-    } else if (type === 'bulleted_list') {
+    if (type === 'bulleted_list') {
       const toggle = TOGGLE_MARKER.exec(rest);
 
       if (toggle) {
@@ -2075,12 +2757,7 @@ export function blocksFromMarkdown(text: string): Block[] {
     // Not a setext heading, which has no closing sequence and is read above.
     const source = type.startsWith('heading') ? breaksFromHtml(withoutClosingSequence(rest)) : rest;
     const inline = readInlineImages(source);
-    const imageBlocks = (inline?.images ?? []).map((image) => {
-      const block = createBlock('image', [], depth);
-      block.src = image.src;
-      block.alt = image.alt;
-      return block;
-    });
+    const imageBlocks = (inline?.images ?? []).map((image) => imageBlock(image, depth));
 
     // A paragraph is cut at its pictures, each a block of its own between
     // the text before and after it, as the HTML reader cuts a `<p>`.
@@ -2101,33 +2778,8 @@ export function blocksFromMarkdown(text: string): Block[] {
 
     // Any other block keeps its text whole, less the pictures, which follow
     // it -- inside it, as the HTML reader hands on an `<li>`'s, a quote's or
-    // a toggle's, except after a heading, which holds no children. The space
-    // a picture stood between is one space.
-    let content: RichText;
-
-    if (inline) {
-      // Joined once, each piece read once for whether it ends in a space:
-      // asked of the content so far, the join was quadratic in the pictures.
-      // Flattened, never spread: a line can hold more pictures than a call
-      // takes arguments.
-      const parts: RichText[] = [];
-      let joined = true;
-
-      for (const piece of inline.pieces) {
-        const part = joined ? trimRich(piece, true, false) : piece;
-        const plain = richToPlainText(part);
-
-        if (plain.length > 0) {
-          parts.push(part);
-          joined = /[ \t\n]$/.test(plain);
-        }
-      }
-
-      content = trimRich(normalizeRuns(parts.flat()), false, true);
-    } else {
-      content = parseInlineMarkdown(source);
-    }
-
+    // a toggle's, except after a heading, which holds no children.
+    const content = inline ? textAroundImages(inline.pieces) : parseInlineMarkdown(source);
     const block = createBlock(type, content, depth);
 
     if (!prefix && !inline) {
@@ -2143,10 +2795,6 @@ export function blocksFromMarkdown(text: string): Block[] {
 
     if (type === 'todo') {
       block.checked = prefix?.checked ?? false;
-    }
-
-    if (type === 'callout') {
-      block.icon = icon ?? DEFAULT_CALLOUT_ICON;
     }
 
     if (type === 'toggle') {

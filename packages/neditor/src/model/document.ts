@@ -1,6 +1,12 @@
 import { sanitizeReadImageUrl, sanitizeReadUrl } from '../util/url.ts';
 import { createBlockId } from './ids.ts';
 import type { Mark, RichText, TextRun } from './rich-text.ts';
+import {
+  FRONT_MATTER_LANGUAGE,
+  calloutTypeOf,
+  displayMathAt,
+  frontMatterEnd,
+} from '../input/block-syntax.ts';
 import { BARE_URL_START, INLINE_SPAN_LIMIT } from '../input/inline-rules.ts';
 import { normalizeControlCharacters } from '../input/line-breaks.ts';
 import { codePointEnd, codePointStart, firstGrapheme, graphemeStart } from '../util/grapheme.ts';
@@ -96,6 +102,11 @@ export interface Block {
    * wider than that.
    */
   width?: number;
+  /**
+   * Only meaningful for `image` blocks with a picture: where the picture
+   * links to. Sanitized before it is stored, as a text link's address is.
+   */
+  href?: string;
   /**
    * Only meaningful for `table` blocks. Row-major, always rectangular.
    * Row 0 is the header.
@@ -835,6 +846,16 @@ export function normalizeDocument(doc: Partial<NEditorDocument> | undefined): NE
         if (normalized.src !== '' && isImageWidth(block.width)) {
           normalized.width = block.width;
         }
+
+        // Nor is there anything to link.
+        const href =
+          normalized.src !== '' && typeof block.href === 'string'
+            ? sanitizeReadUrl(block.href)
+            : null;
+
+        if (href) {
+          normalized.href = href;
+        }
       }
 
       if (normalized.type === 'table') {
@@ -940,25 +961,36 @@ export function setCodeLanguage(
 
 /**
  * Gives the image block `id` its source, alt text and width, each as handed
- * in; `null` is a picture's own width. A picture taken away takes its width
- * with it. Any other block is left as it is, and so is an image already so.
- * The caller checks `src` and `width`.
+ * in; `null` is a picture's own width. Its link stays as it is unless one is
+ * handed in, `null` being none. A picture taken away takes its width and its
+ * link with it. Any other block is left as it is, and so is an image already
+ * so. The caller checks `src`, `width` and `href`.
  */
 export function setImage(
   blocks: readonly Block[],
   id: string,
-  image: { readonly src: string; readonly alt: string; readonly width: number | null },
+  image: {
+    readonly src: string;
+    readonly alt: string;
+    readonly width: number | null;
+    readonly href?: string | null;
+  },
 ): Block[] {
   return blocks.map((block) => {
     if (block.id !== id || block.type !== 'image') {
       return block;
     }
 
-    const { width: _old, ...rest } = block;
+    const { width: _old, href: linked, ...rest } = block;
     const next: Block = { ...rest, src: image.src, alt: image.alt };
+    const href = image.href === undefined ? linked : image.href;
 
     if (image.width !== null && image.src !== '') {
       next.width = image.width;
+    }
+
+    if (href && image.src !== '') {
+      next.href = href;
     }
 
     return sameFields(block, next) ? block : next;
@@ -1082,6 +1114,7 @@ function retyped(blocks: readonly Block[], id: string, type: BlockType): Block[]
       delete next.src;
       delete next.alt;
       delete next.width;
+      delete next.href;
     }
 
     if (type === 'table') {
@@ -2189,6 +2222,9 @@ const MARK_TAGS: Record<Mark, string> = {
   italic: 'em',
   strikethrough: 's',
   underline: 'u',
+  subscript: 'sub',
+  superscript: 'sup',
+  highlight: 'mark',
 };
 
 const MARK_CLOSERS = Object.values(MARK_TAGS).map((tag) => `</${tag}>`);
@@ -2200,6 +2236,11 @@ const MARK_DELIMITERS: ReadonlyArray<readonly [Mark, string, string]> = [
   ['italic', '*', '*'],
   ['strikethrough', '~~', '~~'],
   ['underline', '<u>', '</u>'],
+  // Markdown has none of these either: the HTML tag is what GitHub, Obsidian
+  // and every reader that allows inline HTML draw.
+  ['subscript', '<sub>', '</sub>'],
+  ['superscript', '<sup>', '</sup>'],
+  ['highlight', '<mark>', '</mark>'],
 ];
 
 /**
@@ -2319,9 +2360,10 @@ interface RunContext {
  * auto-render over rendered HTML -- may still emphasise inside a formula;
  * there is no spelling that is literal to every reader.
  *
- * Two shapes cannot be written, and both are invalid TeX: a bare `$` inside
- * the formula, which ends math mode in TeX as it ends the span here, and an
- * unpaired backslash at its end, which escapes the closing `$`. Edge
+ * One shape cannot be written, and is invalid TeX: an unpaired backslash at
+ * its end, which escapes the closing `$`. A formula that holds a bare `$`
+ * (`\\text{if $x$}`) goes between `\\(` and `\\)`, unless it holds a `\\)` as
+ * well. Edge
  * whitespace and line breaks never reach this point: the model normalizes
  * them away (`normalizeInlineTex`), since `$` cannot open or close against
  * whitespace.
@@ -2336,7 +2378,10 @@ interface RunContext {
  * the space costs: math mode ignores it, `\text{…}` draws it).
  */
 function mathToMarkdown(tex: string, inTable: boolean): string {
-  return `$${untagged(inTable ? tex.replaceAll('|', '\\|') : tex)}$`;
+  const source = untagged(inTable ? tex.replaceAll('|', '\\|') : tex);
+  const bare = tex.replace(/\\[^]/g, (pair) => (pair === '\\)' ? pair : ''));
+
+  return bare.includes('$') && !bare.includes('\\') ? `\\(${source}\\)` : `$${source}$`;
 }
 
 /**
@@ -2893,8 +2938,40 @@ function tightAfter(
   return (numbers.get(block.id) ?? 1) === 1;
 }
 
+/**
+ * A paragraph's text, kept from reading as a LaTeX display equation: brackets
+ * around TeX, `\\[x=1\\]`, are how this writer escapes text and how LaTeX
+ * opens math. The first is written as the reference every reader decodes.
+ */
+function escapeDisplayMath(text: string): string {
+  return text.startsWith('\\[') && displayMathAt(text.split('\n'), 0) !== null
+    ? `&#91;${text.slice(2)}`
+    : text;
+}
+
 /** Serializes the document to Markdown. Useful for copy/paste and export. */
 export function toMarkdown(doc: NEditorDocument): string {
+  return blocksToMarkdown(doc.blocks, true);
+}
+
+/**
+ * Front matter between its `---` lines, which is what a site generator reads
+ * it by, where it would be read back as itself; null for any other code.
+ */
+function frontMatterToMarkdown(block: Block): string | null {
+  if (block.language !== FRONT_MATTER_LANGUAGE) {
+    return null;
+  }
+
+  const lines = blockText(block).replace(/\r\n?/g, '\n').split('\n');
+
+  return frontMatterEnd(['---', ...lines, '---']) === lines.length + 1
+    ? `---\n${lines.join('\n')}\n---`
+    : null;
+}
+
+/** Blocks as Markdown: a whole `document`'s, or a callout's own children. */
+function blocksToMarkdown(source: readonly Block[], document = false): string {
   // The depths are re-clamped before any is read, which changes nothing in a
   // document that has been through `normalizeDocument`. One that has not is
   // what the HTML reader hands back, its depths as the markup states them,
@@ -2902,7 +2979,7 @@ export function toMarkdown(doc: NEditorDocument): string {
   // with the plain text: a paragraph declaring a depth of 1,000,000,000 was
   // indented by two spaces a level, for a second and then a string too long
   // to make, and a numbered item per depth cost the square of their count.
-  const blocks = clampDepths(doc.blocks);
+  const blocks = clampDepths(source);
   const numbers = computeListNumbers(blocks);
   // Where the children of the latest block at each depth start. A child sits
   // at its parent's content column: two spaces in for most parents, but past
@@ -2910,7 +2987,15 @@ export function toMarkdown(doc: NEditorDocument): string {
   // every other reader ended the list and left the child outside it.
   const columns: number[] = [];
 
-  const written = blocks.map((block) => {
+  /** The position of the block after the last callout and all it holds. */
+  let quoted = 0;
+
+  const written = blocks.map((block, index) => {
+    // Inside a callout, whose quote it was written in.
+    if (index < quoted) {
+      return null;
+    }
+
     let column = 0;
 
     for (let level = 0; level < block.depth; level += 1) {
@@ -2942,7 +3027,7 @@ export function toMarkdown(doc: NEditorDocument): string {
       // marker inside a list item or a quote (`- 1. x` is a nested list,
       // `> # x` a heading), so their text is escaped the same way below.
       case 'paragraph':
-        return `${indent}${escapeLeadingMarker(text)}`;
+        return `${indent}${escapeDisplayMath(escapeLeadingMarker(text))}`;
       // An ATX heading is one line in every reader, so a break inside one is
       // `<br>`, which they all render as one -- written as `\` + newline it
       // ended the heading there, and a span across it left its delimiters on
@@ -2985,12 +3070,63 @@ export function toMarkdown(doc: NEditorDocument): string {
       // starts with an emoji stays a quote and an icon that is not an emoji
       // still names a callout. `[` is escaped in text, so the two can never
       // collide.
-      case 'callout':
-        return marked(`> [!${escapeMarkdownLabel(block.icon ?? DEFAULT_CALLOUT_ICON)}]`);
+      //
+      // An icon GitHub and Obsidian have a type for is written as that type,
+      // its text on the line under it, which is the only place GitHub reads
+      // one. What is nested in a callout is quoted with it, as it is there;
+      // an empty quoted line keeps the first of it from being its text.
+      case 'callout': {
+        const icon = block.icon ?? DEFAULT_CALLOUT_ICON;
+        const type = calloutTypeOf(icon);
+        const label = `[!${type ?? escapeMarkdownLabel(icon)}]`;
+        const lines =
+          type === undefined
+            ? [text === '' ? label : `${label} ${text}`]
+            : [
+                label,
+                // Its text is a line under the marker's, so `===` there is a
+                // heading underline too (`escapeContinuations`).
+                ...(text === ''
+                  ? []
+                  : [
+                      escapeDisplayMath(
+                        escapeContinuations(`\\\n${escapeLeadingMarker(text)}`).slice(2),
+                      ),
+                    ]),
+              ];
+
+        quoted = index + 1;
+
+        while (quoted < blocks.length && blocks[quoted]!.depth > block.depth) {
+          quoted += 1;
+        }
+
+        if (quoted > index + 1) {
+          const inside = blocks
+            .slice(index + 1, quoted)
+            .map((child) => ({ ...child, depth: child.depth - block.depth - 1 }));
+
+          lines.push('', blocksToMarkdown(inside));
+        }
+
+        return lines
+          .join('\n')
+          .split('\n')
+          .map((line) => (line === '' ? `${indent}>` : `${indent}> ${line}`))
+          .join('\n');
+      }
       // Markdown has no toggle; the marker degrades to a readable bullet.
       case 'toggle':
         return marked(`- ${block.collapsed ? '\u25B8' : '\u25BE'}`);
       case 'code': {
+        // Front matter that opens the document. Anywhere else it is the code
+        // block it is drawn as.
+        const matter = document && index === 0 ? frontMatterToMarkdown(block) : null;
+
+        if (matter !== null) {
+          return matter;
+        }
+
         const fence = fenceFor(text);
 
         // The body is indented as far as the fence. Under a list item, a
@@ -3036,12 +3172,22 @@ export function toMarkdown(doc: NEditorDocument): string {
         // Markdown's own image has no width, so one that is set is written as
         // the tag, which GitHub and the static site generators draw at it.
         // Closed with `/>`: MDX refuses a tag left open.
-        const image =
-          src !== '' && isImageWidth(block.width)
-            ? `${indent}<img src="${attributeToMarkdown(src)}" alt="${attributeToMarkdown(
-                block.alt ?? '',
-              )}" width="${block.width}%" />`
-            : `${indent}![${escapeMarkdownLabel(block.alt ?? '')}](${destinationToMarkdown(src)})`;
+        const sized = src !== '' && isImageWidth(block.width);
+        const picture = sized
+          ? `<img src="${attributeToMarkdown(src)}" alt="${attributeToMarkdown(
+              block.alt ?? '',
+            )}" width="${block.width}%" />`
+          : `![${escapeMarkdownLabel(block.alt ?? '')}](${destinationToMarkdown(src)})`;
+        // Its link too, checked as its source is, in the spelling of the
+        // picture it goes around.
+        const href = src !== '' && block.href ? sanitizeReadUrl(block.href) : null;
+        const image = `${indent}${
+          href === null
+            ? picture
+            : sized
+              ? `<a href="${attributeToMarkdown(href)}">${picture}</a>`
+              : `[${picture}](${destinationToMarkdown(linkDestination(href))})`
+        }`;
 
         // The caption's first line follows a break too, so its marker is
         // escaped -- and a `=` or a `:-`, as on any continuation line: `===`
@@ -3062,11 +3208,13 @@ export function toMarkdown(doc: NEditorDocument): string {
     }
   });
 
-  return written.reduce(
+  return written.reduce<string>(
     (markdown, line, index) =>
-      index === 0
-        ? line
-        : `${markdown}${tightAfter(blocks, index, numbers) ? '\n' : '\n\n'}${line}`,
+      line === null
+        ? markdown
+        : index === 0
+          ? line
+          : `${markdown}${tightAfter(blocks, index, numbers) ? '\n' : '\n\n'}${line}`,
     '',
   );
 }

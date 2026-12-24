@@ -1,5 +1,5 @@
 import type { Mark, RichText } from '../model/rich-text.ts';
-import { sanitizeUrl } from '../util/url.ts';
+import { sanitizeReadUrl, sanitizeUrl } from '../util/url.ts';
 
 /**
  * Inline Markdown rules.
@@ -95,6 +95,9 @@ const INLINE_RULES: readonly InlineRule[] = [
   { closer: '>', pattern: /<em>([^<]+)<\/em>$/, open: 4, mark: 'italic' },
   { closer: '>', pattern: /<s>([^<]+)<\/s>$/, open: 3, mark: 'strikethrough' },
   { closer: '>', pattern: /<code>([^<]+)<\/code>$/, open: 6, mark: 'code' },
+  { closer: '>', pattern: /<sub>([^<]+)<\/sub>$/, open: 5, mark: 'subscript' },
+  { closer: '>', pattern: /<sup>([^<]+)<\/sup>$/, open: 5, mark: 'superscript' },
+  { closer: '>', pattern: /<mark>([^<]+)<\/mark>$/, open: 6, mark: 'highlight' },
   // An autolink is the URL it holds, as plain text: the writer spells a bare
   // URL this way so that nothing written against it joins it in GFM. Not the
   // `](<…>)` of a destination, which is a link's own spelling.
@@ -219,7 +222,7 @@ function openCodeRunAt(
  * that opened before its `<`: `<https://a/*x*>` would otherwise lose its
  * asterisks a character before the `>` arrived.
  */
-function inOpenAutolink(window: string): boolean {
+export function inOpenAutolink(window: string): boolean {
   const at = window.lastIndexOf('<');
 
   return at !== -1 && /^<https?:\/\/[^\s<>]*$/i.test(window.slice(at));
@@ -304,7 +307,7 @@ export interface DestinationAhead {
  * `images` is the Markdown reader's image mode (see `matchInlineRule`), where
  * `![](src)` -- an image with no alt text -- has a label too.
  */
-function inOpenDestination(
+export function inOpenDestination(
   window: string,
   ahead?: DestinationAhead,
   before: number = window.length,
@@ -479,6 +482,12 @@ const BANG = 33;
  * the line around the picture is read in one parse (see `readInlineImages`).
  */
 export const MARKDOWN_IMAGE = '\uFDD6';
+/**
+ * What the Markdown reader puts at the end of a destination in place of the
+ * title after it (`liftTitles`): a noncharacter, which is no part of the
+ * address and no space, so a link with a title closes as one without.
+ */
+export const LINK_TITLE = '\uFDD5';
 /** A label made of pictures alone. Anchored at both ends, so it is linear. */
 const ONLY_IMAGES = /^\uFDD6+$/;
 /**
@@ -753,6 +762,8 @@ export function matchInlineRule(
      * typed `![a](https://…)` is a `!` and a link to that address.
      */
     readonly images?: boolean;
+    /** The text is content being read, not typed: its addresses may be relative. */
+    readonly reading?: boolean;
   } = {},
 ): InlineRuleMatch | null {
   // One character past the window, so the lookbehinds see what really precedes
@@ -1050,14 +1061,28 @@ export function matchInlineRule(
         continue;
       }
 
-      const href = sanitizeUrl(
-        options.projection
-          ? destination
-              .replaceAll(ESCAPED_PLACEHOLDER, 'a')
-              .replaceAll(CODE_DOLLAR, '$')
-              .replaceAll(NO_BANG, '!')
-          : destination,
-      );
+      const address = options.projection
+        ? destination
+            .replaceAll(ESCAPED_PLACEHOLDER, 'a')
+            .replaceAll(CODE_DOLLAR, '$')
+            .replaceAll(NO_BANG, '!')
+            .replaceAll(LINK_TITLE, '')
+        : destination;
+      // The reader reads an address as content holds one, a relative path
+      // among them; typing completes a bare host (`sanitizeReadUrl`).
+      const href = options.reading ? sanitizeReadUrl(address) : sanitizeUrl(address);
+
+      // A path is so little to ask of an address that any brackets in a longer
+      // one passed for a link of their own: `[a](<https://a.test/?q=[b](c)>)`
+      // lost its `[b](c)`. Only an address that says where it goes nests.
+      if (
+        href &&
+        options.reading &&
+        sanitizeUrl(address) === null &&
+        inOpenDestination(window, options.ahead, index, window.length, images)
+      ) {
+        continue;
+      }
 
       // An unsafe or unparseable URL leaves the literal text alone -- all of
       // it, when it is a closed angle form: the plain rule below is anchored

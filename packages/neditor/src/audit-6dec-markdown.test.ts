@@ -193,7 +193,7 @@ describe('TeX is written with no link, image or definition in it (OUT-1)', () =>
     ],
     [
       [{ text: 'see ' }, m('a$ [click](https://evil.test/) $b')],
-      'see $a$ [click] (https://evil.test/) $b$',
+      'see \\(a$ [click] (https://evil.test/) $b\\)',
     ],
   ])('an inline formula: %#', (content, markdown) => {
     expect(toMarkdown(normalizeDocument({ blocks: [b({ content })] }))).toBe(markdown);

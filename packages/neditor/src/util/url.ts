@@ -29,12 +29,41 @@ export function sanitizeUrl(input: string): string | null {
  * destination, an HTML `href` -- rather than typed: one with no scheme is a
  * relative reference there, never a host. `[Contributing](CONTRIBUTING.md)`
  * linked to `https://contributing.md/`, a stranger's domain, because a file
- * name passes for a host (`.md`, `.py`, `.zip` are all registrable). With no
- * page to resolve it against, it is no link at all. `#…`, `/…`, `//host` and
- * a bare email address are read as {@link sanitizeUrl} reads them.
+ * name passes for a host (`.md`, `.py`, `.zip` are all registrable). It is
+ * kept as it was written, a path the page that shows the document resolves:
+ * refused, every link between a site's own posts and every picture beside
+ * one came in as its Markdown source, and went out escaped. `#…`, `/…`,
+ * `//host` and a bare email address are read as {@link sanitizeUrl} reads them.
  */
 export function sanitizeReadUrl(input: string): string | null {
   return sanitize(input, false);
+}
+
+/** C0 controls and DEL: a browser strips some of them before it looks for a scheme. */
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u001F\u007F]/;
+
+/**
+ * A relative path (`./a.md`, `../img/b.png`, `docs/c.md`, `?page=2`), or null
+ * for what may not be one.
+ *
+ * It cannot execute as long as no browser finds a scheme in it, so a `:`
+ * before the first `/`, `?` or `#` is refused, whatever stands in front of it,
+ * and so is a control character: a browser drops a leading one, and
+ * `\u0001javascript:…` is a script to it. White space and angle brackets are
+ * percent-encoded, as the Markdown writer spells them, so a path reads back as
+ * it was written.
+ */
+function relativePath(path: string): string | null {
+  if (CONTROL.test(path) || path.split(/[/?#]/, 1)[0]!.includes(':')) {
+    return null;
+  }
+
+  const encoded = path.replace(/[<>\s]/g, (char) => encodeURIComponent(char));
+
+  // An address is asked again wherever it is written, and the encoding can make
+  // one that reads as an email (`<u@x.test`): a second answer, so no path at all.
+  return SCHEMELESS_EMAIL.test(encoded) ? null : encoded;
 }
 
 function sanitize(input: string, bareHost: boolean): string | null {
@@ -85,6 +114,11 @@ function sanitize(input: string, bareHost: boolean): string | null {
     return relative;
   }
 
+  // `./` and `../` begin a path whoever wrote them: no host is a dot.
+  if (/^\.{1,2}\//.test(relative)) {
+    return relativePath(relative);
+  }
+
   // `example.com` is what people actually type; assume https rather than
   // letting it resolve as a relative path. A protocol-relative `//example.com`
   // is resolved the same way — https is the scheme a browser on an https page
@@ -92,10 +126,8 @@ function sanitize(input: string, bareHost: boolean): string | null {
   // names the site it actually reaches.
   //
   // Only where the token can actually be a host, though. Assuming it always is
-  // turned every bare word into a site: `bar` became `https://bar/` and `./rel`
-  // became `https://./rel`, so a Markdown relative destination resolved to
-  // somewhere that does not exist, and `[foo](bar)` sitting inside a longer
-  // URL started matching as a link of its own.
+  // turned every bare word into a site: `bar` became `https://bar/`, so a typed
+  // one resolved to somewhere that does not exist.
   // Any run of two or more leading slashes starts the authority, not just two:
   // a browser reads `///host/x` as `host` too. Folding a backslash can produce
   // exactly that, so the run is collapsed rather than a fixed two dropped.
@@ -106,7 +138,7 @@ function sanitize(input: string, bareHost: boolean): string | null {
   // content, a scheme-less `name.ext` is a relative path, and `/^…$/` cannot
   // tell `README.md` from `example.md`.
   if (!hasScheme && !bareHost && !relative.startsWith('//')) {
-    return null;
+    return relativePath(relative);
   }
 
   if (!hasScheme && !/^[^.\s]+(\.[^.\s]+)+$/.test(host)) {
@@ -137,6 +169,30 @@ function sanitize(input: string, bareHost: boolean): string | null {
   }
 
   return parsed.href;
+}
+
+/**
+ * The rule for an address given where one, `held`, already stands: typed
+ * ({@link sanitizeUrl}), unless it is the path held, whatever its query and
+ * fragment. `post.md` handed back, or made `post.md#intro`, is still a path;
+ * typed from nothing it is a host.
+ */
+export function sanitizeRetyped(input: string, held: string | null | undefined): string | null {
+  return samePath(input, held) ? sanitizeReadUrl(input) : sanitizeUrl(input);
+}
+
+/** {@link sanitizeRetyped} for an image's source. */
+export function sanitizeRetypedImage(
+  input: string,
+  held: string | null | undefined,
+): string | null {
+  return samePath(input, held) ? sanitizeReadImageUrl(input) : sanitizeImageUrl(input);
+}
+
+function samePath(input: string, held: string | null | undefined): boolean {
+  const path = (url: string): string => url.trim().split(/[?#]/, 1)[0]!;
+
+  return typeof held === 'string' && path(input) === path(held);
 }
 
 /** Image sources may also be inline data, which cannot execute in an `<img>`. */
@@ -179,5 +235,5 @@ function sanitizeImage(input: string, link: (input: string) => string | null): s
   }
 
   // mailto: and tel: are valid links but never images.
-  return /^(?:https?:|\/|#)/.test(url) ? url : null;
+  return /^(?:mailto|tel):/i.test(url) ? null : url;
 }

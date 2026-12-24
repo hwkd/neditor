@@ -819,12 +819,19 @@ describe('an angled destination that never becomes a link holds its text', () =>
   /**
    * The reader asks whether an open `](<` closes later on the line, and
    * whitespace has to carry that answer through rather than reset it.
-   * Resetting it left every other test green while `` [a](<b c *y* d>) e ``
-   * turned `y` italic: the destination is no URL, so no link forms, but
-   * everything inside it was still a destination while the reader decided.
+   * Resetting it left every other test green while a refused destination with
+   * a space in it turned `y` italic: no link forms, but everything inside it
+   * was still a destination while the reader decided.
    */
   test('the literal case', () => {
-    expect(parseInlineMarkdown('[a](<b c *y* d>) e')).toEqual([{ text: '[a](<b c *y* d>) e' }]);
+    const refused = '[a](<javascript:b c *y* d>) e';
+
+    expect(parseInlineMarkdown(refused)).toEqual([{ text: refused }]);
+    // A path with spaces is an address, and holds its text the same way.
+    expect(parseInlineMarkdown('[a](<b c *y* d>) e')).toEqual([
+      { text: 'a', link: 'b%20c%20*y*%20d' },
+      { text: ' e' },
+    ]);
   });
 });
 

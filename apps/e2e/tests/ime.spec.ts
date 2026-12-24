@@ -310,4 +310,52 @@ test.describe('22 · IME composition', () => {
       ]);
     }
   });
+
+  test('IM8 composed text has the marks the caret had, and only those', async ({
+    editor,
+    page,
+  }) => {
+    const link = 'https://a.test/';
+    const content = [{ text: 'mc' }, { text: '2', marks: ['superscript'] }];
+    await editor.load();
+    await editor.setDocument({
+      blocks: [
+        { id: 'p', type: 'paragraph', depth: 0, content },
+        { id: 'l', type: 'paragraph', depth: 0, content: [{ text: 'link', link }] },
+      ],
+    } as never);
+    const ime = await Ime.attach(page);
+    await editor.caretAtEnd('p');
+    await page.keyboard.press(`${MOD}+Backslash`);
+    await ime.compose(['´'], 'é');
+    await page.keyboard.type('tait');
+    expect((await editor.blockData('p'))!.content).toEqual([...content, { text: 'était' }]);
+    await page.keyboard.press(`${MOD}+z`);
+    expect((await editor.blockData('p'))!.content).toEqual(content);
+
+    await editor.placeCaret('l', 2);
+    await page.keyboard.press(`${MOD}+b`);
+    await ime.compose(['´'], 'é');
+    await page.keyboard.type('ta');
+    await ime.compose(['´'], 'é');
+    await page.keyboard.type('s');
+    expect((await editor.blockData('l'))!.content).toEqual([
+      { text: 'li', link },
+      { text: 'étaés', marks: ['bold'], link },
+      { text: 'nk', link },
+    ]);
+
+    // Turned off again at the end of the bold run, then composed straight on.
+    await page.keyboard.press(`${MOD}+b`);
+    await ime.compose(['´'], 'ü');
+    await ime.compose(['´'], 'é');
+    await page.keyboard.type('n');
+    await editor.placeCaret('l', 7);
+    await ime.compose(['´'], 'é');
+    expect((await editor.blockData('l'))!.content).toEqual([
+      { text: 'li', link },
+      { text: 'étaésé', marks: ['bold'], link },
+      { text: 'üénnk', link },
+    ]);
+  });
 });

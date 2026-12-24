@@ -36,6 +36,8 @@ export interface NEditorLabels {
   calloutIcon: string;
   imageEdit: string;
   imageAdd: string;
+  /** Drawn in place of a picture that could not be loaded. */
+  imageBroken: string;
 
   /** Gutter. */
   gutterAdd: string;
@@ -46,6 +48,10 @@ export interface NEditorLabels {
   italic: string;
   underline: string;
   strikethrough: string;
+  /** Drawn only while the selection has the mark, as pasted text can. */
+  subscript: string;
+  superscript: string;
+  highlight: string;
   code: string;
   link: string;
   /**
@@ -438,6 +444,7 @@ export const DEFAULT_LABELS: NEditorLabels = {
   calloutIcon: 'Change icon',
   imageEdit: 'Edit image source and alt text',
   imageAdd: 'Add an image',
+  imageBroken: 'This image could not be loaded',
 
   gutterAdd: 'Add a block below',
   gutterHandle: 'Drag to move, click to select',
@@ -446,6 +453,9 @@ export const DEFAULT_LABELS: NEditorLabels = {
   italic: 'Italic',
   underline: 'Underline',
   strikethrough: 'Strikethrough',
+  subscript: 'Subscript',
+  superscript: 'Superscript',
+  highlight: 'Highlight',
   code: 'Code',
   link: 'Link',
   inlineMath: 'Inline equation',

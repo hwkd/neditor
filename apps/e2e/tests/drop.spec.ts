@@ -39,8 +39,10 @@ const HOSTILE: Array<[name: string, html: string]> = [
 async function assertClean(editor: EditorPage): Promise<void> {
   const root = editor.root;
   await expect(
+    // The editor's own buttons aside: the gutter's, and the one that edits a
+    // picture (`src="x"` is a relative address, which a picture keeps).
     root.locator(
-      'iframe, form, input, button:not(.neditor-gutter__button), script, object, embed, [onerror], [onclick]',
+      'iframe, form, input, button:not(.neditor-gutter__button, .neditor-image__trigger), script, object, embed, [onerror], [onclick]',
     ),
   ).toHaveCount(0);
   const fixed = await root.evaluate(
