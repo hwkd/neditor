@@ -94,7 +94,8 @@ jobs:
     name: Gates
     needs: guard
     # The same checks a push to main runs -- format, lint, types, the suite, the
-    # build and dts gates, publint, the flake watch -- not a second copy of them.
+    # build and dts gates, publint -- not a second copy of them. ci.yml's weekly
+    # flake watch is skipped here.
     uses: ./.github/workflows/ci.yml
 
   pack:
@@ -123,9 +124,10 @@ jobs:
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          # Pinned, not read from `engines`. `engines` is a floor for consumers
-          # (">=22.12.0"), and resolving a floor gives whatever is newest on the
-          # day -- fine for testing, not for the one job that builds what ships.
+          # Pinned, not read from the root `engines` as the other workflows do.
+          # That is a floor (">=22.12.0"), and resolving a floor gives whatever
+          # is newest on the day -- fine for testing, not for the one job that
+          # builds what ships.
           node-version: '24'
           # Deliberately no `cache: pnpm`. What this job packs is what ships, so
           # it installs from the registry against the lockfile, never from a

@@ -27,6 +27,7 @@ import {
 import { normalizeCalloutIcon } from './model/document.ts';
 import * as richOps from './model/rich-text.ts';
 import { splitTableRows } from './model/table.ts';
+import { LINEAR, growthOf } from './test-timing.ts';
 
 /**
  * Regression tests for the 29 Nov whole-product audit: the Markdown reader
@@ -111,13 +112,16 @@ describe('MD-4: an ATX closing sequence is not heading text', () => {
   });
 
   test('a long heading of spaces and hashes is read in linear work', () => {
-    const line = `# ${' #a'.repeat(200_000)} ##`;
-    const began = performance.now();
+    const line = (pairs: number): string => `# ${' #a'.repeat(pairs)} ##`;
 
-    expect(blockText(blocksFromMarkdown(line)[0]!).endsWith(' #a')).toBe(true);
-    // A budget, far above the ~100 ms this takes: quadratic work on 600,000
-    // characters would not finish in the test's lifetime.
-    expect(performance.now() - began).toBeLessThan(5000);
+    expect(blockText(blocksFromMarkdown(line(3))[0]!).endsWith(' #a')).toBe(true);
+    expect(
+      growthOf((pairs) => {
+        const text = line(pairs);
+
+        return () => blocksFromMarkdown(text);
+      }, 2_000),
+    ).toBeLessThan(LINEAR);
   });
 });
 

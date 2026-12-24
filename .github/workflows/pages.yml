@@ -2,9 +2,20 @@ name: Pages
 
 # Builds the demo site (apps/web) against the package on main and publishes it
 # to GitHub Pages, so anyone can try the editor without installing it.
+# Only when the site or the package it imports can change: a push that touches
+# neither deploys what is already there.
 on:
   push:
     branches: [main]
+    paths:
+      - 'apps/web/**'
+      - 'packages/neditor/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'tsconfig.json'
+      - '.npmrc'
+      - '.github/workflows/pages.yml'
   workflow_dispatch:
 
 permissions:

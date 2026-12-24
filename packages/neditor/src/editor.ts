@@ -3032,7 +3032,7 @@ export class NEditor {
    * Replaces the content. This is a reset, not an edit: history is cleared, so
    * the user cannot undo past content they never saw.
    */
-  setDocument(doc: NEditorDocument, options: { silent?: boolean } = {}): void {
+  setDocument(doc: NEditorDocument, options?: { silent?: boolean }): void {
     if (this.#destroyed) {
       return;
     }
@@ -3230,7 +3230,7 @@ export class NEditor {
 
     // `silent` exists for the case where the caller already knows: piping a
     // remote document in and echoing `change` back out is an unbounded loop.
-    if (!options.silent) {
+    if (!options?.silent) {
       this.#emitChange();
     }
 
@@ -3282,7 +3282,10 @@ export class NEditor {
   setEditable(editable: boolean): void {
     // Final, like the other mutators: a destroyed editor has nothing to
     // switch. (The getter reports false after destroy whatever this held.)
-    if (this.#destroyed) {
+    // Nor does a value that is no boolean, refused before any statement of
+    // the switch: `undefined` threw half-way through it and left the hosts
+    // editable over a model that refused what was typed there.
+    if (this.#destroyed || typeof editable !== 'boolean') {
       return;
     }
 
@@ -3628,6 +3631,11 @@ export class NEditor {
     event: K,
     listener: (payload: NEditorEvents[K]) => void,
   ): () => void {
+    // Not a function is nothing to call: registered, it threw on every emit.
+    if (typeof listener !== 'function') {
+      return () => {};
+    }
+
     return this.#emitter.on(event, listener);
   }
 
@@ -4045,7 +4053,7 @@ export class NEditor {
    * does not have, or a block the reader cannot see (inside a collapsed
    * toggle), with an offset or without.
    */
-  insertBlocks(blocks: readonly Block[], options: InsertBlocksOptions = {}): boolean {
+  insertBlocks(blocks: readonly Block[], options?: InsertBlocksOptions): boolean {
     if (!this.#canEdit() || !Array.isArray(blocks) || blocks.length === 0) {
       return false;
     }
@@ -4055,7 +4063,7 @@ export class NEditor {
       id: createBlockId(),
     }));
     const before = this.#blocks;
-    const at = options.at ?? this.#insertionPoint();
+    const at = options?.at ?? this.#insertionPoint();
 
     if (!at) {
       this.#insertAtEnd(inserted);
@@ -4466,8 +4474,9 @@ export class NEditor {
    * whole percentage of the column (`null` for the picture's own size). A field
    * left out stays as it is. Returns `false`, changing nothing, for a block
    * that is no image, a source the editor would drop as unsafe, any other
-   * width, or an editor that cannot edit. One undo step, and a `change`, only
-   * where something changes.
+   * width, a width for an image with no source (unless an upload on its way
+   * holds it), or an editor that cannot edit. One undo step, and a `change`,
+   * only where something changes.
    */
   setImage(id: string, image: ImageValue): boolean {
     if (
@@ -4481,12 +4490,20 @@ export class NEditor {
     const block = findBlock(this.#blocks, id);
     const width = image.width === undefined ? (block?.width ?? null) : image.width;
     const src = image.src === undefined ? (block?.src ?? '') : sanitizeImageUrl(image.src);
+    // The model gives a picture with no source no width; only a file on its
+    // way to the block holds one for it (`widthAhead`).
+    const unheld =
+      src === '' &&
+      image.width !== undefined &&
+      image.width !== null &&
+      (image.src !== undefined || !this.#uploads.has(id));
 
     if (
       !block ||
       block.type !== 'image' ||
       src === null ||
       (width !== null && !isImageWidth(width)) ||
+      unheld ||
       !this.#canEdit()
     ) {
       return false;
@@ -6065,8 +6082,8 @@ export class NEditor {
     // The guard every other public mutator has. Without it a stale call after
     // `destroy()` still ran `removeAllRanges()` and focused the root -- wiping
     // the caret out of whatever the page had moved on to, from an editor that
-    // no longer exists.
-    if (this.#destroyed) {
+    // no longer exists. No list is no call (an empty one leaves the mode).
+    if (this.#destroyed || !Array.isArray(ids)) {
       return;
     }
 
@@ -12692,14 +12709,11 @@ export class NEditor {
 
     const visible = new Set(this.#visible().map((block) => block.id));
     let index = findBlockIndex(this.#blocks, heading.id);
-    let { depth } = this.#blocks[index]!;
 
+    // The first block shown above a hidden heading is its outermost
+    // collapsed ancestor.
     while (index > 0 && !visible.has(this.#blocks[index]!.id)) {
       index -= 1;
-
-      if (this.#blocks[index]!.depth < depth) {
-        depth = this.#blocks[index]!.depth;
-      }
     }
 
     const { id } = this.#blocks[index]!;

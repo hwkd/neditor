@@ -161,7 +161,7 @@ const editor = createEditor({ element: '#editor' });
 the page loads `@neditor/core/styles.css` (or a stylesheet of its own), for
 instance under a `style-src` policy that refuses injected `<style>` elements.
 `injectStyles: false` on the main entry stops the injection but not the
-download: the editor still holds the stylesheet string, about 4.5 KB gzipped,
+download: the editor still holds the stylesheet string, about 5 KB gzipped,
 which only this entry leaves out of the bundle. `injectStyles: true` throws
 here, before anything is mounted, rather than draw an editor with no styles.
 
@@ -230,11 +230,13 @@ unchecked.
 | `highlightCode`   | `(code, { language }) => CodeToken[]`        | —                        | Colours code blocks. See [Highlighting](#highlighting).                                          |
 | `codeLanguages`   | `(string \| { value, label })[]`             | `DEFAULT_CODE_LANGUAGES` | What a code block's language picker offers; `[]` draws none. See [Code blocks](#code-blocks).    |
 | `uploadImage`     | `(file) => Promise<string \| { src, alt? }>` | —                        | Stores an image file and answers its URL. See [Uploading](#uploading).                           |
-| `onFiles`         | `(files, context) => boolean`                | —                        | Offered a paste's or a drop's files. See [Files](#files).                                        |
-| `onKeyDown`       | `(event, context) => boolean`                | —                        | Offered each key first. See [Your own keys](#your-own-keys).                                     |
+| `onFiles`         | `(files, context) => boolean \| void`        | —                        | Offered a paste's or a drop's files. See [Files](#files).                                        |
+| `onKeyDown`       | `(event, context) => boolean \| void`        | —                        | Offered each key first. See [Your own keys](#your-own-keys).                                     |
 
 ¹ A fraction is truncated, `Infinity` keeps every step, and `NaN` or a
-non-number takes the default.
+non-number takes the default. A step holds the document's block list, sharing
+the blocks the edit left alone: about 40 KB a step at 10,000 blocks, measured in
+Chromium.
 
 ² `toolbar: false` hides the format toolbar only: the table toolbar, the
 formatting shortcuts, the link editor and the equation popover stay.
@@ -1971,7 +1973,8 @@ editor.setImage(id, { src: '/cat.png', alt: 'A cat', width: null }); // its own 
 ```
 
 `setImage` returns `false` and changes nothing for a block that is no image, a
-source or a width it refuses, or a read-only view.
+source or a width it refuses, a width for an image with no source (unless an
+[upload](#uploading) on its way to it holds it), or a read-only view.
 
 Markdown's image has no width, so one that is set is written as
 `<img src="…" alt="…" width="50%" />`, which GitHub, MDX and most site generators
@@ -2588,6 +2591,13 @@ at their level, without the marker.
   stop (`1`, `1.1`, a legal `1.01`, a multilevel `1.1.`), or a letter or a
   roman numeral (`viii.`) with its punctuation. Bulleted otherwise, picture
   bullets included.
+- A numbered list keeps the number its first item was drawn with when that
+  marker is one decimal number (`3.`, `3)`, `(3)`, `3`), so a list copied from
+  its middle starts at 3. A letter, a numeral, a multilevel `2.3.` or a number
+  past `MAX_LIST_START` gives none, and the list is drawn from 1. A list
+  directly after another at its level goes on with that one's numbers, and a
+  copy that starts in a sublist and goes on to the outer list is one list,
+  numbered from its first item.
 - A picture in an item's text is the item's child image.
 - A `List Paragraph` without `mso-list` is Word's style with no numbering, and
   stays a paragraph.
@@ -3452,7 +3462,7 @@ host passes in), nesting, block splitting and merging, block movement, a sanitiz
 multi-block clipboard (HTML and Markdown, both ways), light/dark theming, and
 touch support for the gutter, long-press selection and handle dragging.
 
-Known gaps, deliberately out of scope for 0.1:
+Known gaps, deliberately out of scope for now:
 
 - **Lists are not real list elements.** A bullet or number is rendered as text
   rather than as `<ul>`/`<ol>` structure, so it is not announced as a list.

@@ -16,6 +16,7 @@ import {
   matchTypedInlineRule,
 } from './inline-rules.ts';
 import { blocksFromMarkdown, parseInlineMarkdown } from './markdown.ts';
+import { LINEAR, growthOf, ratioOf } from '../test-timing.ts';
 
 /** Reproduces what the editor does with a match: strip delimiters, keep inner. */
 function apply(input: string): { text: string; mark?: string; link?: string } | null {
@@ -175,12 +176,13 @@ describe('a line of unpaired brackets is not a link scan', () => {
   test('stays fast when no `](` is present', () => {
     // Every `)` used to restart a scan back through the whole 2000-character
     // window from each `[`, so 21KB of half-open intervals cost ~1s per paste.
-    const source = '*S* = [0, 1) [1, 2) [2, 3) [3, 4) [4, 5) '.repeat(512);
-    const started = performance.now();
+    expect(
+      growthOf((repeats) => {
+        const source = '*S* = [0, 1) [1, 2) [2, 3) [3, 4) [4, 5) '.repeat(repeats);
 
-    blocksFromMarkdown(source);
-
-    expect(performance.now() - started).toBeLessThan(400);
+        return () => blocksFromMarkdown(source);
+      }, 32),
+    ).toBeLessThan(LINEAR);
   });
 
   test('real links in the same shape still parse', () => {
@@ -410,13 +412,19 @@ describe('a destination is open only behind a label the link rule accepts', () =
     // Every `](` here fails the label test and is passed over, so each mark
     // that closes walks back over every hinge it might be in. That walk is
     // bounded by the rule window, never by the line.
-    const started = performance.now();
-    const runs = blocksFromMarkdown(`[${'](*a*'.repeat(20000)}`)[0]?.content ?? [];
+    const line = (hinges: number): string => `[${'](*a*'.repeat(hinges)}`;
+    const runs = blocksFromMarkdown(line(20000))[0]?.content ?? [];
 
     // `[]` is an empty label, so none of these is a link and every `*a*` is
     // emphasis.
     expect(runs.filter((run) => run.marks?.includes('italic'))).toHaveLength(20000);
-    expect(performance.now() - started).toBeLessThan(4000);
+    expect(
+      growthOf((hinges) => {
+        const text = line(hinges);
+
+        return () => blocksFromMarkdown(text);
+      }, 1250),
+    ).toBeLessThan(LINEAR);
   });
 
   test('a hinge with a label still holds while typing', () => {
@@ -508,23 +516,13 @@ describe('pasted prose behind a destination that never closes keeps its marks', 
     // Answered from a table built once per line: asked by scanning forward at
     // every closer, a long destination that never closes cost its length
     // squared.
-    const time = (n: number): number => {
+    const reading = (n: number) => () => {
       const source = `[a](${'x*'.repeat(n)}`;
-      let best = Infinity;
 
-      for (let run = 0; run < 3; run += 1) {
-        const started = performance.now();
-        blocksFromMarkdown(source);
-        best = Math.min(best, performance.now() - started);
-      }
-
-      return Math.max(best, 0.1);
+      return () => blocksFromMarkdown(source);
     };
 
-    const small = time(5000);
-    const large = time(40000);
-
-    expect(large / small, `${Math.round(small)}ms -> ${Math.round(large)}ms`).toBeLessThan(25);
+    expect(ratioOf(reading(40000), reading(5000), 25)).toBeLessThan(25);
     // Over 5 s on a shared CI runner, every retry: the time a growth test
     // needs, as the others have it, not vitest's 5 s default.
   }, 60_000);
@@ -1063,8 +1061,7 @@ describe('the formula rule and the destination rules, together', () => {
 
   test('typed over a long block of code dollars and hinges, the matcher stays linear', () => {
     // `matchInlineRuleInRuns` reads the runs once per keystroke and the rules
-    // only within their window, so eight times the block costs about eight
-    // times as much: never the square.
+    // only within their window: linear in the block, never the square.
     const runsOf = (n: number) => {
       const runs: Array<{ text: string; marks?: Array<'code'> }> = [];
 
@@ -1075,37 +1072,14 @@ describe('the formula rule and the destination rules, together', () => {
       runs.push({ text: ' $y$' });
       return runs;
     };
-    const elapsed = (n: number): number => {
+    const typing = (n: number) => {
       const runs = runsOf(n);
-      let best = Infinity;
 
-      for (let run = 0; run < 3; run += 1) {
-        const started = performance.now();
-
-        for (let key = 0; key < 20; key += 1) {
-          typed(runs);
-        }
-
-        best = Math.min(best, performance.now() - started);
-      }
-
-      return Math.max(best, 0.1);
+      return () => typed(runs);
     };
 
     expect(typed(runsOf(3))).toMatchObject({ math: 'y' });
-
-    // Up to four readings, keeping the best ratio, as `growthOf` does: one
-    // reading under the full parallel suite failed on linear code (570 ms at
-    // the long size), and a quadratic matcher is over the bound on every one.
-    let short = Infinity;
-    let long = Infinity;
-
-    for (let round = 0; round < 4 && !(long / short < 20); round += 1) {
-      short = Math.min(short, elapsed(2000));
-      long = Math.min(long, elapsed(16000));
-    }
-
-    expect(long / short, `${Math.round(short)}ms -> ${Math.round(long)}ms`).toBeLessThan(20);
+    expect(growthOf(typing, 2000)).toBeLessThan(LINEAR);
   });
 });
 

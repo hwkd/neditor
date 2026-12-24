@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import type { Block, CodeHighlighter, CodeToken, NEditor, NEditorOptions } from './index.ts';
 import { DEFAULT_CODE_LANGUAGES, createEditor, isCodeLanguage } from './index.ts';
+import { hostLength, hostText, locate, offsetAt } from './view/selection.ts';
 
 /**
  * A host's `highlightCode`, painted by the CSS Custom Highlight API, and the
@@ -350,5 +351,101 @@ describe('the language picker', () => {
     editor.selectBlocks(['b']);
     editor.element.querySelector<HTMLElement>('code')!.focus();
     expect(editor.getSelectedBlocks()).toEqual([]);
+  });
+});
+
+/**
+ * A code host's text is one node per line (RT-1): Chromium matched every line
+ * of one node against every range on it, so a long block painted in time
+ * quadratic in its lines. That the paint is linear is measured in a browser;
+ * here, that the cut changes nothing the editor reads or writes.
+ */
+describe('one text node per line', () => {
+  const hostOf = (editor: NEditor): HTMLElement => editor.element.querySelector('code')!;
+  const texts = (host: HTMLElement): string[] =>
+    [...host.childNodes].map((node) => (node.nodeType === 3 ? (node as Text).data : node.nodeName));
+
+  function caretAt(host: HTMLElement, offset: number): void {
+    host.focus();
+    const { node, offset: at } = locate(host, offset);
+    getSelection()?.setBaseAndExtent(node, at, node, at);
+  }
+
+  function input(host: HTMLElement, inputType: string): void {
+    host.dispatchEvent(new InputEvent('input', { bubbles: true, inputType }));
+  }
+
+  test('each break starts a node, and the text, its offsets and the filler are as before', () => {
+    const editor = mount([code('a', 'a\nbb\n\nccc\n')]);
+    const host = hostOf(editor);
+
+    expect(texts(host)).toEqual(['a', '\nbb', '\n', '\nccc', '\n', 'BR']);
+    expect(hostText(host)).toBe('a\nbb\n\nccc\n');
+    expect(hostLength(host)).toBe(10);
+    // A line's start is inside its node, after the break.
+    expect(locate(host, 2)).toEqual({ node: host.childNodes[1], offset: 1 });
+    expect(offsetAt(host, host.childNodes[3]!, 1)).toBe(6);
+    expect(editor.getDocument().blocks[0]!.content).toEqual([{ text: 'a\nbb\n\nccc\n' }]);
+  });
+
+  test('a token across lines is one range over their nodes', () => {
+    mount([code('a', 'let a\nlet b\nlet c')], {
+      highlightCode: (text) => [...lets(text), { start: 4, end: 13, type: 'string' }],
+    });
+
+    expect(painted()).toEqual(['let', 'let', 'let']);
+    expect(painted('string')).toEqual(['a\nlet b\nl']);
+  });
+
+  test('typing in a line, and a deletion that joins two, are read back without a redraw', () => {
+    const onChange = vi.fn<(doc: unknown) => void>();
+    const editor = mount([code('a', 'let a\nlet b')], { highlightCode: lets, onChange });
+    const host = hostOf(editor);
+    const [first, second] = [...host.childNodes] as Text[];
+
+    // An input that changed nothing is no edit.
+    input(host, 'insertText');
+    expect(onChange).not.toHaveBeenCalled();
+
+    second!.data = '\nlet bb';
+    caretAt(host, 12);
+    input(host, 'insertText');
+    expect(editor.getDocument().blocks[0]!.content).toEqual([{ text: 'let a\nlet bb' }]);
+
+    second!.data = 'let bb';
+    caretAt(host, 5);
+    input(host, 'deleteContentBackward');
+    expect(editor.getDocument().blocks[0]!.content).toEqual([{ text: 'let alet bb' }]);
+    expect(painted()).toEqual(['let', 'let']);
+    // The browser's nodes, not a render's.
+    expect([...host.childNodes]).toEqual([first, second]);
+
+    editor.undo();
+    expect(texts(hostOf(editor))).toEqual(['let a', '\nlet bb']);
+  });
+
+  test('Enter draws the new line as a node, with the caret after its break', () => {
+    const editor = mount([code('a', 'ab')]);
+    const host = hostOf(editor);
+    caretAt(host, 1);
+    host.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+    );
+
+    expect(editor.getDocument().blocks[0]!.content).toEqual([{ text: 'a\nb' }]);
+    expect(texts(hostOf(editor))).toEqual(['a', '\nb']);
+    expect(getSelection()?.anchorNode).toBe(hostOf(editor).childNodes[1]);
+    expect(getSelection()?.anchorOffset).toBe(1);
+  });
+
+  test('only a code host is cut', () => {
+    const editor = mount([
+      { id: 'p', type: 'paragraph', depth: 0, content: [{ text: 'a\nb' }] },
+      { id: 'q', type: 'quote', depth: 0, content: [{ text: 'a\nb' }] },
+    ]);
+
+    for (const host of editor.element.querySelectorAll<HTMLElement>('.neditor-block__content')) {
+      expect(texts(host)).toEqual(['a\nb']);
+    }
   });
 });

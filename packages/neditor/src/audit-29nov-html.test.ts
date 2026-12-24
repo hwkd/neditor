@@ -7,7 +7,7 @@ import type { NEditor } from './editor.ts';
 import { MAX_TABLE_COLUMNS, MAX_TABLE_ROWS } from './model/table.ts';
 import { richToPlainText } from './model/rich-text.ts';
 import { blocksFromHtml, blocksToHtml } from './view/rich-dom.ts';
-import { LINEAR, growthOf, perCall } from './test-timing.ts';
+import { LINEAR, growthOf, ratioOf } from './test-timing.ts';
 
 /**
  * Defects the 29 November audit found in the HTML clipboard reader and
@@ -161,7 +161,13 @@ describe('HTML-3: a pasted table with merged cells keeps each value in its colum
     const hostile = table(' colspan="1000000000"');
 
     expect(read(hostile)[0]?.rows).toEqual(read(plain)[0]?.rows);
-    expect(perCall(() => void read(hostile)) / perCall(() => void read(plain))).toBeLessThan(4);
+    expect(
+      ratioOf(
+        () => () => read(hostile),
+        () => () => read(plain),
+        4,
+      ),
+    ).toBeLessThan(4);
   });
 
   // V2H-1: a span says how many columns a cell covers, not how many the

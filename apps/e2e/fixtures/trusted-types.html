@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!-- Trusted Types enforced, with the editor's own policy the only one
+         allowed: trusted-types.spec.ts. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="require-trusted-types-for 'script'; trusted-types neditor"
+    />
+    <title>neditor under Trusted Types</title>
+  </head>
+  <body>
+    <main id="stage"></main>
+    <script type="module" src="./trusted-types.ts"></script>
+  </body>
+</html>

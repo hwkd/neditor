@@ -1015,19 +1015,25 @@ test.describe('05 · slash menu', () => {
       await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBeLessThan(left);
     }
 
+    // Open first: a hidden list's scrollTop is 0 too.
+    await expect(editor.portal('slash-menu')).toBeVisible();
     expect(await restingAt(list)).toBe(0);
     await expect(options(editor).nth(8)).toHaveAttribute('aria-selected', 'true');
 
-    // The page, by the wheel, with the pointer off the menu.
+    // The page, by one turn of the wheel, with the pointer off the menu. A
+    // scroll that lands late is waited for, never wheeled again: every turn
+    // moves the caret, and a caret out of the window rightly closes the menu.
     await page.mouse.move(540, 8);
     const pageAt = await page.evaluate(() => window.scrollY);
-    await expect(async () => {
-      await page.mouse.wheel(0, 12);
-      await expect
-        .poll(() => page.evaluate(() => window.scrollY), { timeout: 1_000 })
-        .not.toBe(pageAt);
-    }).toPass();
+    await page.mouse.wheel(0, 12);
+    await expect.poll(() => page.evaluate(() => window.scrollY)).not.toBe(pageAt);
     await editor.settleScroll();
+    const caret = await page.evaluate(() => {
+      const box = getSelection()!.getRangeAt(0).getBoundingClientRect();
+      return { top: box.top, bottom: box.bottom, window: window.innerHeight };
+    });
+    expect(caret.top, 'the caret is still in the window').toBeGreaterThanOrEqual(0);
+    expect(caret.bottom, 'the caret is still in the window').toBeLessThanOrEqual(caret.window);
 
     await expect(editor.portal('slash-menu')).toBeVisible();
     expect(await restingAt(list), 'the list is where the wheel left it').toBe(0);

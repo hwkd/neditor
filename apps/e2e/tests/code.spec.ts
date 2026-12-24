@@ -66,7 +66,12 @@ test.describe('32 · code blocks', () => {
         // "const" and "1" of `const x = 1;`, and no comment in it.
         expect(await inked(page, host, await token(host, 'keyword'))).toBeGreaterThan(20);
         expect(await inked(page, host, await token(host, 'number'))).toBeGreaterThan(0);
-        expect(await host.evaluate((element) => element.childNodes.length)).toBe(1);
+        // Coloured by ranges, never by elements: the host holds text alone.
+        expect(
+          await host.evaluate((element) =>
+            [...element.childNodes].every((node) => node.nodeType === Node.TEXT_NODE),
+          ),
+        ).toBe(true);
       });
     }
   }
