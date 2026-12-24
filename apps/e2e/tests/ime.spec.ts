@@ -344,5 +344,18 @@ test.describe('22 · IME composition', () => {
       { text: 'étaés', marks: ['bold'], link },
       { text: 'nk', link },
     ]);
+
+    // Turned off again at the end of the bold run, then composed straight on.
+    await page.keyboard.press(`${MOD}+b`);
+    await ime.compose(['´'], 'ü');
+    await ime.compose(['´'], 'é');
+    await page.keyboard.type('n');
+    await editor.placeCaret('l', 7);
+    await ime.compose(['´'], 'é');
+    expect((await editor.blockData('l'))!.content).toEqual([
+      { text: 'li', link },
+      { text: 'étaésé', marks: ['bold'], link },
+      { text: 'üénnk', link },
+    ]);
   });
 });

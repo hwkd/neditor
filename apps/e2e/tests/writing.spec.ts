@@ -166,8 +166,8 @@ test.describe('34 · writing', () => {
     await expect(editor.content('p').locator('sup')).toHaveText('2');
   });
 
-  // A letter written with armed marks ends an anchor of its own, and every
-  // engine types outside one: only the first letter was the link's.
+  // Each run of a link is an anchor of its own, and every engine types outside
+  // one at its end: a word at the edge of a bold one cut the link in two.
   test('W7 a word typed in bold inside a link, and a line break there, stay the link’s', async ({
     editor,
     page,
@@ -188,6 +188,25 @@ test.describe('34 · writing', () => {
       { text: 'very', marks: ['bold'], link },
       { text: ' big \nnew link here', link },
     ]);
+
+    // However the caret came to the edge of a run: placed there, after a
+    // letter taken back, and over a peer's update.
+    await editor.placeCaret('p', 6);
+    await page.keyboard.type('ly');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('ArrowRight');
+    await page.evaluate(() => {
+      const ed = window.__e2e.editor;
+      const { blocks } = ed.getDocument();
+      ed.setDocument({ blocks: [...blocks, { ...blocks[0]!, id: 'q' }] });
+    });
+    await page.keyboard.type('ish');
+    expect((await editor.blockData('p'))!.content![1]).toEqual({
+      text: 'verylish',
+      marks: ['bold'],
+      link,
+    });
 
     // Past its end the text is the paragraph's, as always.
     await editor.caretAtEnd('p');

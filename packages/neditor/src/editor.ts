@@ -11360,6 +11360,12 @@ export class NEditor {
       pending.blockId === resolved.block.id &&
       sameCell(resolved.cell, pending.cell);
     const replaced = !armed && formatting !== null && composition.host === resolved.content;
+    const on = armed ? this.#armedMarks(resolved.block, pending.marks) : [];
+    const link =
+      armed && composition.host === resolved.content
+        ? linkAround(composition.content, offset)
+        : undefined;
+    const written = link ? { marks: on, link } : replaced ? formatting : null;
 
     if (!armed && !replaced) {
       return;
@@ -11372,17 +11378,12 @@ export class NEditor {
     }
 
     let next = parsed;
-    const on = armed ? this.#armedMarks(resolved.block, pending.marks) : [];
 
     if (armed) {
-      // Off as well as on: the browser composed it with the marks of the text
-      // it stands in, which `Mod+\` or a second `Mod+B` had turned off.
-      for (const mark of MARKS) {
-        next = richSetMark(next, offset, end, mark, on.includes(mark));
-      }
-
       this.#pending = null;
-    } else if (formatting) {
+    }
+
+    if (written) {
       // Rewritten, not marked: the browser's own choice of formatting for the
       // candidate is exactly what `#typeOver` exists to overrule.
       next = richInsert(
@@ -11390,10 +11391,16 @@ export class NEditor {
         offset,
         richFromPlainText(
           richToPlainText(richSlice(parsed, offset, end)),
-          formatting.marks,
-          formatting.link,
+          written.marks,
+          written.link,
         ),
       );
+    } else {
+      // Off as well as on: the browser composed it with the marks of the text
+      // it stands in, which `Mod+\` or a second `Mod+B` had turned off.
+      for (const mark of MARKS) {
+        next = richSetMark(next, offset, end, mark, on.includes(mark));
+      }
     }
 
     if (!richEquals(next, parsed)) {
@@ -11420,13 +11427,11 @@ export class NEditor {
     }
 
     // The candidate's end is a link's end now, where the next typed character
-    // would land outside it: the continuation moves on to here. So it is in
-    // the middle of a link, where the armed marks end an anchor of their own.
-    const link = replaced ? formatting?.link : linkAround(next, end);
-    const target = link ? this.#targetFor(resolved.block.id, resolved.cell) : null;
+    // would land outside it: the continuation moves on to here.
+    const target = written?.link ? this.#targetFor(resolved.block.id, resolved.cell) : null;
 
-    if (link && target) {
-      this.#continueTypingOver(target, end, replaced ? formatting?.marks : on, link);
+    if (written?.link && target) {
+      this.#continueTypingOver(target, end, written.marks, written.link);
     }
   }
 
@@ -11542,12 +11547,6 @@ export class NEditor {
     const target = this.#targetFor(resolved.block.id, resolved.cell);
 
     if (target) {
-      // Its marks end an anchor of their own, so the next letter would be
-      // typed outside the link, as after `#typeOver`.
-      if (link) {
-        this.#continueTypingOver(target, caret, marks, link);
-      }
-
       this.#applyInputRules(target);
     }
   };
@@ -11564,7 +11563,8 @@ export class NEditor {
    * same formatting is applied to a composed word when it ends instead
    * (`#formatComposed`). A collapsed caret is left to the browser, which is
    * what keeps IME, autocorrect and spellcheck working everywhere else, except
-   * at the one caret a link continuation is waiting at (`#typingOver`).
+   * at the one caret a link continuation is waiting at (`#typingOver`) and
+   * where two runs of one link meet (`#replacementFormatting`).
    */
   #typeOver(event: InputEvent): boolean {
     const continuing = this.#typingOver;
@@ -11650,7 +11650,10 @@ export class NEditor {
    *
    * Over a range: the first replaced character's marks and link. At a
    * collapsed caret: a link continuation's, and only one waiting at exactly
-   * this caret in exactly this text (`#typeOver`).
+   * this caret in exactly this text (`#typeOver`); or, where two runs of one
+   * link meet, that link's and the marks of the run the caret ends. Each run
+   * is an anchor of its own, and every engine types outside an anchor at its
+   * end, which cut a link in two at the edge of any bold word in it.
    */
   #replacementFormatting(
     resolved: ResolvedTarget,
@@ -11668,12 +11671,28 @@ export class NEditor {
       };
     }
 
-    return continuing?.blockId === resolved.block.id &&
+    if (
+      continuing?.blockId === resolved.block.id &&
       sameCell(continuing.cell, resolved.cell) &&
       continuing.offset === range.start &&
       continuing.content === current
-      ? continuing
-      : null;
+    ) {
+      return continuing;
+    }
+
+    // Marks armed at this caret are the caller's to write.
+    if (
+      this.#pending?.blockId === resolved.block.id &&
+      sameCell(this.#pending.cell, resolved.cell) &&
+      this.#pending.offset === range.start
+    ) {
+      return null;
+    }
+
+    const link = linkAround(current, range.start);
+    const [left, right] = link ? richSlice(current, range.start - 1, range.start + 1) : [];
+
+    return left && right ? { ...(left.marks ? { marks: left.marks } : {}), link } : null;
   }
 
   #continueTypingOver(
