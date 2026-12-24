@@ -371,8 +371,8 @@ describe('what it rejects, and where', () => {
       ['blocks', 0, 'content', 0, 'link'],
     ],
     [
-      'a bare host as a link',
-      doc(p({ content: [{ text: 'x', link: 'example.com' }] })),
+      'a link of another scheme',
+      doc(p({ content: [{ text: 'x', link: 'ftp:example.com' }] })),
       'url',
       ['blocks', 0, 'content', 0, 'link'],
     ],

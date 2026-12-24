@@ -225,6 +225,7 @@ describe('theme tokens', () => {
       const codeBg = over(read('--neditor-code-bg'), surface);
       const callout = over(read('--neditor-callout-bg'), surface);
       const codeInCallout = over(read('--neditor-code-bg'), callout);
+      const highlight = over(read('--neditor-highlight-bg'), surface);
 
       for (const [what, ink, ground] of [
         ['URL error on a popover', read('--neditor-danger'), raised],
@@ -233,6 +234,14 @@ describe('theme tokens', () => {
         ['placeholder in a popover field', read('--neditor-placeholder'), raised],
         ['inline code', read('--neditor-code-text'), codeBg],
         ['inline code in a callout', read('--neditor-code-text'), codeInCallout],
+        // Opaque, so a selected block's tint never shows through it.
+        ['highlighted text', read('--neditor-text'), highlight],
+        ['a highlight in a completed to-do', read('--neditor-text-muted'), highlight],
+        [
+          'highlighted inline code',
+          read('--neditor-code-text'),
+          over(read('--neditor-code-bg'), highlight),
+        ],
         ...CODE_TOKENS.map((token) => [token, read(token), codeBg] as const),
       ] as const) {
         expect(contrast(over(ink, ground), ground), `${what} — ${selector}`).toBeGreaterThan(4.5);
@@ -509,9 +518,12 @@ describe('README', () => {
     const collapsed = markdownFor({ type: 'toggle', collapsed: true });
     const expanded = markdownFor({ type: 'toggle', collapsed: false });
 
-    expect(callout).toBe('> [!💡] text');
+    const other = markdownFor({ type: 'callout', icon: '🎉' });
 
-    for (const marker of [callout, collapsed, expanded]) {
+    expect(callout).toBe('> [!TIP]\n> text');
+    expect(other).toBe('> [!🎉] text');
+
+    for (const marker of [...callout.split('\n'), other, collapsed, expanded]) {
       expect(readme, `README does not quote \`${marker}\``).toContain(`\`${marker}\``);
     }
   });
@@ -655,6 +667,14 @@ describe('rules whose effect happy-dom cannot observe, pinned as written', () =>
   /** UI-6: 20em is wider than a 320px screen, and the menu overflowed it. */
   test('the slash menu is capped at the viewport, like the other popovers', () => {
     expect(rule('.neditor-slash-menu')).toContain('max-width: calc(100vw - 2rem);');
+  });
+
+  test('the hidden gutter is never at an opacity of 0', () => {
+    // iOS Safari took a tap that brings the controls up from exactly 0 for a
+    // hover and sent no mousedown, focus or click: the first tap on a block
+    // placed no caret. Only a real iPhone (or its simulator) shows that, so
+    // the declaration is what is pinned.
+    expect(rule('.neditor-gutter')).toMatch(/\n\s*opacity: 0\.001;/);
   });
 
   /**

@@ -273,7 +273,7 @@ describe('RUN-P3-2: the picture’s source is asked about once more where it is 
     'javascript:alert(1)',
     'data:text/html,<script>alert(1)</script>',
     'blob:https://a.test/0000',
-    'logo.png',
+    'ftp:logo.png',
   ])('%s draws no picture, as an image with no source', (src) => {
     const { root, renderer } = draw();
 

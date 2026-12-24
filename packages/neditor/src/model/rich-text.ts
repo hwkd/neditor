@@ -16,7 +16,16 @@ import { sanitizeReadUrl } from '../util/url.ts';
  */
 
 /** Canonical mark order, so two equal mark sets always compare equal. */
-export const MARKS = ['bold', 'italic', 'underline', 'strikethrough', 'code'] as const;
+export const MARKS = [
+  'bold',
+  'italic',
+  'underline',
+  'strikethrough',
+  'code',
+  'subscript',
+  'superscript',
+  'highlight',
+] as const;
 
 export type Mark = (typeof MARKS)[number];
 

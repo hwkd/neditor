@@ -563,7 +563,15 @@ Files from `packages/neditor/dist` served through `page.route`, so headers are c
 
 - TT1 The page refuses a string assigned as HTML; a paste of HTML (bold, a link, a list) lands as blocks with no Trusted Types violation.
 
-**Size:** planned as ~28 spec files and ~230 cases; the suite is 35 spec files and about 630 `test(` call sites.
+### 34 · Writing — `writing.spec.ts` (P1)
+
+- W1 In a code block that is the first block, `Tab` indents the line and typing goes on there; `Shift+Tab` takes it off, the next one goes to the language picker, and the one after leaves the editor.
+- W2 `Tab` over two selected lines indents both; one undo takes it back.
+- W3 A picture that does not load and has no alt text says so, and a click on it opens its popover.
+- W4 The toolbar offers Superscript only while the selection has it, and takes it off.
+- W5 A linked picture opens its popover while editing; read-only, the link is what a click lands on.
+
+**Size:** planned as ~28 spec files and ~230 cases; the suite is 36 spec files and about 630 `test(` call sites.
 
 ## 5. CI
 

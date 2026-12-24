@@ -39,6 +39,93 @@ const m = (tex: string) => ({ text: '\uFFFC', math: tex });
 const LONG_URL = `https://a.test/${'b'.repeat(2100)}/_x_/*y*/~~z~~?p=$5$`;
 
 const CORPUS: Record<string, Block[]> = {
+  'front matter': [
+    b({ type: 'code', language: 'frontmatter', content: t('title: Hi\ntags: [a, b]\n\n# c') }),
+    b({ content: t('after') }),
+  ],
+  'front matter that is no YAML': [
+    b({ type: 'code', language: 'frontmatter', content: t('just prose') }),
+  ],
+  'front matter holding its own closer': [
+    b({ type: 'code', language: 'frontmatter', content: t('a: b\n---\nc: d') }),
+  ],
+  'front matter below the top': [
+    b({ content: t('first') }),
+    b({ type: 'code', language: 'frontmatter', content: t('title: Hi') }),
+  ],
+  'a divider, then text like a key': [b({ type: 'divider' }), b({ content: t('note: this') })],
+  'relative links': [
+    b({
+      content: [
+        { text: 'a', link: './x.md' },
+        { text: 'b', link: '../y/z.md#h' },
+        { text: 'c', link: 'docs/a_b_(c).md' },
+        { text: 'd', link: '?page=2' },
+      ],
+    }),
+  ],
+  'relative image': [b({ type: 'image', src: '../img/a b.png', alt: 'x' })],
+  'linked image': [
+    b({ type: 'image', src: 'a.png', alt: 'x [y]', href: 'https://a.test/M_(p)?a=1&b=2' }),
+  ],
+  'linked image with a width and a caption': [
+    b({ type: 'image', src: '/a.png', width: 50, href: 'docs/x.md', content: t('caption') }),
+  ],
+  'subscript, superscript and highlight': [
+    b({
+      content: [
+        { text: 'H' },
+        { text: '2', marks: ['subscript'] },
+        { text: 'O x' },
+        { text: '2', marks: ['superscript'] },
+        { text: ' lit ', marks: ['highlight'] },
+        { text: 'both', marks: ['bold', 'highlight'] },
+        { text: 'a*b', marks: ['superscript'], link: 'https://a.test/' },
+      ],
+    }),
+  ],
+  'callout of every named type': [
+    '\u2139\uFE0F',
+    '\u{1F4A1}',
+    '\u2757',
+    '\u26A0\uFE0F',
+    '\u{1F41B}',
+  ].map((icon) => b({ type: 'callout', icon, content: t('text') })),
+  'named callout whose text reads as another block': [
+    '# x',
+    '- x',
+    '---',
+    '1. x',
+    '> x',
+    '[!TIP] x',
+    '[x=1]',
+    '$$',
+    '| a |',
+  ].map((text) => b({ type: 'callout', icon: '\u26A0\uFE0F', content: t(text) })),
+  'callout text with line breaks': [
+    b({ type: 'callout', icon: '\u{1F4A1}', content: t('a\nb\n\n- c\n') }),
+    b({ type: 'callout', icon: '\u{1F389}', content: t('a\nb') }),
+  ],
+  'callout holding blocks': [
+    b({ type: 'bulleted_list', content: t('item') }),
+    b({ type: 'callout', icon: '\u26A0\uFE0F', depth: 1, content: t('careful') }),
+    b({ type: 'numbered_list', depth: 2, content: t('one') }),
+    b({ type: 'bulleted_list', depth: 3, content: t('inner') }),
+    b({ type: 'code', language: 'js', depth: 2, content: t('[!TIP]\n\n  x') }),
+    b({ type: 'callout', icon: '\u{1F389}', depth: 2, content: t('nested') }),
+    b({ depth: 3, content: t('deepest') }),
+    b({ depth: 1, content: t('after it') }),
+  ],
+  'callout with no text of its own': [
+    b({ type: 'callout', icon: '\u2139\uFE0F' }),
+    b({ depth: 1, content: t('child') }),
+  ],
+  'text in brackets that would be an equation': [
+    b({ content: t('[x=1]') }),
+    b({ content: t('[a^2]\nmore') }),
+    b({ content: t('[plain]') }),
+    b({ content: t('a \\(b\\) and \\[c\\]') }),
+  ],
   'plain paragraph': [b({ content: t('hello world') })],
   'bold run': [b({ content: [{ text: 'a ' }, { text: 'bold', marks: ['bold'] }] })],
   'italic after space': [b({ content: [{ text: 'a ' }, { text: 'it', marks: ['italic'] }] })],
@@ -611,6 +698,7 @@ function shape(blocks: readonly Block[]): unknown {
     language: block.language ?? null,
     align: block.align ?? null,
     width: block.width ?? null,
+    href: block.href ?? null,
     collapsed: block.collapsed ?? null,
   }));
 }
@@ -800,6 +888,7 @@ describe('round-trip coverage is not silently shrinking', () => {
       'src',
       'rows',
       'width',
+      'href',
       'collapsed',
     ] as const) {
       expect(
@@ -2058,7 +2147,7 @@ describe('audit 13', () => {
   // anything inside it: the plain rule used to retry from a `[` in the URL.
   // Within the reader's reach (`INLINE_SPAN_LIMIT`): a link longer than that
   // is never read as one, and what it holds is read on its own.
-  test.each(['[y](<.[x](/q>)', '[y](<javascript:void[x](//evil.test/>)'])(
+  test.each(['[y](<x:.[x](/q>)', '[y](<javascript:void[x](//evil.test/>)'])(
     '%s is not a link',
     (markdown) => {
       expect(blocksFromMarkdown(markdown)[0]?.content).toEqual(t(markdown));
@@ -2436,7 +2525,14 @@ describe('audit 20', () => {
     // Any whitespace ends a URL's token, not only a space.
     ['https://a.test/\t_y_', [{ text: 'https://a.test/\t' }, { text: 'y', marks: ['italic'] }]],
     // The open destination is the last `](`, not the first.
-    ['[a](b)[c](/p*x*q*)', [{ text: '[a](b)' }, { text: 'c', link: '/p*x*q*' }]],
+    [
+      '[a](b)[c](/p*x*q*)',
+      [
+        { text: 'a', link: 'b' },
+        { text: 'c', link: '/p*x*q*' },
+      ],
+    ],
+    ['[a](b:c)[c](/p*x*q*)', [{ text: '[a](b:c)' }, { text: 'c', link: '/p*x*q*' }]],
     // An angle destination holds no `<`.
     ['[a](<https://a.test/x<y>)', [{ text: '[a](<https://a.test/x<y>)' }]],
     // A reference is decoded up to U+10FFFF, and never to a NUL or half a pair.

@@ -157,7 +157,12 @@ import {
   isShadowRoot,
 } from './util/dom.ts';
 import { codePointStart, farUnit, graphemeEnd, graphemeStart } from './util/grapheme.ts';
-import { sanitizeImageUrl, sanitizeReadImageUrl, sanitizeUrl } from './util/url.ts';
+import {
+  sanitizeImageUrl,
+  sanitizeReadImageUrl,
+  sanitizeReadUrl,
+  sanitizeUrl,
+} from './util/url.ts';
 
 export interface NEditorOptions {
   /** Mount point, or a selector resolved against `document`. */
@@ -331,6 +336,8 @@ export interface ImageValue {
   readonly alt?: string;
   /** A whole percentage of the column from 1 to 100; null is its own size. */
   readonly width?: number | null;
+  /** Where the picture links to; null is nowhere. */
+  readonly href?: string | null;
 }
 
 /** What {@link NEditorOptions.onFiles} is told about the files it is offered. */
@@ -4471,10 +4478,11 @@ export class NEditor {
 
   /**
    * Changes the image block `id`: its source, its alt text, and its width as a
-   * whole percentage of the column (`null` for the picture's own size). A field
+   * whole percentage of the column (`null` for the picture's own size), and
+   * where it links to (`null` for nowhere). A field
    * left out stays as it is. Returns `false`, changing nothing, for a block
-   * that is no image, a source the editor would drop as unsafe, any other
-   * width, a width for an image with no source (unless an upload on its way
+   * that is no image, a source or a link the editor would drop as unsafe, any
+   * other width, a width or a link for an image with no source (unless an upload on its way
    * holds it), or an editor that cannot edit. One undo step, and a `change`,
    * only where something changes.
    */
@@ -4482,7 +4490,9 @@ export class NEditor {
     if (
       typeof image !== 'object' ||
       image === null ||
-      ![image.src, image.alt].every((text) => text === undefined || typeof text === 'string')
+      ![image.src, image.alt, image.href ?? undefined].every(
+        (text) => text === undefined || typeof text === 'string',
+      )
     ) {
       return false;
     }
@@ -4490,6 +4500,7 @@ export class NEditor {
     const block = findBlock(this.#blocks, id);
     const width = image.width === undefined ? (block?.width ?? null) : image.width;
     const src = image.src === undefined ? (block?.src ?? '') : sanitizeImageUrl(image.src);
+    const href = typeof image.href === 'string' ? sanitizeUrl(image.href) : image.href;
     // The model gives a picture with no source no width; only a file on its
     // way to the block holds one for it (`widthAhead`).
     const unheld =
@@ -4504,6 +4515,7 @@ export class NEditor {
       src === null ||
       (width !== null && !isImageWidth(width)) ||
       unheld ||
+      (typeof image.href === 'string' && (href === null || src === '')) ||
       !this.#canEdit()
     ) {
       return false;
@@ -4533,7 +4545,14 @@ export class NEditor {
       };
     }
 
-    this.#commit(setImage(this.#blocks, id, { src, alt: image.alt ?? block.alt ?? '', width }));
+    this.#commit(
+      setImage(this.#blocks, id, {
+        src,
+        alt: image.alt ?? block.alt ?? '',
+        width,
+        ...(href === undefined ? {} : { href }),
+      }),
+    );
 
     return true;
   }
@@ -7068,9 +7087,10 @@ export class NEditor {
       const { src, alt } = typeof answer === 'string' ? { src: answer, alt: '' } : (answer ?? {});
       // Read as content is: `x.png` is a file name here, not the host
       // `https://x.png/` a reader typing it would mean.
+      // A path is no better: relative to what, only the uploader knows.
       const url = typeof src === 'string' ? sanitizeReadImageUrl(src) : null;
 
-      if (!url) {
+      if (!url || !/^(?:https?:|data:|\/)/i.test(url)) {
         throw new Error('[neditor] `uploadImage` answered no URL an image can have.');
       }
 
@@ -7286,7 +7306,8 @@ export class NEditor {
       return;
     }
 
-    const url = sanitizeImageUrl(src);
+    // The source it has is no typed one: `img/a.png` is a path, not a host.
+    const url = src === block.src ? src : sanitizeImageUrl(src);
 
     if (!url) {
       this.#imageEditor.markInvalid();
@@ -12039,6 +12060,77 @@ export class NEditor {
     return this.#tryInlineRule(target, beforeCaret);
   }
 
+  /**
+   * Tab in a code block, as every code editor has it: at a caret it writes one
+   * level of indentation, over a range it indents each line the range is on,
+   * and Shift+Tab takes one level off each. A level is a tab where the block
+   * already indents with tabs, and two spaces otherwise.
+   *
+   * Answers false where nothing changed: Shift+Tab on lines with no
+   * indentation left goes on to outdent the block and then to leave the
+   * editor, which with Escape twice is what keeps this from being a trap. The
+   * block itself is nested from block selection (Escape, then Tab).
+   */
+  #indentCode(target: ResolvedTarget, outdent: boolean): boolean {
+    const range = getSelectionRange(target.content);
+
+    if (!range) {
+      return false;
+    }
+
+    const content = this.#contentOf(target);
+    const text = richToPlainText(content);
+    const level = /^\t/m.test(text) ? '\t' : '  ';
+    const ends = getSelectionEnds(target.content);
+    const backward = ends !== null && ends.focus < ends.anchor;
+
+    if (!outdent && range.start === range.end) {
+      this.#commitResolved(target, richInsert(content, range.start, richFromPlainText(level)));
+      this.#caretAfterTyping(target, range.start + level.length);
+      return true;
+    }
+
+    const first = range.start === 0 ? 0 : text.lastIndexOf('\n', range.start - 1) + 1;
+    // A range that ends before a line's first character is not on that line.
+    const last =
+      range.end > range.start && text[range.end - 1] === '\n' ? range.end - 1 : range.end;
+    const lineEnd = text.indexOf('\n', last);
+    const end = lineEnd === -1 ? text.length : lineEnd;
+    let { start, end: until } = range;
+    let at = first;
+
+    const lines = text
+      .slice(first, end)
+      .split('\n')
+      .map((line) => {
+        const own = at;
+        at += line.length + 1;
+
+        const taken = outdent ? (/^(?:\t| {1,2})/.exec(line)?.[0].length ?? 0) : 0;
+        const added = outdent || line === '' ? '' : level;
+        // An end inside what was taken off goes to the line's start.
+        const move = (offset: number, inclusive: boolean): number =>
+          offset > own || (inclusive && offset === own)
+            ? added.length - Math.min(taken, offset - own)
+            : 0;
+
+        start += move(range.start, false);
+        until += move(range.end, false);
+
+        return added + line.slice(taken);
+      })
+      .join('\n');
+    const next = text.slice(0, first) + lines + text.slice(end);
+
+    if (next === text) {
+      return false;
+    }
+
+    this.#commitResolved(target, richFromPlainText(next));
+    this.#placeRangeInView(target, start, until, backward);
+    return true;
+  }
+
   /** Block-level Markdown shortcuts. Only from a plain paragraph. */
   #tryBlockRule(block: Block, beforeCaret: string): boolean {
     if (block.type !== 'paragraph') {
@@ -12391,7 +12483,15 @@ export class NEditor {
       return;
     }
 
-    const url = href === null ? null : sanitizeUrl(href);
+    const linked = this.#targetFor(context.blockId, context.cell);
+    // The address it has, applied again, is no typed one: `docs/a.md` is a
+    // path, not a host.
+    const url =
+      href === null
+        ? null
+        : linked && href === richActiveLink(this.#contentOf(linked), context.start, context.end)
+          ? href
+          : sanitizeUrl(href);
 
     if (href !== null && url === null) {
       this.#linkEditor.markInvalid();
@@ -12631,7 +12731,7 @@ export class NEditor {
       return;
     }
 
-    const href = sanitizeUrl(anchor.getAttribute('href') ?? '');
+    const href = sanitizeReadUrl(anchor.getAttribute('href') ?? '');
 
     if (!href) {
       return;
@@ -13961,6 +14061,11 @@ export class NEditor {
         return;
 
       case 'Tab': {
+        if (block.type === 'code' && this.#indentCode(resolved, event.shiftKey)) {
+          event.preventDefault();
+          return;
+        }
+
         const delta = event.shiftKey ? -1 : 1;
         const indented = indentBlocks(
           this.#blocks,

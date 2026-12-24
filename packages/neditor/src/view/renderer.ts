@@ -1,6 +1,6 @@
 import type { Block, BlockType } from '../model/document.ts';
 import { nextId } from '../util/ids.ts';
-import { sanitizeReadImageUrl } from '../util/url.ts';
+import { sanitizeReadImageUrl, sanitizeReadUrl } from '../util/url.ts';
 import {
   DEFAULT_CALLOUT_ICON,
   computeListNumbers,
@@ -418,6 +418,12 @@ export class Renderer {
     }
 
     if (type === 'image') {
+      const link = view.root.querySelector<HTMLElement>('.neditor-image__link');
+
+      if (link) {
+        link.tabIndex = this.#editable ? -1 : 0;
+      }
+
       this.#applyImagePlaceholder(view);
     }
 
@@ -1131,9 +1137,24 @@ export class Renderer {
 
       const image = doc.createElement('img');
       image.className = 'neditor-image__img';
+      frame.append(image);
+
+      // A picture that cannot be loaded draws its alt text, and without any it
+      // drew nothing at all: a block no taller than its caption, with no word
+      // of what was wrong. The view's own part, never the document's.
+      const broken = doc.createElement('p');
+      broken.className = 'neditor-image__broken';
+      broken.textContent = this.#labels.imageBroken;
+      broken.hidden = true;
+      frame.append(broken);
+      image.addEventListener('error', () => {
+        broken.hidden = false;
+      });
+      image.addEventListener('load', () => {
+        broken.hidden = true;
+      });
       image.src = src;
       image.alt = block.alt ?? '';
-      frame.append(image);
 
       // Still a button, and still focusable: a bare <img> with a click
       // listener cannot be reached at all, which left alt text impossible to
@@ -1398,7 +1419,17 @@ export class Renderer {
       // Compared as written, not as resolved: `image.src` is absolute, so a
       // relative source would look different on every pass.
       if (image && image.getAttribute('src') !== src) {
+        const broken = root.querySelector<HTMLElement>('.neditor-image__broken');
+
+        if (broken) {
+          broken.hidden = true;
+        }
+
         image.setAttribute('src', src);
+      }
+
+      if (image) {
+        this.#linkPicture(image, block);
       }
 
       if (image && image.alt !== (block.alt ?? '')) {
@@ -1445,6 +1476,37 @@ export class Renderer {
     if (block.type === 'math') {
       this.#updateMathPreview(view, block.content);
     }
+  }
+
+  /**
+   * Puts the picture in its link, or takes it out of one. While the block can
+   * be edited the trigger lies over it and is what a press reaches, so the
+   * link is no tab stop of its own (`#applyEditable`).
+   */
+  #linkPicture(image: HTMLImageElement, block: Block): void {
+    const href = typeof block.href === 'string' ? sanitizeReadUrl(block.href) : null;
+    const link = image.closest<HTMLAnchorElement>('.neditor-image__link');
+
+    if (!href) {
+      link?.replaceWith(image);
+      return;
+    }
+
+    if (link) {
+      if (link.getAttribute('href') !== href) {
+        link.setAttribute('href', href);
+      }
+
+      return;
+    }
+
+    const anchor = image.ownerDocument.createElement('a');
+    anchor.className = 'neditor-image__link';
+    anchor.setAttribute('href', href);
+    anchor.setAttribute('rel', 'noopener noreferrer');
+    anchor.tabIndex = this.#editable ? -1 : 0;
+    image.replaceWith(anchor);
+    anchor.append(image);
   }
 
   /**

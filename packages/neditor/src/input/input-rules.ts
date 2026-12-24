@@ -40,7 +40,10 @@ export const INPUT_RULES: readonly InputRule[] = [
   { pattern: /^\$\$$/, type: 'math' },
   // `***` waits for a space: fired on the third star it took the opening of
   // `***bold italic***` and made a divider of it. `---` has no such reading.
-  { pattern: /^(?:---|\*\*\* )$/, type: 'divider' },
+  // Nor has a dash with a hyphen: iOS and macOS turn the first two hyphens
+  // into one dash as they are typed, and the third then made `\u2014-`, so on
+  // an iPhone no divider could be typed at all.
+  { pattern: /^(?:---|[\u2013\u2014]-|\*\*\* )$/, type: 'divider' },
 ];
 
 export interface InputRuleMatch {

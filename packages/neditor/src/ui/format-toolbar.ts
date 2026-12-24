@@ -29,7 +29,9 @@ export interface FormatToolbarHooks {
 interface ToolbarButton {
   readonly mark: Mark;
   readonly glyph: string;
-  readonly shortcut: string;
+  readonly shortcut?: string;
+  /** Only while the selection has the mark: the way to take it off again. */
+  readonly whenActive?: boolean;
 }
 
 const BUTTONS: readonly ToolbarButton[] = [
@@ -38,7 +40,16 @@ const BUTTONS: readonly ToolbarButton[] = [
   { mark: 'underline', glyph: 'U', shortcut: 'Mod+U' },
   { mark: 'strikethrough', glyph: 'S', shortcut: 'Mod+Shift+X' },
   { mark: 'code', glyph: '</>', shortcut: 'Mod+E' },
+  // Marks a paste brings in. Nothing types one, so a toolbar with three more
+  // buttons for them on every selection would be paying for the rare case.
+  { mark: 'subscript', glyph: 'x\u2082', whenActive: true },
+  { mark: 'superscript', glyph: 'x\u00B2', whenActive: true },
+  { mark: 'highlight', glyph: 'H', whenActive: true },
 ];
+
+const WHEN_ACTIVE: ReadonlySet<Mark> = new Set(
+  BUTTONS.filter((button) => button.whenActive).map((button) => button.mark),
+);
 
 const LINK_ICON: IconPart = {
   tag: 'svg',
@@ -114,7 +125,8 @@ export class FormatToolbar {
       node.tabIndex = -1;
       node.setAttribute('aria-pressed', 'false');
       const name = labels[button.mark];
-      node.title = `${name} (${shortcutLabel(button.shortcut, doc)})`;
+      node.title = button.shortcut ? `${name} (${shortcutLabel(button.shortcut, doc)})` : name;
+      node.hidden = button.whenActive === true;
       node.setAttribute('aria-label', name);
 
       node.addEventListener('click', () => {
@@ -183,6 +195,7 @@ export class FormatToolbar {
       const active = state.marks.includes(mark);
       button.setAttribute('aria-pressed', String(active));
       button.dataset.active = String(active);
+      button.hidden = WHEN_ACTIVE.has(mark) && !active;
     }
 
     const linked = state.link !== null;

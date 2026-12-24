@@ -845,9 +845,10 @@ describe("a tooltip writes its shortcut the way the reader's platform does", () 
       const editor = mount([block({ content: [{ text: 'word' }] })]);
       const container = editor.element.ownerDocument.body;
 
-      const read = [...container.querySelectorAll<HTMLElement>('.neditor-toolbar__button')].map(
-        (button) => button.title,
-      );
+      // Without the ones drawn only for a selection that has their mark.
+      const read = [
+        ...container.querySelectorAll<HTMLElement>('.neditor-toolbar__button:not([hidden])'),
+      ].map((button) => button.title);
       editor.destroy();
 
       return read;

@@ -30,7 +30,7 @@ import {
   tableSize,
 } from '../model/table.ts';
 import { normalizeControlCharacters } from '../input/line-breaks.ts';
-import { sanitizeReadImageUrl, sanitizeReadUrl, sanitizeUrl } from '../util/url.ts';
+import { sanitizeReadImageUrl, sanitizeReadUrl } from '../util/url.ts';
 import type { MathRenderer } from './math.ts';
 import {
   MATH_ATTR,
@@ -63,6 +63,9 @@ const MARK_ELEMENTS: ReadonlyArray<readonly [Mark, string]> = [
   ['italic', 'em'],
   ['strikethrough', 's'],
   ['underline', 'u'],
+  ['subscript', 'sub'],
+  ['superscript', 'sup'],
+  ['highlight', 'mark'],
 ];
 
 /**
@@ -113,6 +116,9 @@ const TAG_MARKS: Readonly<Record<string, Mark>> = {
   KBD: 'code',
   SAMP: 'code',
   TT: 'code',
+  SUB: 'subscript',
+  SUP: 'superscript',
+  MARK: 'highlight',
 };
 
 /**
@@ -436,25 +442,33 @@ function marksForElement(element: Element): MarkChange {
     set('strikethrough', keywords.has('line-through'));
   }
 
+  // How Google Docs writes both. Any other value is a layout of the page's.
+  const raised = /^\s*(sub|super)\s*$/i.exec(style.verticalAlign ?? '')?.[1]?.toLowerCase();
+
+  if (raised) {
+    add.add(raised === 'sub' ? 'subscript' : 'superscript');
+  }
+
   return { add: [...add], remove: [...remove] };
 }
 
-const IN_LINK = new WeakMap<Element, boolean>();
+const LINK_AROUND = new WeakMap<Element, string | null>();
 
 /**
- * Whether an element is an `<a href>` or inside one. Remembered per element
- * and filled in down the chain, as {@link whiteSpaceOf} is, so a deep chain of
- * styled spans is walked once rather than once per span.
+ * The address of the `<a href>` an element is or is inside, as it is written,
+ * or null for none. Remembered per element and filled in down the chain, as
+ * {@link whiteSpaceOf} is, so a deep chain of styled spans is walked once
+ * rather than once per span.
  */
-function inLink(element: Element): boolean {
+function linkAround(element: Element): string | null {
   const chain: Element[] = [];
-  let inside = false;
+  let href: string | null = null;
 
   for (let at: Element | null = element; at; at = at.parentElement) {
-    const known = IN_LINK.get(at);
+    const known = LINK_AROUND.get(at);
 
     if (known !== undefined) {
-      inside = known;
+      href = known;
       break;
     }
 
@@ -462,11 +476,15 @@ function inLink(element: Element): boolean {
   }
 
   for (const at of chain.reverse()) {
-    inside ||= tagNameOf(at) === 'A' && at.hasAttribute('href');
-    IN_LINK.set(at, inside);
+    href = (tagNameOf(at) === 'A' ? at.getAttribute('href') : null) ?? href;
+    LINK_AROUND.set(at, href);
   }
 
-  return inside;
+  return href;
+}
+
+function inLink(element: Element): boolean {
+  return linkAround(element) !== null;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -554,7 +572,7 @@ function renderRun(doc: Document, run: TextRun, options: RenderOptions = {}): No
 
   // Sanitized again on the way out: the model guarantees this, but an href is
   // the last place to take a guarantee on trust.
-  const href = run.link ? sanitizeUrl(run.link) : null;
+  const href = run.link ? sanitizeReadUrl(run.link) : null;
 
   if (href) {
     const anchor = doc.createElement('a');
@@ -2168,7 +2186,16 @@ export function blocksToHtml(
             image.style.width = `${block.width}%`;
           }
 
-          element.append(image);
+          const href = typeof block.href === 'string' ? sanitizeReadUrl(block.href) : null;
+
+          if (href) {
+            const anchor = scratch.createElement('a');
+            anchor.setAttribute('href', href);
+            anchor.append(image);
+            element.append(anchor);
+          } else {
+            element.append(image);
+          }
         } else {
           // An image block with no picture yet. `<img src="">` is a broken
           // image in every other application and one the reader rightly
@@ -2880,7 +2907,7 @@ function pictureSources(picture: Element): readonly Element[] {
  * Whether the image here is one `pushImage` will actually take.
  *
  * Holding an `<img>` is not the same question: `pushImage` refuses a source
- * `sanitizeReadImageUrl` rejects — empty, `javascript:`, or a bare relative path —
+ * `sanitizeReadImageUrl` rejects — empty, `javascript:`, `file:` —
  * and `visitBlocks` then recurses into the figure and splits it like anything
  * else. Sealing on the weaker question sealed a subtree that does get split.
  */
@@ -6687,6 +6714,14 @@ function pushImage(out: Block[], element: Element, depth: number): boolean {
 
   if (src && isImageWidth(width)) {
     block.width = width;
+  }
+
+  // The original's: a copy may stand outside the link (`cloneDeep`).
+  const link = src && image ? (linkAround(image) ?? linkAround(originalPicture(image))) : null;
+  const href = link === null ? null : sanitizeReadUrl(link);
+
+  if (href) {
+    block.href = href;
   }
 
   block.alt = normalizeControlCharacters(

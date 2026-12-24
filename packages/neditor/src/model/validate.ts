@@ -78,7 +78,7 @@ const TYPE_FIELDS: Partial<Record<BlockType, ReadonlySet<string>>> = {
   code: new Set(['language']),
   callout: new Set(['icon']),
   toggle: new Set(['collapsed']),
-  image: new Set(['src', 'alt', 'width']),
+  image: new Set(['src', 'alt', 'width', 'href']),
   table: new Set(['rows', 'align']),
 };
 
@@ -241,7 +241,7 @@ function block(raw: unknown, index: number, ids: Set<string>): void {
     fail('width', [...path, 'width'], 'An image’s width is a whole percentage from 1 to 100.');
   }
 
-  for (const text of ['icon', 'alt', 'src'] as const) {
+  for (const text of ['icon', 'alt', 'src', 'href'] as const) {
     if (value[text] !== undefined && typeof value[text] !== 'string') {
       fail('type', [...path, text], `"${text}" must be a string.`);
     }
@@ -253,6 +253,10 @@ function block(raw: unknown, index: number, ids: Set<string>): void {
     sanitizeReadImageUrl(value.src) === null
   ) {
     fail('url', [...path, 'src'], 'The editor does not allow this image source.');
+  }
+
+  if (typeof value.href === 'string' && sanitizeReadUrl(value.href) === null) {
+    fail('url', [...path, 'href'], 'The editor does not allow this link.');
   }
 
   if (value.rows !== undefined) {

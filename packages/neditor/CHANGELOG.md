@@ -15,8 +15,28 @@
 - Typing in a long code block with `highlightCode` set no longer slows down
   with the square of its length in Chromium (8,000 lines: 270 ms a key).
 
+- **iPhone and iPad.** The first tap on a block places the caret. It drew the
+  gutter's controls and nothing else, and the keyboard came up on the second.
+- `---` typed on a phone makes a divider, where smart punctuation has turned
+  the first two hyphens into a dash.
+- YAML front matter pastes as one block and exports as it was. It became a
+  divider and a heading.
+- Relative links and pictures (`./post.md`, `img/a.png`) are links and pictures,
+  and a title (`[a](url "title")`) no longer turns either into text.
+- A linked image keeps its link, in the new `href` of an image block.
+- GitHub's alerts and Obsidian's callouts keep their type and their text.
+- `\(…\)`, `\[…\]` and `$$…$$` inside a line paste as formulas.
+- Subscript, superscript and highlighted text survive a paste, as marks.
+- `Tab` in a code block indents the code. It nested the block, or moved focus
+  to a button and lost what was typed next.
+- A picture that cannot be loaded says so, where one with no alt text was blank.
+
 ### Changed
 
+- A callout whose icon is one GitHub or Obsidian has a type for is written as
+  that type (`> [!TIP]`, its text on the next line), and blocks nested in a
+  callout are written inside its quote. What earlier versions wrote still reads.
+- The validator accepts a relative path as a link or an image source.
 - `setImage` returns `false`, changing nothing, for a width on an image with
   no source, unless an upload on its way to it holds the width. It returned
   `true` and stored nothing.
