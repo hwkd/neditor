@@ -39,13 +39,11 @@ export const now: () => number = (() => {
 })();
 
 /**
- * How long a sample must last before its time means anything. A timer reads in
- * steps of a fraction of a millisecond, and a call that takes less than a step
- * read as zero -- so the old helper clamped the small size to 1 ms, which made
- * every fast test a 90 ms budget on the large size, and cheap quadratic work
- * (66 ms at the large size) passed it.
+ * How long a sample lasts, at the least. Linux brings a thread's CPU time up
+ * to date only at the scheduler's tick, so it reads in steps of a millisecond
+ * or more, and what is timed has to outlast several.
  */
-const SAMPLE_MS = 5;
+const SAMPLE_MS = 40;
 
 /**
  * How long `ratioOf` measures, on the wall clock, before settling for its best
@@ -55,41 +53,30 @@ const SAMPLE_MS = 5;
 const BUDGET_MS = 20_000;
 
 /**
- * Milliseconds one call of `work` takes ({@link now}): repeated until a sample
- * is long enough, best of three samples. A single call that is already long
- * enough counts as the first sample, so slow work runs three times, not four.
+ * Milliseconds one call of `work` takes ({@link now}), best of three samples.
+ * Each sample runs until the clock says it was long enough, in batches that
+ * double, so none reads as zero. A repeat count settled once and reused did:
+ * one late step made the first sample look long, the next, as short, read 0,
+ * and a linear reader grew by Infinity on CI.
  */
 export function perCall(work: () => void): number {
-  let repeats = 1;
-  let first = Infinity;
+  let best = Infinity;
 
-  for (;;) {
+  for (let sample = 0; sample < 3; sample += 1) {
     const began = now();
+    let calls = 0;
+    let took = 0;
 
-    for (let call = 0; call < repeats; call += 1) {
-      work();
+    while (took < SAMPLE_MS) {
+      for (let batch = Math.max(1, calls); batch > 0; batch -= 1) {
+        work();
+        calls += 1;
+      }
+
+      took = now() - began;
     }
 
-    const took = now() - began;
-
-    if (took >= SAMPLE_MS || repeats >= 1 << 16) {
-      first = took / repeats;
-      break;
-    }
-
-    repeats *= 2;
-  }
-
-  let best = first;
-
-  for (let sample = 1; sample < 3; sample += 1) {
-    const began = now();
-
-    for (let call = 0; call < repeats; call += 1) {
-      work();
-    }
-
-    best = Math.min(best, (now() - began) / repeats);
+    best = Math.min(best, took / calls);
   }
 
   return best;
